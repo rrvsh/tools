@@ -201,7 +201,8 @@ in
       system.activationScripts.postActivation.text = lib.mkAfter ''
         mkdir -p /var/lib/agi/sessions /Users/memory/agi
         chown -R memory:staff /var/lib/agi /Users/memory/agi || true
-        chmod 700 /var/lib/agi /var/lib/agi/sessions
+        chmod 711 /var/lib/agi
+        chmod 700 /var/lib/agi/sessions
         for f in models.json settings.json; do
           if [ ! -f "/var/lib/agi/$f" ] || [ -L "/var/lib/agi/$f" ]; then
             install -o memory -g staff -m 600 "/etc/agi/$f" "/var/lib/agi/$f.new"
@@ -210,6 +211,64 @@ in
         done
         touch /var/log/agi.log && chown memory:staff /var/log/agi.log
       '';
+
+      # upkeep jobs: declared here so an activation stops deleting them.
+      # bin/{doctor,snap,watch} are the real work; see /Users/memory/agi/docs.
+      launchd.daemons.agi-doctor = {
+        serviceConfig = {
+          Label = "sh.rrv.agi.doctor";
+          ProgramArguments = [
+            "${pkgs.bash}/bin/bash"
+            "/Users/memory/agi/bin/doctor"
+          ];
+          EnvironmentVariables = { PI_CODING_AGENT_DIR = "/var/lib/agi"; };
+          UserName = "memory";
+          GroupName = "staff";
+          WorkingDirectory = "/Users/memory/agi";
+          StartCalendarInterval = [ { Minute = 17; } ];
+          StandardOutPath = "/var/log/agi.log";
+          StandardErrorPath = "/var/log/agi.log";
+        };
+        path = [ "/bin" "/usr/bin" pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.findutils pkgs.curl pkgs.procps ];
+      };
+
+      launchd.daemons.agi-snap = {
+        serviceConfig = {
+          Label = "sh.rrv.agi.snap";
+          ProgramArguments = [
+            "${pkgs.bash}/bin/bash"
+            "/Users/memory/agi/bin/snap"
+            "--remote"
+          ];
+          EnvironmentVariables = { PI_CODING_AGENT_DIR = "/var/lib/agi"; };
+          UserName = "memory";
+          GroupName = "staff";
+          WorkingDirectory = "/Users/memory/agi";
+          StartCalendarInterval = [ { Hour = 3; Minute = 0; } ];
+          StandardOutPath = "/var/log/agi.log";
+          StandardErrorPath = "/var/log/agi.log";
+        };
+        path = [ "/bin" "/usr/bin" pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.findutils pkgs.gnutar pkgs.gzip pkgs.openssh ];
+      };
+
+      launchd.daemons.agi-watch = {
+        serviceConfig = {
+          Label = "sh.rrv.agi.watch";
+          ProgramArguments = [
+            "${pkgs.bash}/bin/bash"
+            "/Users/memory/agi/bin/watch"
+          ];
+          EnvironmentVariables = { PI_CODING_AGENT_DIR = "/var/lib/agi"; };
+          UserName = "memory";
+          GroupName = "staff";
+          WorkingDirectory = "/Users/memory/agi";
+          RunAtLoad = true;
+          StartInterval = 300;
+          StandardOutPath = "/var/log/agi.log";
+          StandardErrorPath = "/var/log/agi.log";
+        };
+        path = [ "/bin" "/usr/bin" pkgs.bash pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.curl pkgs.openssh ];
+      };
 
       launchd.daemons.agi = {
         serviceConfig = {
