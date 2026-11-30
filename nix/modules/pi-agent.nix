@@ -205,6 +205,7 @@ in
             ];
             extensions = [
               (root + "/pi/extensions/persisted-model.ts")
+              (root + "/pi/extensions/observe-memory.ts")
               (root + "/pi/extensions/venice-provider.ts")
               (root + "/pi/extensions/hostname-context.ts")
               (root + "/pi/extensions/system-prompt-viewer.ts")
