@@ -1,0 +1,208 @@
+--- a/dist/core/extensions/types.d.ts	2026-12-01 15:51:28
++++ b/dist/core/extensions/types.d.ts	2026-12-01 15:51:29
+@@ -97,7 +97,9 @@
+     /** Listen to raw terminal input (interactive mode only). Returns an unsubscribe function. */
+     onTerminalInput(handler: TerminalInputHandler): () => void;
+     /** Set status text in the footer/status bar. Pass undefined to clear. */
+-    setStatus(key: string, text: string | undefined): void;
++    setStatus(key: string, text: string | undefined, options?: {
++        align?: "left" | "right";
++    }): void;
+     /** Set the working/loading message shown during streaming. Call with no argument to restore default. */
+     setWorkingMessage(message?: string): void;
+     /** Show or hide the built-in interactive working loader row during streaming. */
+--- a/dist/core/footer-data-provider.js	2026-12-01 15:51:28
++++ b/dist/core/footer-data-provider.js	2026-12-01 15:51:29
+@@ -87,6 +87,7 @@
+     cwd;
+     static WATCH_DEBOUNCE_MS = 500;
+     extensionStatuses = new Map();
++    extensionStatusAlignments = new Map();
+     cachedBranch = undefined;
+     gitPaths = undefined;
+     headWatcher = null;
+@@ -117,6 +118,10 @@
+     /** Extension status texts set via ctx.ui.setStatus() */
+     getExtensionStatuses() {
+         return this.extensionStatuses;
++    }
++    /** Extension status alignments set via ctx.ui.setStatus(). */
++    getExtensionStatusAlignments() {
++        return this.extensionStatusAlignments;
+     }
+     /** Subscribe to git branch changes. Returns unsubscribe function. */
+     onBranchChange(callback) {
+@@ -124,17 +129,20 @@
+         return () => this.branchChangeCallbacks.delete(callback);
+     }
+     /** Internal: set extension status */
+-    setExtensionStatus(key, text) {
++    setExtensionStatus(key, text, options) {
+         if (text === undefined) {
+             this.extensionStatuses.delete(key);
++            this.extensionStatusAlignments.delete(key);
+         }
+         else {
+             this.extensionStatuses.set(key, text);
++            this.extensionStatusAlignments.set(key, options?.align === "right" ? "right" : "left");
+         }
+     }
+     /** Internal: clear extension statuses */
+     clearExtensionStatuses() {
+         this.extensionStatuses.clear();
++        this.extensionStatusAlignments.clear();
+     }
+     /** Number of unique providers with available models (for footer display) */
+     getAvailableProviderCount() {
+--- a/dist/core/footer-data-provider.d.ts	2026-12-01 15:51:28
++++ b/dist/core/footer-data-provider.d.ts	2026-12-01 15:51:29
+@@ -16,6 +16,7 @@
+     private cwd;
+     private static readonly WATCH_DEBOUNCE_MS;
+     private extensionStatuses;
++    private extensionStatusAlignments;
+     private cachedBranch;
+     private gitPaths;
+     private headWatcher;
+@@ -36,10 +37,14 @@
+     getGitBranch(): string | null;
+     /** Extension status texts set via ctx.ui.setStatus() */
+     getExtensionStatuses(): ReadonlyMap<string, string>;
++    /** Extension status alignments set via ctx.ui.setStatus(). */
++    getExtensionStatusAlignments(): ReadonlyMap<string, "left" | "right">;
+     /** Subscribe to git branch changes. Returns unsubscribe function. */
+     onBranchChange(callback: () => void): () => void;
+     /** Internal: set extension status */
+-    setExtensionStatus(key: string, text: string | undefined): void;
++    setExtensionStatus(key: string, text: string | undefined, options?: {
++        align?: "left" | "right";
++    }): void;
+     /** Internal: clear extension statuses */
+     clearExtensionStatuses(): void;
+     /** Number of unique providers with available models (for footer display) */
+@@ -60,5 +65,5 @@
+     private setupGitWatcher;
+ }
+ /** Read-only view for extensions - excludes setExtensionStatus, setAvailableProviderCount and dispose */
+-export type ReadonlyFooterDataProvider = Pick<FooterDataProvider, "getGitBranch" | "getExtensionStatuses" | "getAvailableProviderCount" | "onBranchChange">;
++export type ReadonlyFooterDataProvider = Pick<FooterDataProvider, "getGitBranch" | "getExtensionStatuses" | "getExtensionStatusAlignments" | "getAvailableProviderCount" | "onBranchChange">;
+ //# sourceMappingURL=footer-data-provider.d.ts.map
+\ No newline at end of file
+--- a/dist/modes/interactive/components/footer.js	2026-12-01 15:51:28
++++ b/dist/modes/interactive/components/footer.js	2026-12-01 15:51:29
+@@ -40,6 +40,34 @@
+         return cwd;
+     return relativeToHome === "" ? "~" : `~${sep}${relativeToHome}`;
+ }
++export function formatExtensionStatusLine(statuses, alignments, width) {
++    if (statuses.size === 0)
++        return undefined;
++    if (width <= 0)
++        return "";
++    const left = [];
++    const right = [];
++    for (const [key, text] of Array.from(statuses.entries()).sort(([a], [b]) => a.localeCompare(b))) {
++        const target = alignments.get(key) === "right" ? right : left;
++        target.push(sanitizeStatusText(text));
++    }
++    const leftText = left.join(" ");
++    const rightText = right.join(" ");
++    const ellipsis = theme.fg("dim", "...");
++    if (!rightText)
++        return truncateToWidth(leftText, width, ellipsis);
++    const renderedRight = truncateToWidth(rightText, width, ellipsis);
++    const rightWidth = visibleWidth(renderedRight);
++    if (!leftText)
++        return " ".repeat(Math.max(0, width - rightWidth)) + renderedRight;
++    const availableForLeft = width - rightWidth - 1;
++    if (availableForLeft <= 0)
++        return " ".repeat(Math.max(0, width - rightWidth)) + renderedRight;
++    const renderedLeft = truncateToWidth(leftText, availableForLeft, ellipsis);
++    const leftWidth = visibleWidth(renderedLeft);
++    const padding = " ".repeat(Math.max(1, width - leftWidth - rightWidth));
++    return renderedLeft + padding + renderedRight;
++}
+ /**
+  * Footer component that shows pwd, token stats, and context usage.
+  * Computes token/context stats from session, gets git branch and extension statuses from provider.
+@@ -249,16 +277,9 @@
+         const dimRemainder = theme.fg("dim", remainder);
+         const pwdLine = truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "..."));
+         const lines = [pwdLine, dimStatsLeft + dimRemainder];
+-        // Add extension statuses on a single line, sorted by key alphabetically
+-        const extensionStatuses = this.footerData.getExtensionStatuses();
+-        if (extensionStatuses.size > 0) {
+-            const sortedStatuses = Array.from(extensionStatuses.entries())
+-                .sort(([a], [b]) => a.localeCompare(b))
+-                .map(([, text]) => sanitizeStatusText(text));
+-            const statusLine = sortedStatuses.join(" ");
+-            // Truncate to terminal width with dim ellipsis for consistency with footer style
+-            lines.push(truncateToWidth(statusLine, width, theme.fg("dim", "...")));
+-        }
++        const statusLine = formatExtensionStatusLine(this.footerData.getExtensionStatuses(), this.footerData.getExtensionStatusAlignments(), width);
++        if (statusLine !== undefined)
++            lines.push(statusLine);
+         return lines;
+     }
+ }
+--- a/dist/modes/interactive/components/footer.d.ts	2026-12-01 15:51:28
++++ b/dist/modes/interactive/components/footer.d.ts	2026-12-01 15:51:29
+@@ -6,6 +6,7 @@
+  */
+ export declare function formatTokens(count: number): string;
+ export declare function formatCwdForFooter(cwd: string, home: string | undefined): string;
++export declare function formatExtensionStatusLine(statuses: ReadonlyMap<string, string>, alignments: ReadonlyMap<string, "left" | "right">, width: number): string | undefined;
+ /**
+  * Footer component that shows pwd, token stats, and context usage.
+  * Computes token/context stats from session, gets git branch and extension statuses from provider.
+--- a/dist/modes/interactive/interactive-mode.js	2026-12-01 15:51:28
++++ b/dist/modes/interactive/interactive-mode.js	2026-12-01 15:51:29
+@@ -1938,8 +1938,8 @@
+     /**
+      * Set extension status text in the footer.
+      */
+-    setExtensionStatus(key, text) {
+-        this.footerDataProvider.setExtensionStatus(key, text);
++    setExtensionStatus(key, text, options) {
++        this.footerDataProvider.setExtensionStatus(key, text, options);
+         this.ui.requestRender();
+     }
+     setEditorWorkingStatusIndicator(indicator) {
+@@ -2227,7 +2227,7 @@
+             input: (title, placeholder, opts) => this.showExtensionInput(title, placeholder, opts),
+             notify: (message, type) => this.showExtensionNotify(message, type),
+             onTerminalInput: (handler) => this.addExtensionTerminalInputListener(handler),
+-            setStatus: (key, text) => this.setExtensionStatus(key, text),
++            setStatus: (key, text, options) => this.setExtensionStatus(key, text, options),
+             setWorkingMessage: (message) => {
+                 this.workingMessage = message;
+                 if (this.activeStatusIndicator?.kind === "working") {
+--- a/dist/modes/rpc/rpc-mode.js	2026-12-01 15:51:28
++++ b/dist/modes/rpc/rpc-mode.js	2026-12-01 15:51:29
+@@ -103,7 +103,7 @@
+             // Raw terminal input not supported in RPC mode
+             return () => { };
+         },
+-        setStatus(key, text) {
++        setStatus(key, text, options) {
+             // Fire and forget - no response needed
+             output({
+                 type: "extension_ui_request",
+@@ -111,6 +111,7 @@
+                 method: "setStatus",
+                 statusKey: key,
+                 statusText: text,
++                ...(text !== undefined && options?.align ? { statusAlign: options.align } : {}),
+             });
+         },
+         setWorkingMessage(_message) {
+--- a/dist/modes/rpc/rpc-types.d.ts	2026-12-01 15:51:28
++++ b/dist/modes/rpc/rpc-types.d.ts	2026-12-01 15:51:29
+@@ -442,6 +442,7 @@
+     method: "setStatus";
+     statusKey: string;
+     statusText: string | undefined;
++    statusAlign?: "left" | "right";
+ } | {
+     type: "extension_ui_request";
+     id: string;

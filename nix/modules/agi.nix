@@ -1,6 +1,5 @@
 {
   config,
-  inputs,
   lib,
   ...
 }:
@@ -113,7 +112,7 @@ in
           "sops-install-secrets.service"
         ];
         path = [
-          inputs.pi.packages.${pkgs.stdenv.hostPlatform.system}.pi-coding-agent
+          cfg.packages.${pkgs.stdenv.hostPlatform.system}.pi
           pkgs.nodejs
           pkgs.git
           pkgs.bash
@@ -248,7 +247,7 @@ in
           pkgs.procps
           pkgs.git
           pkgs.nodejs
-          inputs.pi.packages.${pkgs.stdenv.hostPlatform.system}.pi-coding-agent
+          cfg.packages.${pkgs.stdenv.hostPlatform.system}.pi
         ];
       };
     };
