@@ -60,12 +60,12 @@ in
     homeManager.firefox =
       { pkgs, ... }:
       {
-        home.packages = lib.lists.optional pkgs.stdenv.isDarwin pkgs.firefox-bin;
+        home.packages = lib.lists.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.firefox-bin;
         programs.firefox = {
           enable = true;
-          package = if pkgs.stdenv.isDarwin then null else pkgs.firefox;
+          package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.firefox;
         };
-        xdg = lib.optionalAttrs pkgs.stdenv.isLinux {
+        xdg = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           mimeApps = {
             enable = true;
             defaultApplications = defaultsFor "firefox.desktop" browserMimeTypes;

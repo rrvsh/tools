@@ -50,9 +50,11 @@ in
     {
       pkgs,
       primaryUser,
+      systemKind,
       ...
     }:
-    {
+    # The VM has no host secrets or persistent agent state.
+    lib.optionalAttrs (systemKind == "machine") {
       users.users.memory = {
         isNormalUser = true;
         home = "/home/memory";

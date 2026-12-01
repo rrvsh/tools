@@ -84,7 +84,7 @@ in
         site-bin = siteBin;
         site-deploy = siteDeploy;
       }
-      // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+      // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         site-content-refresh = siteContentRefresh;
       };
     };

@@ -45,20 +45,15 @@ in
     };
     homeManager.ghostty =
       { pkgs, ... }:
-      let
-        ghostty = pkgs.ghostty.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [ ./ghostty/link-url-modifier.patch ];
-        });
-      in
       {
         programs.ghostty = {
           enable = true;
-          package = if pkgs.stdenv.isDarwin then null else ghostty;
+          package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.ghostty;
           settings = {
             font-size = lib.mkDefault 16;
             "shell-integration-features" = "ssh-env,ssh-terminfo";
             keybind =
-              lib.optionals pkgs.stdenv.isLinux [
+              lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                 "super+c=copy_to_clipboard"
                 "super+v=paste_from_clipboard"
                 "super+t=new_tab"
@@ -73,14 +68,11 @@ in
                 }=${ghosttyActions.${action}}"
               ) cfg.graphicalKeybinds.applications.ghostty;
           }
-          // lib.optionalAttrs pkgs.stdenv.isDarwin {
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
             "macos-auto-secure-input" = false;
-          }
-          // lib.optionalAttrs pkgs.stdenv.isLinux {
-            "link-url-modifier" = "super";
           };
         };
-        xdg = lib.optionalAttrs pkgs.stdenv.isLinux {
+        xdg = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           # Make text/code MIME handlers open files in Ghostty with the user's
           # runtime $EDITOR. A naive desktop Exec line that directly embeds
           # `ghostty -e sh -lc 'exec "$EDITOR" "$@"' ... %F` is fragile:
@@ -93,7 +85,7 @@ in
           desktopEntries.editor = {
             name = "Editor";
             exec = "${pkgs.writeShellScript "open-in-editor" ''
-              exec ${ghostty}/bin/ghostty -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
+              exec ${pkgs.ghostty}/bin/ghostty -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
             ''} %F";
             noDisplay = true;
             mimeType = editorMimeTypes;

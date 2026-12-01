@@ -6,7 +6,6 @@ in
   config.flake.modules.nixos.hyprland =
     { config, pkgs, ... }:
     {
-      imports = [ inputs.hyprland.nixosModules.default ];
       home-manager.sharedModules = [ cfg.modules.homeManager.hyprland ];
       programs.hyprland = {
         enable = true;

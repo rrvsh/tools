@@ -131,7 +131,7 @@ in
         agentBrowserConfig = {
           version = 1;
         }
-        // lib.optionalAttrs pkgs.stdenv.isLinux {
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           browser.executablePath = "${pkgs.chromium}/bin/chromium";
         };
         homeDirectory = config.home.homeDirectory;
@@ -143,7 +143,7 @@ in
             agentBrowser
             sessionDrainRun
           ]
-          ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.chromium ];
+          ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.chromium ];
           sessionVariables.AGENT_BROWSER_PROFILE = "Default";
           file = {
             ".pi/config/pi-agent-browser-native/config.json".text = builtins.toJSON agentBrowserConfig;

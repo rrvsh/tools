@@ -8,7 +8,7 @@
         mkdir -p "$CARGO_HOME" "$RUSTUP_HOME"
       '';
       qmlShellHook = ''
-        export QML_IMPORT_PATH="${pkgs.lib.optionalString pkgs.stdenv.isLinux "${pkgs.quickshell}/lib/qt-6/qml:"}${pkgs.qt6.qtdeclarative}/lib/qt-6/qml''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+        export QML_IMPORT_PATH="${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.quickshell}/lib/qt-6/qml:"}${pkgs.qt6.qtdeclarative}/lib/qt-6/qml''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
       '';
       common = with pkgs; [ just ];
       nixTools = with pkgs; [
@@ -32,7 +32,10 @@
       ];
       fishTools = [ pkgs.fish ];
       tsTools = [ pkgs.nodejs_24 ];
-      qmlTools = [ pkgs.qt6.qtdeclarative ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.quickshell ];
+      qmlTools = [
+        pkgs.qt6.qtdeclarative
+      ]
+      ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.quickshell ];
     in
     {
       devShells = rec {

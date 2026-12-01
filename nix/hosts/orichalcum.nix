@@ -27,7 +27,6 @@ in
             "vmw_pvscsi"
           ];
           kernelModules = [ "nvme" ];
-          systemd.enable = false;
         };
         fileSystems = {
           "/" = {

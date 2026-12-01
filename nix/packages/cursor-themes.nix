@@ -66,7 +66,7 @@ in
       };
     in
     {
-      packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+      packages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         pixel-cursor-themes = pkgs.stdenvNoCC.mkDerivation {
           pname = "pixel-cursor-themes";
           version = "0.1.0";

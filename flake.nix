@@ -77,7 +77,10 @@
     llm-agents.url = "github:numtide/llm-agents.nix";
     musicgrabber = {
       url = "github:rrvsh/musicgrabber-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
+      # Keep MusicGrabber on its own nixpkgs lock: its package deliberately
+      # couples exact Selenium, Playwright browser, and FFmpeg revisions.
+      # Following this flake's nixpkgs can silently change those components.
+      # inputs.nixpkgs.follows = "nixpkgs";
     };
     pi.url = "github:rrvsh/pi-coding-agent-nix";
     pi-claude-bridge = {
