@@ -52,21 +52,26 @@ in
           settings = {
             font-size = lib.mkDefault 16;
             "shell-integration-features" = "ssh-env,ssh-terminfo";
-            keybind =
-              lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-                "super+c=copy_to_clipboard"
-                "super+v=paste_from_clipboard"
-                "super+t=new_tab"
-                "super+w=close_tab:this"
-                "super+left=csi:H"
-                "super+right=csi:F"
-              ]
-              ++ lib.mapAttrsToList (
-                action: binding:
-                "${
-                  lib.concatStringsSep "+" (binding.modifiers ++ [ (lib.toLower binding.key) ])
-                }=${ghosttyActions.${action}}"
-              ) cfg.graphicalKeybinds.applications.ghostty;
+            keybind = [
+              "ctrl+shift+j=scroll_page_lines:1"
+              "ctrl+shift+k=scroll_page_lines:-1"
+              "ctrl+shift+d=scroll_page_fractional:0.5"
+              "ctrl+shift+u=scroll_page_fractional:-0.5"
+            ]
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              "super+c=copy_to_clipboard"
+              "super+v=paste_from_clipboard"
+              "super+t=new_tab"
+              "super+w=close_tab:this"
+              "super+left=csi:H"
+              "super+right=csi:F"
+            ]
+            ++ lib.mapAttrsToList (
+              action: binding:
+              "${
+                lib.concatStringsSep "+" (binding.modifiers ++ [ (lib.toLower binding.key) ])
+              }=${ghosttyActions.${action}}"
+            ) cfg.graphicalKeybinds.applications.ghostty;
           }
           // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
             "macos-auto-secure-input" = false;
