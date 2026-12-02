@@ -1,8 +1,6 @@
-{ config, ... }:
+{ projectRoot, ... }:
 let
-  cfg = config.flake;
-  inherit (cfg.paths) root;
-  sopsFile = root + "/sops/slskd.yaml";
+  sopsFile = projectRoot + "/sops/slskd.yaml";
 in
 {
   config.flake.modules = {

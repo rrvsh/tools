@@ -2,6 +2,7 @@
   config,
   inputs,
   lib,
+  projectRoot,
   ...
 }:
 let
@@ -10,7 +11,7 @@ let
     { primaryUser, ... }:
     {
       sops.secrets."pi/venice-api-key" = {
-        sopsFile = cfg.paths.root + "/sops/pi.yaml";
+        sopsFile = projectRoot + "/sops/pi.yaml";
         owner = primaryUser.name;
         mode = "0400";
       };
@@ -18,11 +19,10 @@ let
         cfg.modules.homeManager.pi-agent
         {
           home.file = {
-            ".pi/agent/skills/pr-babysit/SKILL.md".source =
-              cfg.paths.root + "/agents/skills/pr-babysit/SKILL.md";
-            ".pi/agent/skills/zmx/SKILL.md".source = cfg.paths.root + "/agents/skills/zmx/SKILL.md";
+            ".pi/agent/skills/pr-babysit/SKILL.md".source = projectRoot + "/agents/skills/pr-babysit/SKILL.md";
+            ".pi/agent/skills/zmx/SKILL.md".source = projectRoot + "/agents/skills/zmx/SKILL.md";
             ".pi/agent/skills/zmx/scripts/kill-current.sh".source =
-              cfg.paths.root + "/agents/skills/zmx/scripts/kill-current.sh";
+              projectRoot + "/agents/skills/zmx/scripts/kill-current.sh";
           };
         }
       ];
@@ -44,8 +44,8 @@ in
           # llm-agents packages Pi from its published npm tarball, so these narrow
           # local behavior patches target the shipped dist files rather than source TS.
           patches = (old.patches or [ ]) ++ [
-            (root + /patches/pi-session-index.patch)
-            (root + /patches/pi-status-alignment.patch)
+            (projectRoot + /patches/pi-session-index.patch)
+            (projectRoot + /patches/pi-status-alignment.patch)
           ];
           postPatch = (old.postPatch or "") + ''
             substituteInPlace dist/modes/interactive/components/session-selector.js \
@@ -127,7 +127,6 @@ in
           '';
         };
         homeDirectory = config.home.homeDirectory;
-        inherit (cfg.paths) root;
       in
       {
         home = {
@@ -189,15 +188,15 @@ in
               sessionDrain.passthru.packagePath
             ];
             extensions = [
-              (root + "/pi/extensions/persisted-model.ts")
-              (root + "/pi/extensions/observe-memory.ts")
-              (root + "/pi/extensions/venice-provider.ts")
-              (root + "/pi/extensions/hostname-context.ts")
-              (root + "/pi/extensions/system-prompt-viewer.ts")
-              (root + "/pi/extensions/codex-usage.ts")
-              (root + "/pi/extensions/zmx-title.ts")
-              (root + "/pi/extensions/zmx-status.ts")
-              (root + "/pi/extensions/thread-title")
+              (projectRoot + "/pi/extensions/persisted-model.ts")
+              (projectRoot + "/pi/extensions/observe-memory.ts")
+              (projectRoot + "/pi/extensions/venice-provider.ts")
+              (projectRoot + "/pi/extensions/hostname-context.ts")
+              (projectRoot + "/pi/extensions/system-prompt-viewer.ts")
+              (projectRoot + "/pi/extensions/codex-usage.ts")
+              (projectRoot + "/pi/extensions/zmx-title.ts")
+              (projectRoot + "/pi/extensions/zmx-status.ts")
+              (projectRoot + "/pi/extensions/thread-title")
             ];
           };
           context = ''

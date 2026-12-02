@@ -1,15 +1,12 @@
-{ config, ... }:
-let
-  inherit (config.flake.paths) root;
-in
+{ projectRoot, ... }:
 {
   perSystem =
     { pkgs, ... }:
     let
       siteBin = pkgs.rustPlatform.buildRustPackage {
         name = "site";
-        src = root + /rs;
-        cargoLock.lockFile = root + /rs/Cargo.lock;
+        src = projectRoot + /rs;
+        cargoLock.lockFile = projectRoot + /rs/Cargo.lock;
         cargoBuildFlags = [
           "--package"
           "site"
@@ -26,7 +23,7 @@ in
         installPhase = ''
           runHook preInstall
           mkdir -p $out/share/site
-          cp -R ${root + /rs/site/static} $out/share/site/static
+          cp -R ${projectRoot + /rs/site/static} $out/share/site/static
           makeWrapper ${siteBin}/bin/site $out/bin/site \
             --set STATIC_DIR $out/share/site/static \
             --prefix PATH : ${

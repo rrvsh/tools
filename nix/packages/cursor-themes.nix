@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  inherit (config.flake.paths) root;
-in
+{ projectRoot, ... }:
 {
   perSystem =
     { pkgs, ... }:
@@ -70,7 +67,7 @@ in
         pixel-cursor-themes = pkgs.stdenvNoCC.mkDerivation {
           pname = "pixel-cursor-themes";
           version = "0.1.0";
-          src = root + /assets/cursors;
+          src = projectRoot + /assets/cursors;
           passthru = {
             inherit themeIds;
           };
