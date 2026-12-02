@@ -57,7 +57,22 @@ in
         );
         sessionDrain = inputs.pi-session-drain.packages.${system}.pi-session-drain;
         piSessionIndex = cfg.packages.${system}.pi-session-index;
-        piPackage = cfg.packages.${system}.pi;
+        piPackage = inputs.llm-agents.packages.${system}.pi.overrideAttrs (old: {
+          # llm-agents packages Pi from its published npm tarball, so these narrow
+          # local behavior patches target the shipped dist files rather than source TS.
+          patches = (old.patches or [ ]) ++ [
+            (root + /patches/pi-session-index.patch)
+            (root + /patches/pi-status-alignment.patch)
+          ];
+          postPatch = (old.postPatch or "") + ''
+            substituteInPlace dist/modes/interactive/components/session-selector.js \
+              --replace-fail 'scope = "current";' 'scope = "all";' \
+              --replace-fail '// Start loading current sessions immediately' \
+                '// Start loading the configured scope immediately' \
+              --replace-fail 'void this.loadScope("current");' \
+                'void this.loadScope(this.scope);'
+          '';
+        });
         sessionDrainRun = pkgs.writeShellApplication {
           name = "pi-session-drain-run";
           runtimeInputs = [
@@ -180,6 +195,7 @@ in
             lastChangelogVersion = lib.getVersion config.programs.pi-coding-agent.package;
             defaultTools = [ "+codemode" ];
             tuiMode = "regular";
+            # Warm eligible caches during active runs without paid refreshes while Pi is idle.
             cacheWarming = "streaming";
             packages = [
               "npm:pi-subagents@0.90.0"
