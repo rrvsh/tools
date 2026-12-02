@@ -1,7 +1,6 @@
-{ config, ... }:
+{ config, projectRoot, ... }:
 let
   cfg = config.flake;
-  root = config.flake.paths.root;
 in
 {
   config.flake.modules = {
@@ -264,7 +263,7 @@ in
             interactiveShellInit = ''
               bind \cg 'commandline -r "git add ."; commandline -f execute'
 
-              ${builtins.readFile (root + "/fish/zmx.fish")}
+              ${builtins.readFile (projectRoot + "/fish/zmx.fish")}
             '';
           };
           starship = {

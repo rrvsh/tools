@@ -1,7 +1,4 @@
-{ config, ... }:
-let
-  inherit (config.flake.paths) root;
-in
+{ projectRoot, ... }:
 {
   perSystem =
     { pkgs, ... }:
@@ -70,10 +67,10 @@ in
             hash = "sha256-NxSqiZKfYBkyX9pRhwT9pnQl54PpkyyDZYRfGrfg/5Q=";
           };
           patches = [
-            (root + /nix/packages/aerospace-native-tabs/0001-native-tab-debug-probe.patch)
-            (root + /nix/packages/aerospace-native-tabs/0002-native-tab-groups.patch)
-            (root + /nix/packages/aerospace-native-tabs/0003-native-tab-focus.patch)
-            (root + /nix/packages/aerospace-native-tabs/0004-fix-parked-native-tab-targeting.patch)
+            (projectRoot + /nix/packages/aerospace-native-tabs/0001-native-tab-debug-probe.patch)
+            (projectRoot + /nix/packages/aerospace-native-tabs/0002-native-tab-groups.patch)
+            (projectRoot + /nix/packages/aerospace-native-tabs/0003-native-tab-focus.patch)
+            (projectRoot + /nix/packages/aerospace-native-tabs/0004-fix-parked-native-tab-targeting.patch)
           ];
           nativeBuildInputs = [
             swiftToolchain

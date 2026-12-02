@@ -1,12 +1,10 @@
 {
-  config,
   inputs,
   lib,
+  projectRoot,
   ...
 }:
 let
-  cfg = config.flake;
-  root = cfg.paths.root;
   model = "deepseek-v4-1-flash-1017-uncensored";
   json = builtins.toJSON {
     providers.venice = {
@@ -27,14 +25,14 @@ let
     };
   };
   files = {
-    "agi/start".source = root + "/agents/agi/start";
-    "agi/turn.ts".source = root + "/agents/agi/turn.ts";
-    "agi/self.ts".source = root + "/agents/agi/self.ts";
+    "agi/start".source = projectRoot + "/agents/agi/start";
+    "agi/turn.ts".source = projectRoot + "/agents/agi/turn.ts";
+    "agi/self.ts".source = projectRoot + "/agents/agi/self.ts";
     "agi/models.json".text = json;
     "agi/settings.json".text = settings;
-    "agi/init/SYSTEM.md".source = root + "/agents/agi/init/SYSTEM.md";
-    "agi/init/AGENTS.md".source = root + "/agents/agi/init/AGENTS.md";
-    "agi/init/seed.md".source = root + "/agents/agi/init/seed.md";
+    "agi/init/SYSTEM.md".source = projectRoot + "/agents/agi/init/SYSTEM.md";
+    "agi/init/AGENTS.md".source = projectRoot + "/agents/agi/init/AGENTS.md";
+    "agi/init/seed.md".source = projectRoot + "/agents/agi/init/seed.md";
   };
 in
 {

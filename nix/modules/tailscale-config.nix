@@ -1,8 +1,4 @@
-{ config, ... }:
-let
-  cfg = config.flake;
-  inherit (cfg.paths) root;
-in
+{ projectRoot, ... }:
 {
   config.flake.modules.darwin.tailscale-config = {
     services.tailscale.enable = true;
@@ -14,6 +10,6 @@ in
         enable = true;
         authKeyFile = config.sops.secrets."tailscale/authkey".path;
       };
-      sops.secrets."tailscale/authkey".sopsFile = root + "/sops/tailscale.yaml";
+      sops.secrets."tailscale/authkey".sopsFile = projectRoot + "/sops/tailscale.yaml";
     };
 }

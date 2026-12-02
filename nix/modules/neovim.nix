@@ -1,7 +1,6 @@
-{ config, ... }:
+{ config, projectRoot, ... }:
 let
   cfg = config.flake;
-  inherit (cfg.paths) root;
   osModule = {
     home-manager.sharedModules = [ cfg.modules.homeManager.neovim ];
   };
@@ -13,7 +12,7 @@ in
     homeManager.neovim =
       { pkgs, ... }:
       {
-        xdg.configFile."nvim/lua".source = root + /nvim;
+        xdg.configFile."nvim/lua".source = projectRoot + /nvim;
         programs.neovim = {
           enable = true;
           defaultEditor = true;

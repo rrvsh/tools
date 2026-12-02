@@ -1,7 +1,11 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  projectRoot,
+  ...
+}:
 let
   cfg = config.flake;
-  inherit (cfg.paths) root;
   sharedOsConfig =
     {
       config,
@@ -63,7 +67,7 @@ in
     }
     // lib.optionalAttrs (systemKind == "machine") {
       sops.secrets."${primaryUser.name}/password" = {
-        sopsFile = root + "/sops/${primaryUser.name}.yaml";
+        sopsFile = projectRoot + "/sops/${primaryUser.name}.yaml";
         neededForUsers = true;
       };
     };
