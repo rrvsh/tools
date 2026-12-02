@@ -10,6 +10,14 @@ in
         name = "site";
         src = root + /rs;
         cargoLock.lockFile = root + /rs/Cargo.lock;
+        cargoBuildFlags = [
+          "--package"
+          "site"
+        ];
+        cargoTestFlags = [
+          "--package"
+          "site"
+        ];
       };
       siteDeploy = pkgs.stdenvNoCC.mkDerivation {
         name = "site-deploy";
