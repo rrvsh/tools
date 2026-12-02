@@ -37,24 +37,7 @@ in
       let
         system = pkgs.stdenv.hostPlatform.system;
         marginalia = inputs.pi-marginalia.packages.${system}.pi-marginalia;
-        slopchop = inputs.pi-slopchop.packages.${system}.pi-slopchop.overrideAttrs (
-          finalAttrs: old: {
-            version = "0.10.2";
-            src = inputs.pi-slopchop-src;
-            npmDepsHash = "sha256-hKlQTyms6s0uCyAHNv4ZWexg0DvG2v7jicIyHzzNqhg=";
-            npmDeps = pkgs.fetchNpmDeps {
-              src = inputs.pi-slopchop-src;
-              hash = "sha256-hKlQTyms6s0uCyAHNv4ZWexg0DvG2v7jicIyHzzNqhg=";
-            };
-            patches = builtins.filter (
-              patch: builtins.baseNameOf (toString patch) != "pi-tui-peer-dependency.patch"
-            ) (old.patches or [ ]);
-            installCheckPhase = builtins.replaceStrings [ "0.10.1" ] [ "0.10.2" ] old.installCheckPhase;
-            passthru = (old.passthru or { }) // {
-              packagePath = "${finalAttrs.finalPackage}/lib/node_modules/pi-slopchop";
-            };
-          }
-        );
+        slopchop = inputs.pi-slopchop.packages.${system}.pi-slopchop;
         sessionDrain = inputs.pi-session-drain.packages.${system}.pi-session-drain;
         piSessionIndex = cfg.packages.${system}.pi-session-index;
         piPackage = inputs.llm-agents.packages.${system}.pi.overrideAttrs (old: {

@@ -1160,33 +1160,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1790822570,
-        "narHash": "sha256-WPx7rcDkKiR3bNDBM851Aq3PV67pdY5SW4V+ejbzwdU=",
+        "lastModified": 1796184544,
+        "narHash": "sha256-FNmTXTt65wJjMPrBkANjgxxUbBusXSzQMtUeU25PZTI=",
         "owner": "rrvsh",
         "repo": "pi-slopchop-nix",
-        "rev": "48b560d8daadd7b0ffb063895bf9e042b8d975b1",
+        "rev": "347bca1feef4db20e2a2a4c394fd8a96806e77ad",
         "type": "github"
       },
       "original": {
         "owner": "rrvsh",
         "repo": "pi-slopchop-nix",
-        "type": "github"
-      }
-    },
-    "pi-slopchop-src": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1792544334,
-        "narHash": "sha256-qpAHXGZIVQ9UKXMMsih3eIkrgpRmr0wC1n1GDkoSU24=",
-        "owner": "robzolkos",
-        "repo": "pi-slopchop",
-        "rev": "7999ecc96b85be7bec457b3253084132cfb64919",
-        "type": "github"
-      },
-      "original": {
-        "owner": "robzolkos",
-        "ref": "v0.10.2",
-        "repo": "pi-slopchop",
         "type": "github"
       }
     },
@@ -1284,7 +1267,6 @@
         "pi-marginalia": "pi-marginalia",
         "pi-session-drain": "pi-session-drain",
         "pi-slopchop": "pi-slopchop",
-        "pi-slopchop-src": "pi-slopchop-src",
         "sops-nix": "sops-nix",
         "tuigreet": "tuigreet"
       }

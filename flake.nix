@@ -81,10 +81,6 @@
       url = "github:rrvsh/pi-slopchop-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    pi-slopchop-src = {
-      url = "github:robzolkos/pi-slopchop/v0.10.2";
-      flake = false;
-    };
     pi-marginalia = {
       url = "github:rrvsh/pi-marginalia";
       inputs.flake-parts.follows = "flake-parts";
