@@ -48,7 +48,7 @@ export default function (pi: ExtensionAPI) {
       text: Type.Optional(Type.String({ description: "Free note for the log" })),
     }),
     async execute(_id, args, _signal, _update, ctx) {
-      const ok = (text: string) => ({ content: [{ type: "text" as const, text }] });
+      const ok = (text: string) => ({ content: [{ type: "text" as const, text }], details: undefined });
 
       if (args.action === "pending") {
         const list = await load();

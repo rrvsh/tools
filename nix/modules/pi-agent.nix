@@ -18,8 +18,6 @@ let
         cfg.modules.homeManager.pi-agent
         {
           home.file = {
-            ".pi/agent/skills/agent-browser/SKILL.md".source =
-              cfg.paths.root + "/agents/skills/agent-browser/SKILL.md";
             ".pi/agent/skills/pr-babysit/SKILL.md".source =
               cfg.paths.root + "/agents/skills/pr-babysit/SKILL.md";
             ".pi/agent/skills/zmx/SKILL.md".source = cfg.paths.root + "/agents/skills/zmx/SKILL.md";
@@ -38,18 +36,20 @@ in
       { pkgs, config, ... }:
       let
         system = pkgs.stdenv.hostPlatform.system;
-        agentBrowser = inputs.agent-browser.packages.${system}.agent-browser;
         marginalia = inputs.pi-marginalia.packages.${system}.pi-marginalia;
         slopchop = inputs.pi-slopchop.packages.${system}.pi-slopchop;
         sessionDrain = inputs.pi-session-drain.packages.${system}.pi-session-drain;
         piSessionIndex = cfg.packages.${system}.pi-session-index;
-        piPackage = inputs.pi.packages.${system}.pi-coding-agent.overrideAttrs (old: {
-          postPatch = lib.optionalString ((old.postPatch or null) != null) old.postPatch + ''
-            patch -p1 < ${root + /patches/pi-session-index.patch}
-            patch -p1 < ${root + /patches/pi-status-alignment.patch}
-            substituteInPlace packages/coding-agent/src/modes/interactive/components/session-selector.ts \
-              --replace-fail 'private scope: SessionScope = "current";' \
-                'private scope: SessionScope = "all";' \
+        piPackage = inputs.llm-agents.packages.${system}.pi.overrideAttrs (old: {
+          # llm-agents packages Pi from its published npm tarball, so these narrow
+          # local behavior patches target the shipped dist files rather than source TS.
+          patches = (old.patches or [ ]) ++ [
+            (root + /patches/pi-session-index.patch)
+            (root + /patches/pi-status-alignment.patch)
+          ];
+          postPatch = (old.postPatch or "") + ''
+            substituteInPlace dist/modes/interactive/components/session-selector.js \
+              --replace-fail 'scope = "current";' 'scope = "all";' \
               --replace-fail '// Start loading current sessions immediately' \
                 '// Start loading the configured scope immediately' \
               --replace-fail 'void this.loadScope("current");' \
@@ -126,27 +126,13 @@ in
             exec pi --no-session -p '/session-drain:run'
           '';
         };
-        # NixOS cannot run agent-browser's downloaded generic Chrome, so point the
-        # extension at Nix-provided Chromium for fresh browser launches by default.
-        agentBrowserConfig = {
-          version = 1;
-        }
-        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-          browser.executablePath = "${pkgs.chromium}/bin/chromium";
-        };
         homeDirectory = config.home.homeDirectory;
         inherit (cfg.paths) root;
       in
       {
         home = {
-          packages = [
-            agentBrowser
-            sessionDrainRun
-          ]
-          ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.chromium ];
-          sessionVariables.AGENT_BROWSER_PROFILE = "Default";
+          packages = [ sessionDrainRun ];
           file = {
-            ".pi/config/pi-agent-browser-native/config.json".text = builtins.toJSON agentBrowserConfig;
             ".pi/agent/mcp.json".source = config.xdg.configFile."mcp/mcp.json".source;
             # Note: this does not show up in the loaded context files, but it is appended to the system prompt.
             ".pi/agent/APPEND_SYSTEM.md".source =
@@ -186,19 +172,18 @@ in
           package = piPackage;
           extraPackages = [
             pkgs.nodejs_22
-            agentBrowser
             piSessionIndex
           ];
           settings = {
             lastChangelogVersion = lib.getVersion config.programs.pi-coding-agent.package;
             defaultTools = [ "+codemode" ];
+            tuiMode = "regular";
+            # Warm eligible caches during active runs without paid refreshes while Pi is idle.
+            cacheWarming = "streaming";
             packages = [
-              # Keep this pinned with the agent-browser flake input: pi-agent-browser-native
-              # tracks specific agent-browser CLI versions in its command surface and result parsing.
-              "npm:pi-agent-browser-native@0.2.64"
-              "npm:pi-subagents@0.74.0"
-              "npm:pi-web-access@0.35.0"
-              "npm:pi-context-breadcrumbs"
+              "npm:pi-subagents@0.90.0"
+              "npm:pi-web-access@0.48.0"
+              "npm:pi-context-breadcrumbs@2.1.0"
               marginalia.passthru.packagePath
               slopchop.passthru.packagePath
               sessionDrain.passthru.packagePath
@@ -239,7 +224,6 @@ in
             1. Use an available service-specific MCP or CLI, such as `gh api` or the Datadog or Slack MCP.
             2. Use `web_search` or `fetch_content`.
             3. Use Browse.
-            4. Use `agent_browser`.
 
             The bare `browse` server controls the browser paired with the local host. A server named
             `<hostname>-browse` controls that remote host's browser over SSH. Use the local browser by

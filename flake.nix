@@ -29,11 +29,6 @@
       url = "github:rrvsh/aenyrathia/prime";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    agent-browser = {
-      url = "github:rrvsh/agent-browser-nix";
-      # agent-browser still uses the pre-module import-tree API.
-      inputs.import-tree.url = "github:vic/import-tree/d321337efd0f23a9eb14a42adb7b2c29313ab274";
-    };
     flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
     flake-parts.url = "github:hercules-ci/flake-parts";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
@@ -81,11 +76,6 @@
       # couples exact Selenium, Playwright browser, and FFmpeg revisions.
       # Following this flake's nixpkgs can silently change those components.
       # inputs.nixpkgs.follows = "nixpkgs";
-    };
-    pi.url = "github:rrvsh/pi-coding-agent-nix";
-    pi-claude-bridge = {
-      url = "github:rrvsh/pi-claude-bridge-nix";
-      inputs.nixpkgs.follows = "nixpkgs";
     };
     pi-slopchop = {
       url = "github:rrvsh/pi-slopchop-nix";

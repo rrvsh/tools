@@ -53,7 +53,6 @@ in
         };
       };
     machineModules = [
-      cfg.modules.nixos.agent-browser-shared
       cfg.modules.nixos.nvidia-graphics
       cfg.modules.nixos.windows-vm
       cfg.modules.nixos.xremap

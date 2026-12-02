@@ -7,7 +7,6 @@ in
   config.flake.modules = {
     darwin.profile-development = {
       imports = with cfg.modules.darwin; [
-        beads
         browse
         google-drive
         passwordless-sudo
@@ -42,7 +41,6 @@ in
     };
     nixos.profile-development = {
       imports = with cfg.modules.nixos; [
-        beads
         browse
         google-drive
         passwordless-sudo
