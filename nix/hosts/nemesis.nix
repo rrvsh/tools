@@ -62,6 +62,7 @@ in
       cfg.modules.nixos.musicgrabber
       cfg.modules.nixos.gtnh-server
       cfg.modules.nixos.gtnh-backups
+      cfg.modules.nixos.life-events
     ];
     extraMachineConfig =
       {

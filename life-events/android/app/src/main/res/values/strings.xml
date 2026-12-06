@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Life Events</string>
+    <string name="notification_channel">Quick capture</string>
+    <string name="notification_title">Capture a thought</string>
+    <string name="notification_description">Permanent shortcut for recording a human event</string>
+    <string name="notification_reply">Add note</string>
+</resources>
