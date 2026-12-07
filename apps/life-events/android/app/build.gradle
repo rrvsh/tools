@@ -1,0 +1,27 @@
+plugins {
+    id "com.android.application"
+}
+
+def eventToken = providers.environmentVariable("LIFE_EVENTS_TOKEN").orElse("").get()
+def sourceVersionCode = providers.environmentVariable("LIFE_EVENTS_VERSION_CODE").orElse("1").get().toInteger()
+def sourceVersionName = providers.environmentVariable("LIFE_EVENTS_VERSION_NAME").orElse("0.1.0-dev").get()
+
+android {
+    namespace "sh.rrvsh.lifeevents"
+    compileSdk 36
+    buildToolsVersion "36.0.0"
+
+    defaultConfig {
+        applicationId "sh.rrvsh.lifeevents"
+        minSdk 26
+        targetSdk 36
+        versionCode sourceVersionCode
+        versionName sourceVersionName
+        buildConfigField "String", "EVENT_TOKEN", groovy.json.JsonOutput.toJson(eventToken)
+        buildConfigField "String", "DEFAULT_SERVER_URL", groovy.json.JsonOutput.toJson("http://100.98.114.23:8787")
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+}

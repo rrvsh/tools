@@ -4,3 +4,11 @@ result
 
 # Session profiling artifacts
 sessions/profiles/
+
+# Life Events local state and build output
+life-events/android/.gradle/
+life-events/android/build/
+life-events/android/local.properties
+life-events/android/app/build/
+life-events/data/
+life-events/server/**/__pycache__/
