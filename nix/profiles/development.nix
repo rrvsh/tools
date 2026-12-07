@@ -94,10 +94,6 @@ in
             id = "4ZT5BUS-XHEVH3L-C3Z4XPK-RHCAYGR-HH7GWYE-IH2BJ24-A7XX4YU-R6BYTQI";
             addresses = [ "tcp://100.109.192.110:22000" ];
           };
-          mercury = {
-            id = "AXYVAEZ-LWIJDVN-6C2YABB-GI3M3QS-E6ZSI4D-ZBCYWD5-CD5MPS5-H2ZBAQG";
-            addresses = [ "tcp://100.127.209.56:22000" ];
-          };
           nemesis = {
             id = "4WDU7B4-WFIUQXA-AQZ5ZXH-XAJ5F22-RZ6OQGO-NJVCMV3-I3BRRHW-XG4PXQM";
             addresses = [ "tcp://100.98.114.23:22000" ];
