@@ -64,6 +64,21 @@ in
         programs.firefox = {
           enable = true;
           package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.firefox;
+          # Apply PDF colors without managing or locking individual Firefox profiles.
+          policies.Preferences = {
+            "pdfjs.forcePageColors" = {
+              Value = true;
+              Status = "default";
+            };
+            "pdfjs.pageColorsBackground" = {
+              Value = "#1b1b1b";
+              Status = "default";
+            };
+            "pdfjs.pageColorsForeground" = {
+              Value = "#d8d8d8";
+              Status = "default";
+            };
+          };
         };
         xdg = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           mimeApps = {
