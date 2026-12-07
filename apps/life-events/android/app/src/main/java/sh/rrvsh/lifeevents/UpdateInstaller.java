@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.provider.Settings;
+import android.util.Log;
 import android.widget.Toast;
 
 import java.io.File;
 
 final class UpdateInstaller {
+    private static final String LOG_TAG = "LifeEventsUpdate";
+
     static void install(Activity activity) {
         if (!activity.getPackageManager().canRequestPackageInstalls()) {
             Intent settings = new Intent(
@@ -34,6 +37,7 @@ final class UpdateInstaller {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             activity.startActivity(install);
         } catch (Exception error) {
+            Log.e(LOG_TAG, "Could not launch the Android package installer", error);
             Toast.makeText(activity, R.string.update_install_failed, Toast.LENGTH_LONG).show();
         }
     }
