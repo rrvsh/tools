@@ -49,8 +49,7 @@ public final class SyncJobService extends JobService {
     }
 
     private boolean syncPending() {
-        String serverUrl = getSharedPreferences("settings", MODE_PRIVATE)
-            .getString("server_url", BuildConfig.DEFAULT_SERVER_URL);
+        String serverUrl = AppConfig.serverUrl(this);
         try (EventStore store = new EventStore(this);
              Cursor cursor = store.getReadableDatabase().rawQuery(
                 "SELECT event_id, event_type, occurred_at, recorded_at, device_id, " +
@@ -92,7 +91,7 @@ public final class SyncJobService extends JobService {
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(10_000);
             connection.setDoOutput(true);
-            connection.setRequestProperty("Authorization", "Bearer " + BuildConfig.EVENT_TOKEN);
+            connection.setRequestProperty("Authorization", "Bearer " + AppConfig.token(this));
             connection.setRequestProperty("Content-Type", "application/json");
             byte[] body = event.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(body.length);

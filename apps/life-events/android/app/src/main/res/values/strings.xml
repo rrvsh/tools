@@ -14,4 +14,12 @@
     <string name="notification_description">Permanent shortcut for recording a human event</string>
     <string name="notification_content">Tap Add note, type, then send</string>
     <string name="notification_reply">Add note</string>
+    <string name="check_for_updates">Check for updates</string>
+    <string name="checking_for_updates">Checking for updates</string>
+    <string name="update_channel">App updates</string>
+    <string name="update_ready_title">Life Events update ready</string>
+    <string name="update_ready_content">Tap to install %1$s</string>
+    <string name="allow_updates">Allow Life Events to install apps, then tap the update again</string>
+    <string name="installing_update">Opening Android installer</string>
+    <string name="update_install_failed">Could not install the update</string>
 </resources>

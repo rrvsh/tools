@@ -74,9 +74,18 @@ public final class MainActivity extends Activity {
                 .putString("server_url", serverUrl.getText().toString().replaceAll("/+$", ""))
                 .apply();
             SyncJobService.schedule(this);
+            UpdateJobService.checkNow(this);
             Toast.makeText(this, R.string.connection_saved, Toast.LENGTH_SHORT).show();
         });
         layout.addView(saveConnection);
+
+        Button checkForUpdates = new Button(this);
+        checkForUpdates.setText(R.string.check_for_updates);
+        checkForUpdates.setOnClickListener(view -> {
+            UpdateJobService.checkNow(this);
+            Toast.makeText(this, R.string.checking_for_updates, Toast.LENGTH_SHORT).show();
+        });
+        layout.addView(checkForUpdates);
 
         setContentView(layout);
         if (android.os.Build.VERSION.SDK_INT >= 33
@@ -87,6 +96,11 @@ public final class MainActivity extends Activity {
             QuickCapture.show(this);
         }
         refreshStatus();
+        UpdateJobService.schedule(this);
+        UpdateJobService.checkNow(this);
+        if (UpdateJobService.ACTION_INSTALL_UPDATE.equals(getIntent().getAction())) {
+            UpdateInstaller.install(this);
+        }
     }
 
     private void capture() {

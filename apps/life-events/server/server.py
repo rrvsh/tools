@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
@@ -66,9 +67,16 @@ def connect(database: Path) -> sqlite3.Connection:
 
 
 class EventServer(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int], database: Path, token: str):
+    def __init__(
+        self,
+        address: tuple[str, int],
+        database: Path,
+        token: str,
+        android_releases: Path,
+    ):
         self.database = database
         self.token = token
+        self.android_releases = android_releases
         with closing(connect(database)):
             pass
         super().__init__(address, EventHandler)
@@ -89,16 +97,58 @@ class EventHandler(BaseHTTPRequestHandler):
         supplied = self.headers.get("Authorization", "").removeprefix("Bearer ")
         return bool(supplied) and hmac.compare_digest(supplied, self.server.token)
 
+    def android_metadata(self) -> dict[str, object] | None:
+        path = self.server.android_releases / "latest.json"
+        try:
+            metadata = json.loads(path.read_text())
+            sha256 = metadata["sha256"]
+            if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+                return None
+            return metadata
+        except (OSError, KeyError, TypeError, json.JSONDecodeError):
+            return None
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             self.send_json(HTTPStatus.OK, {"status": "ok"})
             return
+        if parsed.path.startswith("/v1/") and not self.authorized():
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+            return
+        if parsed.path == "/v1/android/latest":
+            metadata = self.android_metadata()
+            if metadata is None:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "no Android release"})
+            else:
+                public_metadata = {
+                    key: value for key, value in metadata.items() if not key.startswith("_")
+                }
+                self.send_json(HTTPStatus.OK, public_metadata)
+            return
+        release_match = re.fullmatch(r"/v1/android/releases/([0-9a-f]{64})\.apk", parsed.path)
+        if release_match is not None:
+            metadata = self.android_metadata()
+            sha256 = release_match.group(1)
+            if metadata is None or metadata["sha256"] != sha256:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "release not found"})
+                return
+            release = self.server.android_releases / "releases" / f"{sha256}.apk"
+            try:
+                size = release.stat().st_size
+                source = release.open("rb")
+            except OSError:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "release not found"})
+                return
+            with source:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/vnd.android.package-archive")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                shutil.copyfileobj(source, self.wfile)
+            return
         if parsed.path != "/v1/events":
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
-            return
-        if not self.authorized():
-            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
             return
         query = parse_qs(parsed.query)
         try:
@@ -217,7 +267,11 @@ def main() -> None:
         "LIFE_EVENTS_DB",
         Path.home() / ".local/share/life-events/human-events.sqlite3",
     ))
-    server = EventServer((bind, port), database, token)
+    android_releases = Path(os.environ.get(
+        "LIFE_EVENTS_ANDROID_RELEASES",
+        Path.home() / ".local/share/life-events/android",
+    ))
+    server = EventServer((bind, port), database, token, android_releases)
     print(f"life-events listening on http://{bind}:{port}", flush=True)
     server.serve_forever()
 
