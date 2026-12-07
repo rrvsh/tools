@@ -19,7 +19,6 @@
             </intent-filter>
         </activity>
         <receiver android:name=".CaptureReceiver" android:exported="false" />
-        <receiver android:name=".InstallResultReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:enabled="true" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -30,5 +29,10 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".UpdateJobService" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <provider
+            android:name=".UpdateApkProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

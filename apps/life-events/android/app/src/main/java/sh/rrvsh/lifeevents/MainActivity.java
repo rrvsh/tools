@@ -2,6 +2,7 @@ package sh.rrvsh.lifeevents;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -98,7 +99,18 @@ public final class MainActivity extends Activity {
         refreshStatus();
         UpdateJobService.schedule(this);
         UpdateJobService.checkNow(this);
-        if (UpdateJobService.ACTION_INSTALL_UPDATE.equals(getIntent().getAction())) {
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent intent) {
+        if (UpdateJobService.ACTION_INSTALL_UPDATE.equals(intent.getAction())) {
             UpdateInstaller.install(this);
         }
     }
