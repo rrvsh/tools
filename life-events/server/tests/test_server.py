@@ -32,8 +32,8 @@ class ServerTest(unittest.TestCase):
         )
         return urllib.request.urlopen(request)
 
-    def event(self):
-        return {
+    def event(self, **changes):
+        event = {
             "event_id": "019abcde-0000-7000-8000-000000000001",
             "event_type": "note.captured",
             "occurred_at": "2026-12-04T08:05:00Z",
@@ -43,6 +43,8 @@ class ServerTest(unittest.TestCase):
             "payload": {"text": "hello"},
             "schema_version": 1,
         }
+        event.update(changes)
+        return event
 
     def test_append_read_and_idempotent_retry(self):
         self.assertEqual(self.request("POST", "/v1/events", self.event()).status, 201)
@@ -52,12 +54,27 @@ class ServerTest(unittest.TestCase):
 
     def test_rejects_mutated_duplicate(self):
         self.request("POST", "/v1/events", self.event())
-        changed = self.event()
-        changed["payload"] = {"text": "changed"}
+        changed = self.event(payload={"text": "changed"})
         with self.assertRaises(urllib.error.HTTPError) as error:
             self.request("POST", "/v1/events", changed)
         self.assertEqual(error.exception.code, 409)
         error.exception.close()
+
+    def test_receive_cursor_includes_late_offline_events(self):
+        first = self.event(
+            event_id="019bcdef-0000-7000-8000-000000000002",
+            device_seq=2,
+        )
+        late = self.event(
+            event_id="018abcde-0000-7000-8000-000000000001",
+            device_seq=1,
+        )
+        self.request("POST", "/v1/events", first)
+        first_page = json.load(self.request("GET", "/v1/events?limit=1"))
+        cursor = first_page["events"][0]["received_seq"]
+        self.request("POST", "/v1/events", late)
+        second_page = json.load(self.request("GET", f"/v1/events?after={cursor}"))
+        self.assertEqual(second_page["events"][0]["event_id"], late["event_id"])
 
     def test_requires_authentication(self):
         with self.assertRaises(urllib.error.HTTPError) as error:

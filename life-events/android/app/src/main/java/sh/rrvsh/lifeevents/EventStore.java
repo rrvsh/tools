@@ -1,4 +1,4 @@
-package sh.rrv.lifeevents;
+package sh.rrvsh.lifeevents;
 
 import android.content.ContentValues;
 import android.content.Context;
@@ -23,6 +23,7 @@ final class EventStore extends SQLiteOpenHelper {
 
     @Override
     public void onCreate(SQLiteDatabase database) {
+        // Human events are immutable. sent_at is local outbox state, not part of the event itself.
         database.execSQL(
             "CREATE TABLE events (" +
             "event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, occurred_at TEXT NOT NULL, " +
@@ -34,12 +35,16 @@ final class EventStore extends SQLiteOpenHelper {
     }
 
     @Override
-    public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {}
+    public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
+        // Fail rather than silently running a newer app against an unmigrated event schema.
+        throw new IllegalStateException("Missing database migration from " + oldVersion + " to " + newVersion);
+    }
 
     String captureNote(String text) throws JSONException {
         SQLiteDatabase database = getWritableDatabase();
         database.beginTransaction();
         try {
+            // Allocate the per-device sequence inside the insert transaction so crashes cannot reuse it.
             database.execSQL("UPDATE metadata SET value = value + 1 WHERE key = 'device_seq'");
             long sequence;
             try (Cursor cursor = database.rawQuery(
@@ -53,6 +58,7 @@ final class EventStore extends SQLiteOpenHelper {
             event.put("event_type", "note.captured");
             event.put("occurred_at", now);
             event.put("recorded_at", now);
+            // Slice one has one writer. Replace this with a persisted installation identity before adding writers.
             event.put("device_id", "perseus");
             event.put("device_seq", sequence);
             event.put("payload_json", new JSONObject().put("text", text).toString());
@@ -73,6 +79,7 @@ final class EventStore extends SQLiteOpenHelper {
         }
     }
 
+    // UUIDv7 keeps client-generated IDs time-sortable without requiring the server to allocate them.
     private static String uuidV7() {
         byte[] bytes = new byte[16];
         RANDOM.nextBytes(bytes);

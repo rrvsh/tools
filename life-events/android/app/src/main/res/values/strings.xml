@@ -1,7 +1,17 @@
 <resources>
     <string name="app_name">Life Events</string>
+    <string name="main_description">Capture now. Structure later.</string>
+    <string name="note_hint">Met Sam for coffee at 10:30</string>
+    <string name="capture">Capture</string>
+    <string name="pending_count">%1$d waiting to sync</string>
+    <string name="server_url_hint">http://100.98.114.23:8787</string>
+    <string name="save_connection">Save connection</string>
+    <string name="connection_saved">Connection saved</string>
+    <string name="captured">Captured</string>
+    <string name="capture_failed">Capture failed</string>
     <string name="notification_channel">Quick capture</string>
     <string name="notification_title">Capture a thought</string>
     <string name="notification_description">Permanent shortcut for recording a human event</string>
+    <string name="notification_content">Tap Add note, type, then send</string>
     <string name="notification_reply">Add note</string>
 </resources>

@@ -1,4 +1,4 @@
-package sh.rrv.lifeevents;
+package sh.rrvsh.lifeevents;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

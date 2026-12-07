@@ -1,4 +1,4 @@
-package sh.rrv.lifeevents;
+package sh.rrvsh.lifeevents;
 
 import android.Manifest;
 import android.app.Activity;
@@ -21,7 +21,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        setTitle("Life Events");
+        setTitle(R.string.app_name);
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -29,19 +29,19 @@ public final class MainActivity extends Activity {
         layout.setBackgroundColor(Color.rgb(245, 241, 232));
 
         TextView title = new TextView(this);
-        title.setText("Life Events");
+        title.setText(R.string.app_name);
         title.setTextSize(30);
         title.setTextColor(Color.rgb(25, 34, 29));
         layout.addView(title);
 
         TextView description = new TextView(this);
-        description.setText("Capture now. Structure later.");
+        description.setText(R.string.main_description);
         description.setTextSize(16);
         description.setPadding(0, 8, 0, 40);
         layout.addView(description);
 
         note = new EditText(this);
-        note.setHint("Met Sam for coffee at 10:30");
+        note.setHint(R.string.note_hint);
         note.setMinLines(3);
         note.setGravity(android.view.Gravity.TOP);
         note.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
         ));
 
         Button capture = new Button(this);
-        capture.setText("Capture");
+        capture.setText(R.string.capture);
         capture.setOnClickListener(view -> capture());
         layout.addView(capture);
 
@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
         layout.addView(status);
 
         serverUrl = new EditText(this);
-        serverUrl.setHint("http://100.98.114.23:8787");
+        serverUrl.setHint(R.string.server_url_hint);
         serverUrl.setSingleLine(true);
         serverUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         serverUrl.setText(getSharedPreferences("settings", MODE_PRIVATE)
@@ -68,13 +68,13 @@ public final class MainActivity extends Activity {
         layout.addView(serverUrl);
 
         Button saveConnection = new Button(this);
-        saveConnection.setText("Save connection");
+        saveConnection.setText(R.string.save_connection);
         saveConnection.setOnClickListener(view -> {
             getSharedPreferences("settings", MODE_PRIVATE).edit()
                 .putString("server_url", serverUrl.getText().toString().replaceAll("/+$", ""))
                 .apply();
             SyncJobService.schedule(this);
-            Toast.makeText(this, "Connection saved", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.connection_saved, Toast.LENGTH_SHORT).show();
         });
         layout.addView(saveConnection);
 
@@ -99,15 +99,15 @@ public final class MainActivity extends Activity {
             note.setText("");
             SyncJobService.schedule(this);
             refreshStatus();
-            Toast.makeText(this, "Captured", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.captured, Toast.LENGTH_SHORT).show();
         } catch (Exception error) {
-            Toast.makeText(this, "Capture failed", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.capture_failed, Toast.LENGTH_LONG).show();
         }
     }
 
     private void refreshStatus() {
         try (EventStore store = new EventStore(this)) {
-            status.setText(store.pendingCount() + " waiting to sync");
+            status.setText(getString(R.string.pending_count, store.pendingCount()));
         }
     }
 

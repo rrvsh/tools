@@ -1,4 +1,4 @@
-package sh.rrv.lifeevents;
+package sh.rrvsh.lifeevents;
 
 import android.Manifest;
 import android.app.Notification;
@@ -12,7 +12,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 
 final class QuickCapture {
-    static final String ACTION_CAPTURE = "sh.rrv.lifeevents.CAPTURE";
+    static final String ACTION_CAPTURE = "sh.rrvsh.lifeevents.CAPTURE";
     static final String REMOTE_INPUT = "note";
     static final int NOTIFICATION_ID = 1;
     private static final String CHANNEL_ID = "quick-capture";
@@ -36,6 +36,7 @@ final class QuickCapture {
         }
 
         Intent captureIntent = new Intent(context, CaptureReceiver.class).setAction(ACTION_CAPTURE);
+        // RemoteInput writes its reply into the PendingIntent, so this one must stay mutable.
         PendingIntent capturePendingIntent = PendingIntent.getBroadcast(
             context,
             0,
@@ -61,7 +62,7 @@ final class QuickCapture {
         Notification notification = new Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_capture)
             .setContentTitle(context.getString(R.string.notification_title))
-            .setContentText("Tap Add note, type, then send")
+            .setContentText(context.getString(R.string.notification_content))
             .setContentIntent(appPendingIntent)
             .addAction(action)
             .setOngoing(true)

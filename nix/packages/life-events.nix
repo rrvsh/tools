@@ -2,16 +2,6 @@
 {
   perSystem =
     { pkgs, ... }:
-    let
-      androidSdk =
-        (pkgs.androidenv.composeAndroidPackages {
-          buildToolsVersions = [ "36.0.0" ];
-          includeEmulator = false;
-          includeNDK = false;
-          includeSystemImages = false;
-          platformVersions = [ "36" ];
-        }).androidsdk;
-    in
     {
       packages.life-events-server = pkgs.writeShellApplication {
         name = "life-events-server";
@@ -21,17 +11,30 @@
         '';
       };
 
-      devShells.life-events = pkgs.mkShell {
-        packages = [
-          androidSdk
-          pkgs.android-tools
-          pkgs.gradle
-          pkgs.jdk17
-          pkgs.python3
-        ];
-        ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
-        JAVA_HOME = pkgs.jdk17.home;
-        GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdk}/libexec/android-sdk/build-tools/36.0.0/aapt2";
-      };
+      devShells.life-events =
+        let
+          androidSdk =
+            (pkgs.androidenv.composeAndroidPackages {
+              buildToolsVersions = [ "36.0.0" ];
+              includeEmulator = false;
+              includeNDK = false;
+              includeSystemImages = false;
+              platformVersions = [ "36" ];
+            }).androidsdk;
+        in
+        pkgs.mkShell {
+          packages = [
+            androidSdk
+            pkgs.android-tools
+            pkgs.gradle
+            pkgs.jdk17
+            pkgs.python3
+            pkgs.sops
+          ];
+          ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
+          JAVA_HOME = pkgs.jdk17.home;
+          # Gradle's downloaded AAPT2 is a generic dynamically linked binary that cannot run on NixOS.
+          GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdk}/libexec/android-sdk/build-tools/36.0.0/aapt2";
+        };
     };
 }

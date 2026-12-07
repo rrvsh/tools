@@ -6,8 +6,6 @@ result
 sessions/profiles/
 
 # Life Events local state and build output
-life-events/.runtime.env
-life-events/android-token.txt
 life-events/android/.gradle/
 life-events/android/build/
 life-events/android/local.properties

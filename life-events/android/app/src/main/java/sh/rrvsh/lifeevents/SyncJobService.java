@@ -1,4 +1,4 @@
-package sh.rrv.lifeevents;
+package sh.rrvsh.lifeevents;
 
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
@@ -7,6 +7,7 @@ import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
 import android.database.Cursor;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -19,10 +20,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class SyncJobService extends JobService {
+    private static final String LOG_TAG = "LifeEventsSync";
     private static final int JOB_ID = 7401;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     static void schedule(Context context) {
+        // Reusing one persisted job coalesces captures while retaining retries across reboots.
         JobInfo job = new JobInfo.Builder(
             JOB_ID,
             new ComponentName(context, SyncJobService.class)
@@ -52,7 +55,7 @@ public final class SyncJobService extends JobService {
              Cursor cursor = store.getReadableDatabase().rawQuery(
                 "SELECT event_id, event_type, occurred_at, recorded_at, device_id, " +
                 "device_seq, payload_json, schema_version FROM events " +
-                "WHERE sent_at IS NULL ORDER BY device_seq LIMIT 100",
+                "WHERE sent_at IS NULL ORDER BY device_seq",
                 null
              )) {
             while (cursor.moveToNext()) {
@@ -75,6 +78,8 @@ public final class SyncJobService extends JobService {
             }
             return true;
         } catch (Exception error) {
+            // Do not log event payloads: failures may contain private human entries.
+            Log.e(LOG_TAG, "Could not synchronize pending events", error);
             return false;
         }
     }
@@ -95,8 +100,13 @@ public final class SyncJobService extends JobService {
                 output.write(body);
             }
             int status = connection.getResponseCode();
-            return status == 200 || status == 201;
+            if (status == 200 || status == 201) {
+                return true;
+            }
+            Log.e(LOG_TAG, "Event server returned HTTP " + status);
+            return false;
         } catch (Exception error) {
+            Log.e(LOG_TAG, "Could not reach event server", error);
             return false;
         } finally {
             if (connection != null) {

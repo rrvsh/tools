@@ -16,7 +16,7 @@ First slice of a personal append-only event log.
 The service listens on Nemesis's Tailscale address at port 8787.
 
 - `POST /v1/events` appends an idempotent event.
-- `GET /v1/events?after=<uuid>&limit=500` reads events in UUIDv7 order.
+- `GET /v1/events?after=<receive-sequence>&limit=500` reads events in server receive order.
 - `GET /health` reports service health.
 
 Authenticated routes require `Authorization: Bearer <token>`.
@@ -32,8 +32,10 @@ nix develop .#life-events -c sh -c 'cd life-events/server && python -m unittest 
 Build the Android APK:
 
 ```sh
-LIFE_EVENTS_TOKEN="$(<life-events/android-token.txt)" \
-  nix develop .#life-events -c sh -c 'cd life-events/android && gradle assembleDebug'
+LIFE_EVENTS_TOKEN="$(nix shell github:NixOS/nixpkgs/nixos-unstable#sops -c \
+  sops --decrypt --extract '[\"life-events\"][\"token\"]' sops/life-events.yaml)" \
+  NIXPKGS_ALLOW_UNFREE=1 NIXPKGS_ACCEPT_ANDROID_SDK_LICENSE=1 \
+  nix develop --impure .#life-events -c sh -c 'cd life-events/android && gradle assembleDebug'
 ```
 
-The token and runtime environment files are intentionally ignored.
+The encrypted token is stored with SOPS. Android embeds it at build time; Nemesis renders the same value into the service environment at activation time.

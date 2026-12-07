@@ -1,4 +1,4 @@
-package sh.rrv.lifeevents;
+package sh.rrvsh.lifeevents;
 
 import android.app.RemoteInput;
 import android.content.BroadcastReceiver;
@@ -22,9 +22,9 @@ public final class CaptureReceiver extends BroadcastReceiver {
         try (EventStore store = new EventStore(context)) {
             store.captureNote(text);
             SyncJobService.schedule(context);
-            Toast.makeText(context, "Captured", Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, R.string.captured, Toast.LENGTH_SHORT).show();
         } catch (Exception error) {
-            Toast.makeText(context, "Capture failed", Toast.LENGTH_LONG).show();
+            Toast.makeText(context, R.string.capture_failed, Toast.LENGTH_LONG).show();
         }
         QuickCapture.show(context);
     }
