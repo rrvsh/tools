@@ -1,6 +1,6 @@
 ---
 name: zmx
-description: Manage ZMX sessions. Use this when asked to kill yourself or the session.
+description: Manage ZMX sessions. Use this when asked to kill yourself or the session, or when setting the session name.
 ---
 
 # ZMX
@@ -17,13 +17,7 @@ When explicitly instructed to name the current session, set its `title` label to
 ZMX_SESSION_PREFIX= zmx set . title=<short-descriptive-name>
 ```
 
-Verify the label afterward:
-
-```sh
-ZMX_SESSION_PREFIX= zmx get .
-```
-
-This changes the displayed title, not the underlying timestamp-based session name.
+The ZMX title extension displays this label in Pi's footer. This does not change Pi's generated thread title or the underlying timestamp-based ZMX session name.
 
 ## Kill the current session and its containing shell
 
