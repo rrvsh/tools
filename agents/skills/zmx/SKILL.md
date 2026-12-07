@@ -11,7 +11,9 @@ Use `tmux` for anything requiring multiplexing or session management.
 
 ## Name the current live session
 
-When explicitly instructed to name the current session, set its `title` label to a short, descriptive lower-case kebab-case name:
+The top-level interactive agent owns the shared session title. Delegated subagents use the same ZMX session and must not set or clear its `title` for their own task. They may suggest a title to the top-level agent instead.
+
+When explicitly instructed to name the current session, the top-level agent sets its `title` label to a short, descriptive lower-case kebab-case name:
 
 ```sh
 ZMX_SESSION_PREFIX= zmx set . title=<short-descriptive-name>
