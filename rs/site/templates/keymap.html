@@ -1,0 +1,10 @@
+{% extends "base.html" %} {% block content %}
+<link href="/static/keymap.css" rel="stylesheet" />
+
+<div class="content keymap-page">
+  <h1>ZMK keymap</h1>
+  <p>This is the shared keymap used by my Urchin and Dolphin34 split keyboards.</p>
+  <p><a href="https://github.com/rrvsh/zmk-urchin">View the firmware source</a> or <a href="/static/zmk-keymap.html">open the keymap by itself</a>.</p>
+  <iframe class="keymap-frame" src="/static/zmk-keymap.html" title="Shared Urchin and Dolphin34 ZMK keymap" loading="lazy"></iframe>
+</div>
+{% endblock %}

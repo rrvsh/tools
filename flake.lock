@@ -1268,7 +1268,8 @@
         "pi-session-drain": "pi-session-drain",
         "pi-slopchop": "pi-slopchop",
         "sops-nix": "sops-nix",
-        "tuigreet": "tuigreet"
+        "tuigreet": "tuigreet",
+        "zmk-urchin": "zmk-urchin"
       }
     },
     "rust-overlay": {
@@ -1526,6 +1527,23 @@
       "original": {
         "owner": "hyprwm",
         "repo": "xdg-desktop-portal-hyprland",
+        "type": "github"
+      }
+    },
+    "zmk-urchin": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791186049,
+        "narHash": "sha256-AKVxYikF7J4zPFGm1hTNOCle2moSdCLPabdf3E1mVUU=",
+        "owner": "rrvsh",
+        "repo": "zmk-urchin",
+        "rev": "86bec56f20dc59d9ac59ef543fc59ba156e4c30a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rrvsh",
+        "ref": "prime",
+        "repo": "zmk-urchin",
         "type": "github"
       }
     }
