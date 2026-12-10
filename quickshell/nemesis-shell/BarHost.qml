@@ -1,11 +1,13 @@
 pragma ComponentBehavior: Bound
 
 // PanelWindow is creatable at runtime despite the Quickshell 0.3.0 qmltypes annotation.
-// qmllint disable uncreatable-type
+// Mpris.players exposes values at runtime, but UntypedObjectModel omits it from qmltypes.
+// qmllint disable uncreatable-type missing-property
 
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Services.Mpris
 import Quickshell.Wayland
 
 Scope {
@@ -16,6 +18,7 @@ Scope {
     property bool revealRequested: false
     property bool powerMenuOpen: false
     property int hoveredControls: 0
+    readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
 
     function setControlHovered(hovered) {
         hoveredControls += hovered ? 1 : -1;
@@ -89,6 +92,9 @@ Scope {
                 item: currentTask
             }
             Region {
+                item: nowPlaying
+            }
+            Region {
                 item: currentTime
             }
             Region {
@@ -130,6 +136,34 @@ Scope {
                 top: parent.top
                 left: parent.left
                 topMargin: 4
+            }
+
+            HoverHandler {
+                onHoveredChanged: root.setControlHovered(hovered)
+            }
+        }
+
+        Pill {
+            id: nowPlaying
+
+            visible: root.musicPlayer !== null && root.musicPlayer.playbackState !== MprisPlaybackState.Stopped && root.musicPlayer.trackTitle.length > 0
+            maximumWidth: 480
+            text: {
+                const artist = root.musicPlayer?.trackArtist ?? "";
+                const title = root.musicPlayer?.trackTitle ?? "";
+                return artist.length > 0 ? `${artist} — ${title}` : title;
+            }
+            anchors {
+                top: parent.top
+                left: currentTask.right
+                topMargin: 4
+                leftMargin: 6
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.musicPlayer?.togglePlaying()
             }
 
             HoverHandler {
