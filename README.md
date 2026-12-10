@@ -110,7 +110,9 @@ reboot-to-windows --check
 reboot-to-windows
 ```
 
-The Quickshell power menu uses the same guarded native-reboot command.
+The guarded helper resolves the Windows firmware entry by its ESP identity and loader path, sets UEFI `BootNext`, verifies it, and then reboots. It does not use an EDK2 shell device mapping. Nemesis also repairs the persistent physical order at boot: UEFI USB entries, systemd-boot, Windows Boot Manager, then remaining entries.
+
+The Windows-side native-boot guard is tracked in [`windows/nemesis-boot-order`](windows/nemesis-boot-order). It only reorders existing entries, does nothing inside `zagreus`, and never changes Windows Boot Manager's internal default. The Quickshell power menu uses the same guarded native-reboot command.
 
 ## acknowledgements
 

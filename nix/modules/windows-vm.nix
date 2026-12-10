@@ -8,10 +8,6 @@
       ...
     }:
     let
-      # The boot entry name is shared by systemd-boot and the reboot helper so
-      # the top bar cannot drift to a different firmware target.
-      windowsBootName = "11-pro";
-      windowsBootEntry = "windows_${windowsBootName}.conf";
       # The serial-based path remains stable when NVMe discovery order changes.
       windowsDisk = "/dev/disk/by-id/nvme-CT2000P3SSD8_2325E6E6888E";
       windowsOwnershipState = "/run/zagreus-windows-disk.state";
@@ -243,9 +239,9 @@
           config.virtualisation.libvirtd.package
           pkgs.coreutils
           pkgs.findutils
-          pkgs.glibc.bin
+          pkgs.efibootmgr
+          pkgs.gawk
           pkgs.gnugrep
-          pkgs.jq
           pkgs.procps
           pkgs.psmisc
           pkgs.systemd
@@ -280,61 +276,73 @@
             exit 0
           fi
 
-          if ! bootctl --variables=yes list --json=short | jq --exit-status --arg entry ${lib.escapeShellArg windowsBootEntry} 'any(.[]; .id == $entry)' >/dev/null; then
-            echo "Windows boot entry ${windowsBootEntry} is unavailable" >&2
+          boot_order=/run/current-system/sw/bin/nemesis-boot-order
+          if [[ ! -x "$boot_order" ]]; then
+            echo "Nemesis firmware boot-order helper is unavailable" >&2
             exit 1
           fi
-
           if [[ "$mode" == "--check" ]]; then
-            echo "Windows boot entry is available; disk access will be checked before reboot"
+            if ! windows_id=$($boot_order windows-id); then
+              echo "Windows firmware boot entry is unavailable" >&2
+              exit 1
+            fi
+            echo "Windows firmware boot entry Boot$windows_id is available; disk access will be checked before reboot"
             exit 0
           fi
 
-          read_oneshot() {
-            for variable in /sys/firmware/efi/efivars/LoaderEntryOneShot-*; do
-              [[ -e "$variable" ]] || continue
-              dd if="$variable" bs=1 skip=4 status=none | iconv -f UTF-16LE -t UTF-8 | tr -d '\0'
-              return
-            done
+          read_bootnext() {
+            efibootmgr | awk '/^BootNext:/ { print toupper($2) }'
           }
-          clear_oneshot() {
-            bootctl --variables=yes set-oneshot ""
+          if existing_bootnext=$(read_bootnext) && [[ -n "$existing_bootnext" ]]; then
+            echo "Refusing to replace existing BootNext=$existing_bootnext" >&2
+            exit 1
+          fi
+
+          $boot_order repair
+          windows_id=$($boot_order windows-id)
+          clear_armed_bootnext() {
+            current=$(read_bootnext)
+            if [[ "$current" == "$windows_id" ]]; then
+              efibootmgr --delete-bootnext >/dev/null
+            elif [[ -n "$current" ]]; then
+              echo "Leaving unrelated BootNext=$current unchanged" >&2
+            fi
           }
           rollback() {
             status=$?
             trap - EXIT
-            clear_oneshot || true
+            clear_armed_bootnext || true
             ${lib.getExe windowsDiskControl} release || true
             exit "$status"
           }
 
           ${lib.getExe windowsDiskControl} claim
           trap rollback EXIT
-          bootctl --variables=yes set-oneshot ${lib.escapeShellArg windowsBootEntry}
-          actual=$(read_oneshot)
-          if [[ "$actual" != ${lib.escapeShellArg windowsBootEntry} ]]; then
-            echo "Could not verify the Windows one-shot boot entry" >&2
+          efibootmgr --bootnext "$windows_id"
+          actual=$(read_bootnext)
+          if [[ "$actual" != "$windows_id" ]]; then
+            echo "Could not verify Windows BootNext; expected $windows_id, got ''${actual:-unset}" >&2
             exit 1
           fi
 
           if [[ "$mode" == "--prepare-only" ]]; then
-            clear_oneshot
-            if [[ -n "$(read_oneshot)" ]]; then
-              echo "Could not clear the Windows one-shot boot entry" >&2
+            clear_armed_bootnext
+            if [[ -n "$(read_bootnext)" ]]; then
+              echo "Could not clear Windows BootNext" >&2
               exit 1
             fi
             ${lib.getExe windowsDiskControl} release
             trap - EXIT
-            echo "Set, verified and cleared the Windows one-shot boot entry"
+            echo "Set, verified and cleared Windows BootNext"
             exit 0
           fi
 
           sync
           trap - EXIT
           if ! systemctl reboot; then
-            clear_oneshot
+            clear_armed_bootnext
             ${lib.getExe windowsDiskControl} release
-            echo "Reboot failed; cleared the Windows one-shot boot entry" >&2
+            echo "Reboot failed; cleared Windows BootNext" >&2
             exit 1
           fi
         '';
@@ -358,10 +366,6 @@
       };
     in
     {
-      boot.loader.systemd-boot.windows.${windowsBootName} = {
-        title = "Windows 11 Pro";
-        efiDeviceHandle = "HD0d";
-      };
       environment = {
         sessionVariables.LIBVIRT_DEFAULT_URI = "qemu:///system";
         systemPackages = [
