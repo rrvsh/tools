@@ -16,7 +16,6 @@ in
       "development"
     ];
     modules = [
-      cfg.modules.darwin.agi
       cfg.modules.darwin.user-primary
       cfg.modules.darwin.aerospace
       (
