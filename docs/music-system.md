@@ -119,7 +119,7 @@ A future organiser should preserve embedded provenance, move lyrics and other si
 
 ## Playback
 
-MPD indexes all supported audio recursively under `~/Music`. This includes the DJ and Mine libraries, the MusicGrabber inbox, Mixxx recordings and future sibling collections. It reads embedded tags during its library scan and caches them in its own database. rmpc, mpc, MPRIS and Quickshell query MPD; they do not independently parse every audio file.
+MPD indexes all supported audio recursively under `~/Music`. This includes the DJ and Mine libraries, the MusicGrabber inbox, Mixxx recordings and future sibling collections. It reads embedded tags during its library scan and caches them in its own database. rmpc, mpc, MPRIS and Quickshell query MPD; they do not independently parse every audio file. Quickshell provides the compact now-playing controls, while rmpc remains the advanced queue and library browser in a dedicated floating terminal window.
 
 MPD outputs directly to PipeWire, listens only on `127.0.0.1:6600`, and applies track ReplayGain tags when present. Moving or retagging files normally requires `mpc update`; use `mpc rescan` only when unchanged files must be read again.
 

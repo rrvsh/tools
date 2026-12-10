@@ -17,8 +17,20 @@ Scope {
 
     property bool revealRequested: false
     property bool powerMenuOpen: false
+    property bool musicMenuOpen: false
     property int hoveredControls: 0
     readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
+
+    function setMusicMenuOpen(open) {
+        musicMenuOpen = open && musicPlayer !== null;
+        if (musicMenuOpen) {
+            powerMenuOpen = false;
+            hideTimer.stop();
+            revealRequested = true;
+        } else if (!powerMenuOpen) {
+            hideTimer.restart();
+        }
+    }
 
     function setControlHovered(hovered) {
         hoveredControls += hovered ? 1 : -1;
@@ -36,11 +48,16 @@ Scope {
 
         interval: 300
         onTriggered: {
-            if (root.hoveredControls === 0) {
+            if (root.hoveredControls === 0 && !root.musicMenuOpen) {
                 root.powerMenuOpen = false;
                 root.revealRequested = false;
             }
         }
+    }
+
+    onMusicPlayerChanged: {
+        if (root.musicPlayer === null)
+            root.setMusicMenuOpen(false);
     }
 
     SystemClock {
@@ -82,7 +99,7 @@ Scope {
         id: barWindow
 
         screen: root.modelData
-        visible: (Hyprland.monitorFor(root.modelData)?.activeWorkspace?.toplevels?.values.length ?? 0) === 0 || root.revealRequested || root.powerMenuOpen
+        visible: (Hyprland.monitorFor(root.modelData)?.activeWorkspace?.toplevels?.values.length ?? 0) === 0 || root.revealRequested || root.powerMenuOpen || root.musicMenuOpen
         implicitHeight: root.powerMenuOpen ? 72 : 31
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
@@ -146,11 +163,13 @@ Scope {
         Pill {
             id: nowPlaying
 
-            visible: root.musicPlayer !== null && root.musicPlayer.playbackState !== MprisPlaybackState.Stopped && root.musicPlayer.trackTitle.length > 0
+            visible: root.musicPlayer !== null
             maximumWidth: 480
             text: {
                 const artist = root.musicPlayer?.trackArtist ?? "";
                 const title = root.musicPlayer?.trackTitle ?? "";
+                if (title.length === 0)
+                    return "Music";
                 return artist.length > 0 ? `${artist} — ${title}` : title;
             }
             anchors {
@@ -162,13 +181,28 @@ Scope {
 
             MouseArea {
                 anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.musicPlayer?.togglePlaying()
+                onClicked: mouse => {
+                    if (mouse.button === Qt.MiddleButton)
+                        root.musicPlayer?.togglePlaying();
+                    else
+                        root.setMusicMenuOpen(!root.musicMenuOpen);
+                }
             }
 
             HoverHandler {
                 onHoveredChanged: root.setControlHovered(hovered)
             }
+        }
+
+        MusicPopup {
+            player: root.musicPlayer
+            parentWindow: barWindow
+            relativeX: nowPlaying.x
+            relativeY: nowPlaying.y + nowPlaying.height + 6
+            visible: root.musicMenuOpen
+            onDismissRequested: root.setMusicMenuOpen(false)
         }
 
         Pill {
@@ -202,6 +236,7 @@ Scope {
                 onClicked: {
                     root.powerMenuOpen = !root.powerMenuOpen;
                     if (root.powerMenuOpen) {
+                        root.setMusicMenuOpen(false);
                         hideTimer.stop();
                         root.revealRequested = true;
                     } else {

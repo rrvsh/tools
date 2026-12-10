@@ -35,7 +35,9 @@ Run `mpc update` after moving, adding or retagging files. MPD also watches for o
 
 ## Opening rmpc
 
-Press `Alt+Ctrl+3` or run:
+Press `Alt+Ctrl+3` or choose **Open library** from the Quickshell music card. Both launch rmpc in a dedicated, centered floating Ghostty window sized to the current monitor. The fixed `nemesis-rmpc` window title lets Hyprland identify that browser without changing normal Ghostty windows.
+
+To use rmpc in the current terminal instead, run:
 
 ```bash
 rmpc
@@ -150,9 +152,14 @@ MPD is configured with track ReplayGain and limiting enabled. If a file contains
 
 ## Quickshell
 
-The now-playing pill appears at the top-left, beside the current-task pill, when MPD has a titled track in Playing or Paused state. It displays `Artist — Title`; clicking it toggles play and pause.
+The music pill appears at the top-left, beside the current-task pill, whenever the MPD MPRIS service exists, including while playback is stopped. It displays `Artist — Title` when metadata is available and falls back to `Music` otherwise.
 
-When the top bar is hidden by an occupied workspace, move the pointer against the top two-pixel screen edge to reveal it.
+- Left-click opens or closes a native music card beneath the pill.
+- Middle-click toggles play and pause immediately.
+- The card shows album art with a fallback, title, artist, album, playback state, elapsed and total time, seek and volume sliders, previous/play-pause/next controls, random and repeat modes, and the rmpc **Open library** action. Unsupported MPRIS controls are disabled.
+- Click outside the card or press `Escape` to dismiss it.
+
+The top bar remains visible while the card is open. When the bar is otherwise hidden by an occupied workspace, move the pointer against the top two-pixel screen edge to reveal it.
 
 ## Network and service boundary
 

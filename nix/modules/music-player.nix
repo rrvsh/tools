@@ -15,11 +15,18 @@ in
         ...
       }:
       let
+        openMusicLibrary = pkgs.writeShellApplication {
+          name = "open-music-library";
+          text = ''
+            exec ${lib.getExe pkgs.ghostty} --title=nemesis-rmpc --window-decoration=none -e ${lib.getExe pkgs.rmpc}
+          '';
+        };
         playerctlCommand = "${lib.getExe pkgs.playerctl} --player=mpd";
       in
       {
         home.packages = with pkgs; [
           mpc
+          openMusicLibrary
           playerctl
         ];
         services.mpd = {
@@ -80,44 +87,59 @@ in
             Service.UMask = "0077";
           };
         };
-        wayland.windowManager.hyprland.settings.bind = [
-          {
-            _args = [
-              "XF86AudioPlay"
-              (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} play-pause")'')
+        wayland.windowManager.hyprland.settings = {
+          bind = [
+            {
+              _args = [
+                "XF86AudioPlay"
+                (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} play-pause")'')
+              ];
+            }
+            {
+              _args = [
+                "XF86AudioPause"
+                (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} play-pause")'')
+              ];
+            }
+            {
+              _args = [
+                "XF86AudioNext"
+                (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} next")'')
+              ];
+            }
+            {
+              _args = [
+                "XF86AudioPrev"
+                (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} previous")'')
+              ];
+            }
+            {
+              _args = [
+                "XF86AudioStop"
+                (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} stop")'')
+              ];
+            }
+            {
+              _args = [
+                "ALT + CTRL + 3"
+                (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${lib.getExe openMusicLibrary}")'')
+              ];
+            }
+          ];
+          window_rule = {
+            name = "nemesis-rmpc";
+            match = {
+              initial_class = "^com[.]mitchellh[.]ghostty$";
+              initial_title = "^nemesis-rmpc$";
+            };
+            float = true;
+            center = true;
+            size = [
+              "monitor_w * 0.68"
+              "monitor_h * 0.74"
             ];
-          }
-          {
-            _args = [
-              "XF86AudioPause"
-              (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} play-pause")'')
-            ];
-          }
-          {
-            _args = [
-              "XF86AudioNext"
-              (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} next")'')
-            ];
-          }
-          {
-            _args = [
-              "XF86AudioPrev"
-              (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} previous")'')
-            ];
-          }
-          {
-            _args = [
-              "XF86AudioStop"
-              (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${playerctlCommand} stop")'')
-            ];
-          }
-          {
-            _args = [
-              "ALT + CTRL + 3"
-              (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${lib.getExe pkgs.ghostty} -e ${lib.getExe pkgs.rmpc}")'')
-            ];
-          }
-        ];
+          };
+        };
       };
   };
 }
