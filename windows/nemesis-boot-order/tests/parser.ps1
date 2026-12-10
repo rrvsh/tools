@@ -46,6 +46,7 @@ $description.CopyTo($loadOption, 6)
 $devicePath.CopyTo($loadOption, 6 + $description.Length)
 
 $parsed = [FirmwareNative]::ParseLoadOption($loadOption)
+if (-not $parsed.Active) { throw 'active load-option attribute was not detected' }
 if ($parsed.PartitionGuid -ne $partition) { throw "partition mismatch: $($parsed.PartitionGuid)" }
 if ($parsed.FilePath -ne '\EFI\systemd\systemd-bootx64.efi') { throw "path mismatch: $($parsed.FilePath)" }
 if (-not $parsed.HasUsbNode) { throw 'USB device-path node was not detected' }

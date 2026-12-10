@@ -48,6 +48,7 @@ public sealed class FirmwareVariable {
 }
 
 public sealed class FirmwareEntry {
+    public bool Active { get; set; }
     public Guid? PartitionGuid { get; set; }
     public string FilePath { get; set; }
     public bool HasUsbNode { get; set; }
@@ -114,7 +115,7 @@ public static class FirmwareNative {
         int pathEnd = pathStart + pathLength;
         if (pathStart > data.Length || pathEnd > data.Length) throw new InvalidOperationException("EFI device path is truncated");
 
-        var result = new FirmwareEntry();
+        var result = new FirmwareEntry { Active = (BitConverter.ToUInt32(data, 0) & 1) != 0 };
         var path = new StringBuilder();
         for (int offset = pathStart; offset + 4 <= pathEnd;) {
             byte type = data[offset];
@@ -169,10 +170,16 @@ public static class FirmwareNative {
         $entry.FilePath -ieq $WindowsPath
     })
     if ($linux.Count -ne 1) { throw "expected one Linux entry, found $($linux.Count)" }
-    if ($windows.Count -ne 1) { throw "expected one Windows entry, found $($windows.Count)" }
+    if (-not $entries[$linux[0]].Active) { throw "Linux entry Boot$('{0:X4}' -f $linux[0]) is inactive" }
+    if ($windows.Count -lt 1) { throw "expected at least one Windows entry, found $($windows.Count)" }
+    $activeWindows = @($windows | Where-Object { $entries[$_].Active })
+    if ($activeWindows.Count -lt 1) { throw 'expected at least one active Windows entry, found 0' }
 
+    # Some firmware keeps a duplicate, device-path-identical Windows entry next to the real
+    # one. $activeWindows is built in BootOrder sequence, so the first entry is the active
+    # match this firmware boots first; promote it and leave duplicates in the untouched tail.
     $usb = @($order | Where-Object { $entries[$_].HasUsbNode })
-    $managed = @($usb) + @($linux[0], $windows[0])
+    $managed = @($usb) + @($linux[0], $activeWindows[0])
     $remaining = @($order | Where-Object { $managed -notcontains $_ })
     $expected = @($managed) + @($remaining)
     $correct = (($order -join ',') -eq ($expected -join ','))
@@ -187,12 +194,14 @@ public static class FirmwareNative {
         exit 0
     }
 
+    $changed = $false
     if (-not $correct) {
         $bytes = [byte[]]::new($expected.Count * 2)
         for ($index = 0; $index -lt $expected.Count; $index++) {
             [BitConverter]::GetBytes([uint16]$expected[$index]).CopyTo($bytes, $index * 2)
         }
         [FirmwareNative]::Write('BootOrder', $GlobalNamespace, $bytes, $bootOrderVariable.Attributes)
+        $changed = $true
     }
 
     $verified = [FirmwareNative]::Read('BootOrder', $GlobalNamespace).Data
@@ -203,7 +212,11 @@ public static class FirmwareNative {
         throw 'firmware BootOrder verification failed'
     }
     $formatted = $verifiedOrder | ForEach-Object { '{0:X4}' -f $_ }
-    Write-GuardLog "REPAIRED $($formatted -join ',')"
+    if ($changed) {
+        Write-GuardLog "REPAIRED $($formatted -join ',')"
+    } else {
+        Write-GuardLog "OK (no change) $($formatted -join ',')"
+    }
     Write-Output "Firmware order is correct: $($formatted -join ',')"
 } catch {
     Write-GuardLog "ERROR $($_.Exception.Message)"

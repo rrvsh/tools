@@ -17,9 +17,9 @@ The repair script reads UEFI variables directly instead of parsing localized `bc
 - Windows by ESP GPT UUID `7b5102ae-bcca-46e3-93c6-d9d905328de4` and `\EFI\Microsoft\Boot\bootmgfw.efi`.
 - UEFI USB entries by USB device-path nodes. Legacy BBS entries are not promoted.
 
-The script fails without writing unless it finds exactly one Linux entry and one Windows entry. It preserves all remaining entries in their existing relative order and verifies `BootOrder` after a write.
+The script fails without writing unless it finds exactly one Linux entry, that entry is active, and at least one Windows entry is active. Some firmware keeps a duplicate Windows entry with the same partition and loader path; that is tolerated, the active match currently highest in `BootOrder` is promoted, and duplicates stay in the untouched tail. It preserves all remaining entries in their existing relative order and verifies `BootOrder` after a write.
 
-Firmware writes are allowed only when SMBIOS reports Nemesis's exact physical system UUID, `03560274-043c-0535-ab06-e50700080009`. The `zagreus` libvirt guest and all other hardware exit successfully without firmware changes.
+Firmware writes are allowed only when SMBIOS reports Nemesis's exact physical system UUID, `03560274-043c-0535-ab06-e50700080009`. The `zagreus` libvirt guest and all other hardware exit successfully without firmware changes. The NixOS companion helper enforces the same UUID, entry-identity, duplicate-tolerance, and reorder-only contract; it never creates, deletes, or activates firmware entries.
 
 The installer restricts `C:\ProgramData\NemesisBootOrder` to SYSTEM and the built-in Administrators group. It removes the obsolete `BootOrderGuard` task, installs `NemesisBootOrder` as SYSTEM with a 30-second startup delay, and performs one verified run.
 

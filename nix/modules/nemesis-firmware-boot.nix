@@ -7,7 +7,6 @@
         runtimeInputs = [
           pkgs.efibootmgr
           pkgs.python3
-          pkgs.util-linux
         ];
         text = ''
           exec python3 ${pkgs.writeText "nemesis-boot-order.py" ''
@@ -16,16 +15,15 @@
             import subprocess
             import sys
 
+            physical_system_uuid = "03560274-043c-0535-ab06-e50700080009"
             targets = {
                 "linux": (
                     "40e609c8-6601-421d-939c-d7b640746a2c",
                     r"\EFI\systemd\systemd-bootx64.efi",
-                    "NixOS",
                 ),
                 "windows": (
                     "7b5102ae-bcca-46e3-93c6-d9d905328de4",
                     r"\EFI\Microsoft\Boot\bootmgfw.efi",
-                    "Windows Boot Manager",
                 ),
             }
 
@@ -38,31 +36,23 @@
                 if not order_match:
                     raise RuntimeError("firmware BootOrder is unavailable")
                 order = [item.upper() for item in order_match.group(1).split(",")]
-                current_match = re.search(r"^BootCurrent:\s*([0-9A-Fa-f]{4})$", output, re.MULTILINE)
-                next_match = re.search(r"^BootNext:\s*([0-9A-Fa-f]{4})$", output, re.MULTILINE)
                 entries = {}
                 for line in output.splitlines():
                     match = re.match(r"^Boot([0-9A-Fa-f]{4})(\*)?\s+([^\t]+)(?:\t(.*))?$", line)
                     if not match:
                         continue
-                    identifier, active, label, detail = match.groups()
+                    identifier, active, _label, detail = match.groups()
                     entries[identifier.upper()] = {
                         "active": bool(active),
-                        "label": label.strip(),
                         "detail": detail or "",
                     }
                 missing = [identifier for identifier in order if identifier not in entries]
                 if missing:
                     raise RuntimeError(f"BootOrder references missing entries: {','.join(missing)}")
-                return {
-                    "order": order,
-                    "current": current_match.group(1).upper() if current_match else None,
-                    "next": next_match.group(1).upper() if next_match else None,
-                    "entries": entries,
-                }
+                return {"order": order, "entries": entries}
 
             def target_ids(state, target):
-                partuuid, loader, _ = targets[target]
+                partuuid, loader = targets[target]
                 guid_pattern = re.compile(rf"GPT,{re.escape(partuuid)}(?:,|\))", re.IGNORECASE)
                 path_pattern = re.compile(re.escape(loader), re.IGNORECASE)
                 return [
@@ -71,57 +61,6 @@
                     if guid_pattern.search(state["entries"][identifier]["detail"])
                     and path_pattern.search(state["entries"][identifier]["detail"])
                 ]
-
-            def create_target(target):
-                partuuid, loader, label = targets[target]
-                partition = os.path.realpath(f"/dev/disk/by-partuuid/{partuuid}")
-                if not os.path.exists(partition):
-                    raise RuntimeError(f"{target} ESP {partuuid} is unavailable")
-                parent = run("lsblk", "--noheadings", "--output", "PKNAME", partition).stdout.strip()
-                part_number = run("lsblk", "--noheadings", "--output", "PARTN", partition).stdout.strip()
-                if not parent or not part_number:
-                    raise RuntimeError(f"cannot resolve the disk and partition for {partition}")
-                run(
-                    "efibootmgr",
-                    "--create",
-                    "--disk", f"/dev/{parent}",
-                    "--part", part_number,
-                    "--label", label,
-                    "--loader", loader,
-                )
-
-            def canonicalize(target):
-                state = snapshot()
-                matches = target_ids(state, target)
-                if not matches:
-                    create_target(target)
-                    state = snapshot()
-                    matches = target_ids(state, target)
-                if not matches:
-                    raise RuntimeError(f"failed to create the {target} firmware entry")
-
-                protected = [identifier for identifier in (state["current"], state["next"]) if identifier in matches]
-                if len(protected) > 1:
-                    raise RuntimeError(f"cannot deduplicate protected {target} entries: {','.join(protected)}")
-                canonical = protected[0] if protected else matches[0]
-                for identifier in matches:
-                    if identifier == canonical:
-                        continue
-                    run("efibootmgr", "--delete-bootnum", "--bootnum", identifier)
-                    state = snapshot()
-                    if identifier in state["entries"]:
-                        raise RuntimeError(f"failed to delete duplicate Boot{identifier}")
-
-                state = snapshot()
-                matches = target_ids(state, target)
-                if matches != [canonical]:
-                    raise RuntimeError(f"{target} firmware entry is not canonical after repair")
-                if not state["entries"][canonical]["active"]:
-                    run("efibootmgr", "--active", "--bootnum", canonical)
-                    state = snapshot()
-                    if not state["entries"][canonical]["active"]:
-                        raise RuntimeError(f"failed to activate Boot{canonical}")
-                return canonical
 
             def desired(state, linux, windows):
                 usb = [
@@ -137,21 +76,28 @@
                 raise SystemExit("usage: nemesis-boot-order {check|repair|windows-id}")
             if not os.path.isdir("/sys/firmware/efi"):
                 raise SystemExit("UEFI variables are unavailable")
+            with open("/sys/class/dmi/id/product_uuid", encoding="ascii") as uuid_file:
+                system_uuid = uuid_file.read().strip().lower()
+            if system_uuid != physical_system_uuid:
+                raise SystemExit(f"refusing firmware access on system UUID {system_uuid}")
 
             mode = sys.argv[1]
             state = snapshot()
-            if mode == "repair":
-                linux = canonicalize("linux")
-                windows = canonicalize("windows")
-                state = snapshot()
-            else:
-                linux_matches = target_ids(state, "linux")
-                windows_matches = target_ids(state, "windows")
-                if len(linux_matches) != 1:
-                    raise SystemExit(f"expected one Linux entry, found {len(linux_matches)}")
-                if len(windows_matches) != 1:
-                    raise SystemExit(f"expected one Windows entry, found {len(windows_matches)}")
-                linux, windows = linux_matches[0], windows_matches[0]
+            linux_matches = target_ids(state, "linux")
+            windows_matches = target_ids(state, "windows")
+            if len(linux_matches) != 1:
+                raise SystemExit(f"expected one Linux entry, found {len(linux_matches)}")
+            linux = linux_matches[0]
+            if not state["entries"][linux]["active"]:
+                raise SystemExit(f"Linux entry Boot{linux} is inactive")
+            active_windows = [
+                identifier
+                for identifier in windows_matches
+                if state["entries"][identifier]["active"]
+            ]
+            if not active_windows:
+                raise SystemExit("expected at least one active Windows entry, found 0")
+            windows = active_windows[0]
 
             if mode == "windows-id":
                 print(windows)
