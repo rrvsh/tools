@@ -80,23 +80,19 @@
             # user-owned and available to the later organiser.
             HOME = config.users.users.${primaryUser.name}.home;
 
-            # MusicGrabber owns acquisition and staging, not the final library.
-            # A later tagging workflow can progressively enhance and move these files
-            # without requiring MusicGrabber to understand the final organisation.
-            MUSIC_DIR = "${config.users.users.${primaryUser.name}.home}/Music/DJ/_inbox";
+            # Let MusicGrabber inspect the complete DJ library for duplicate and
+            # health checks, while confining everything it acquires to its own inbox.
+            # A later organiser can move files elsewhere within DJ without crossing
+            # the library root used by MusicGrabber, MPD and Syncthing.
+            MUSIC_DIR = "${config.users.users.${primaryUser.name}.home}/Music/DJ";
 
-            # Keep singles and albums in the same staging root. Flat-mode filenames
-            # include the artist, while album downloads still create Artist/Album
-            # directories. This lets a later importer select root files as singletons
-            # and nested directories as albums without separate fixed roots.
-            SINGLES_SUBDIR = ".";
-            ALBUMS_SUBDIR = ".";
+            # Keep every MusicGrabber acquisition under a distinct handoff directory.
+            # Flat-mode filenames include the artist for singles, while album downloads
+            # still create Artist/Album directories beneath the same staging root.
+            SINGLES_SUBDIR = "_inbox/musicgrabber";
+            ALBUMS_SUBDIR = "_inbox/musicgrabber";
+            PLAYLISTS_SUBDIR = "_inbox/musicgrabber";
             ORGANISE_BY_ARTIST = "false";
-
-            # Watched playlists are provenance, not filesystem ownership. Leave this
-            # blank so their tracks follow the same flat-single staging policy rather
-            # than creating another directory hierarchy.
-            PLAYLISTS_SUBDIR = "";
 
             # Preserve acquired audio bytes. Conversion and baked-in loudness
             # normalisation would irreversibly re-encode samples; ReplayGain below
@@ -126,12 +122,13 @@
             ENABLE_TRACK_UPGRADES = "false";
             AUTO_UPGRADE_ALBUM_TRACKS = "false";
 
-            # Avoid a second copy/import path. The shared _inbox is the single handoff
-            # boundary for MusicGrabber and arbitrary manual downloads.
+            # Avoid a second watched import path. `_inbox/musicgrabber` is this
+            # service's only handoff boundary; other acquisition tools can own sibling
+            # directories without MusicGrabber importing or duplicating their files.
             AUTO_IMPORT_DIR = "";
 
-            # Copy completed Soulseek downloads into _inbox rather than moving them,
-            # so slskd can continue sharing the source file back to the network.
+            # Copy completed Soulseek downloads into the MusicGrabber inbox rather
+            # than moving them, so slskd can continue sharing the source file back.
             SLSKD_MOVE_COMPLETED = "false";
           };
           serviceConfig = {
