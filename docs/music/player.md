@@ -142,9 +142,18 @@ mpc lsplaylists     # list saved playlists
 mpc rm NAME         # remove a saved playlist
 ```
 
-Saved MPD playlists are currently local to Nemesis and are not Syncthing folders. Spotify playlists, MusicGrabber watched playlists, the MPD queue, MPD saved playlists, Mixxx crates/playlists and Rekordbox playlists are distinct objects.
+Saved MPD playlists are currently local to Nemesis and are not Syncthing folders. Spotify playlists, MusicGrabber watched playlists and MPD playlists are separate objects. No portable cross-application playlist system is currently configured.
 
-A future portable playlist design should use relative-path `.m3u8` files under a synchronised directory only after the same files have been tested with MPD, Mixxx and Rekordbox.
+## Lyrics sidecars
+
+MusicGrabber may place a same-named `.lrc` file beside an acquired track:
+
+```text
+Artist - Title.flac
+Artist - Title.lrc
+```
+
+The `.lrc` file is plain text from LRCLIB. It may contain timestamps for synchronized line-by-line lyrics or untimed text. MPD does not add `.lrc` contents to its audio metadata database. Automatic adjacent-sidecar display in rmpc has not yet been configured or validated.
 
 ## ReplayGain
 
