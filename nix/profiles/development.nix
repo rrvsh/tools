@@ -107,6 +107,10 @@ in
         remoteComputerSyncthingDevices = lib.filterAttrs (
           name: _: name != "perseus"
         ) remoteSyncthingDevices;
+        musicSyncthingDevices = lib.filter (name: name != hostName) [
+          "alpha"
+          "nemesis"
+        ];
         # Syncthing uses decimal units; 5.4 GB keeps slightly more than 5 GiB free.
         syncthingMinDiskFree = {
           value = 5.4;
@@ -251,7 +255,42 @@ in
                 };
               };
             };
-          };
+          }
+          //
+            lib.optionalAttrs
+              (builtins.elem hostName [
+                "alpha"
+                "nemesis"
+              ])
+              {
+                # Keep the historical and replacement DJ trees available on the two
+                # machines that acquire and perform with them. Kikir is deliberately
+                # excluded to avoid a third full multi-gigabyte library copy.
+                music-mine = {
+                  path = "${config.home.homeDirectory}/Music/Mine";
+                  id = "music-mine";
+                  label = "Music Mine";
+                  type = "sendreceive";
+                  devices = musicSyncthingDevices;
+                  ignorePerms = true;
+                  maxConflicts = 20;
+                  minDiskFree = syncthingMinDiskFree;
+                  # Media already has another complete peer copy. Syncthing versioning
+                  # would retain large deleted tracks again and grow storage silently.
+                };
+                music-dj = {
+                  path = "${config.home.homeDirectory}/Music/DJ";
+                  id = "music-dj";
+                  label = "Music DJ";
+                  type = "sendreceive";
+                  devices = musicSyncthingDevices;
+                  ignorePerms = true;
+                  maxConflicts = 20;
+                  minDiskFree = syncthingMinDiskFree;
+                  # DJ includes the shared _inbox by design, so staged acquisitions are
+                  # available on Alpha before their later organiser moves them.
+                };
+              };
         };
         programs = {
           fish = {

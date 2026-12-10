@@ -806,11 +806,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1792895657,
-        "narHash": "sha256-hZ6TM0sbKAD5kL0FQPzCQHSTnMBHZzFjO3fxBJoXgYw=",
+        "lastModified": 1796882610,
+        "narHash": "sha256-VyI+hV9zX9d8TpeWYgrZxhlJN/WAmrpdC7VKemiPM+w=",
         "owner": "rrvsh",
         "repo": "musicgrabber-nix",
-        "rev": "b8a55f9e130ddb723b616dfb55d239ad0180396c",
+        "rev": "76c22fd1fdde18a62ab397498edcf3355cd2be09",
         "type": "github"
       },
       "original": {
