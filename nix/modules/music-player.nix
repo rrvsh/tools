@@ -24,7 +24,9 @@ in
         ];
         services.mpd = {
           enable = true;
-          musicDirectory = "${config.home.homeDirectory}/Music/DJ";
+          # Index the complete music root so the player sees the DJ library,
+          # historical Mine library, recordings and future sibling collections.
+          musicDirectory = "${config.home.homeDirectory}/Music";
           network.listenAddress = "127.0.0.1";
           extraConfig = ''
             auto_update "yes"
