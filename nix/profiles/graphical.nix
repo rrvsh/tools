@@ -194,6 +194,7 @@ in
           graphicalKeybinds
           firefox
           ghostty
+          rmpc
           typing-room
           inputs.mac-app-util.darwinModules.default
         ];
@@ -250,6 +251,7 @@ in
           ghostty
           firefox
           hyprland
+          rmpc
           typing-room
           audio-config
           cursor-themes

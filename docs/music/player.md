@@ -1,6 +1,6 @@
 # MPD and rmpc player
 
-Nemesis runs MPD as a per-user background player. It indexes `~/Music` recursively, outputs through PipeWire and exposes local control to rmpc, mpc, MPRIS media keys and Quickshell.
+rmpc 0.12 is available on every graphical host. Nemesis also runs MPD as a per-user background player; it indexes `~/Music` recursively, outputs through PipeWire and exposes local control to rmpc, mpc, MPRIS media keys and Quickshell.
 
 ## Data flow
 
@@ -35,9 +35,9 @@ Run `mpc update` after moving, adding or retagging files. MPD also watches for o
 
 ## Opening rmpc
 
-Press `Alt+Ctrl+3` or choose **Open library** from the Quickshell music card. Both launch rmpc in a dedicated, centered floating Ghostty window sized to the current monitor. The fixed `nemesis-rmpc` window title lets Hyprland identify that browser without changing normal Ghostty windows.
+On Nemesis, press `Alt+Ctrl+3` or choose **Open library** from the Quickshell music card. Both launch rmpc in a dedicated, centered floating Ghostty window sized to the current monitor. The fixed `nemesis-rmpc` window title lets Hyprland identify that browser without changing normal Ghostty windows.
 
-To use rmpc in the current terminal instead, run:
+On any graphical host, run rmpc in the current terminal with:
 
 ```bash
 rmpc

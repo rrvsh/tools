@@ -20,7 +20,7 @@ in
           text = ''
             exec ${
               lib.getExe cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched
-            } --title=nemesis-rmpc --window-decoration=none --confirm-close-surface=false -e ${lib.getExe pkgs.rmpc}
+            } --title=nemesis-rmpc --window-decoration=none --confirm-close-surface=false -e ${lib.getExe config.programs.rmpc.package}
           '';
         };
         playerctlCommand = "${lib.getExe pkgs.playerctl} --player=mpd";
@@ -45,14 +45,6 @@ in
               type "pipewire"
               name "PipeWire"
             }
-          '';
-        };
-        programs.rmpc = {
-          enable = true;
-          config = ''
-            (
-              address: "127.0.0.1:6600",
-            )
           '';
         };
         services.mpd-mpris = {
