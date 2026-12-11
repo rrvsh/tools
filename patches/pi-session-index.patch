@@ -6,7 +6,7 @@
  import { randomUUID } from "crypto";
  import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync, } from "fs";
  import { readdir, stat } from "fs/promises";
-@@ -605,6 +606,63 @@
+@@ -605,6 +606,75 @@
          return info;
      }, signal);
  }
@@ -35,7 +35,13 @@
 +        for await (const line of lines) {
 +            if (!line)
 +                continue;
-+            const event = JSON.parse(line);
++            let event;
++            try {
++                event = JSON.parse(line);
++            }
++            catch {
++                throw new Error("helper produced malformed NDJSON");
++            }
 +            if (event.type === "pi-session-index") {
 +                total = event.total;
 +                continue;
@@ -43,24 +49,30 @@
 +            const { createdMs, modifiedMs, ...session } = event;
 +            sessions.push({ ...session, created: new Date(createdMs), modified: new Date(modifiedMs) });
 +            const loaded = sessions.length;
-+            if (loaded === 1 || loaded % 100 === 0)
++            // Pi 1.7 rebuilds the threaded tree for every partial list, so publish one initial batch only.
++            if (loaded === 100)
 +                onProgress?.(loaded, total, [...sessions]);
 +        }
 +        const exitCode = await exited;
 +        signal?.throwIfAborted();
 +        if (exitCode !== 0)
-+            return null;
++            throw new Error(`helper exited with status ${exitCode}`);
 +        onProgress?.(total, total, sessions);
 +        return sessions;
 +    }
-+    catch {
++    catch (error) {
 +        signal?.throwIfAborted();
 +        if (child.exitCode === null) {
 +            child.kill();
 +            await exited.catch(() => undefined);
 +        }
-+        if (stderr && process.env.PI_SESSION_INDEX_DEBUG === "1")
-+            process.stderr.write(`pi-session-index: ${stderr}`);
++        const reason = error instanceof Error ? error.message : String(error);
++        process.stderr.write(`pi-session-index failed: ${reason}; falling back to native discovery\n`);
++        if (stderr && process.env.PI_SESSION_INDEX_DEBUG === "1") {
++            process.stderr.write(`pi-session-index stderr:\n${stderr}`);
++            if (!stderr.endsWith("\n"))
++                process.stderr.write("\n");
++        }
 +        return null;
 +    }
 +    finally {
@@ -70,7 +82,7 @@
  async function listSessionsFromDir(dir, onProgress, signal) {
      signal?.throwIfAborted();
      if (!existsSync(dir))
-@@ -1503,6 +1561,9 @@
+@@ -1503,6 +1573,9 @@
          if (customSessionDir) {
              return sortSessionInfos(await listSessionsFromDir(customSessionDir, progress, abortSignal));
          }
