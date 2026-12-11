@@ -1,0 +1,437 @@
+use std::{
+    collections::HashMap,
+    io::{self, Read},
+    process::{Command, Output, Stdio},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, anyhow, bail};
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SessionKey {
+    pub host: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AgentState {
+    Waiting,
+    Working,
+    Idle,
+}
+
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub key: SessionKey,
+    pub title: String,
+    pub clients: usize,
+    pub state: AgentState,
+}
+
+#[derive(Clone, Debug)]
+pub enum HostState {
+    Reachable,
+    Unreachable(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct HostSnapshot {
+    pub name: String,
+    pub local: bool,
+    pub state: HostState,
+    pub sessions: Vec<Session>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Backend {
+    local_host: String,
+    hosts: Vec<String>,
+}
+
+impl Backend {
+    pub fn discover() -> Result<Self> {
+        let output = Command::new("hostname")
+            .arg("-s")
+            .output()
+            .context("could not determine the local hostname")?;
+        if !output.status.success() {
+            bail!("hostname -s failed");
+        }
+        let local_host = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let configured =
+            std::env::var("ZMX_PICKER_HOSTS").unwrap_or_else(|_| "alpha,kikir,nemesis".to_owned());
+        let mut hosts = vec![local_host.clone()];
+        for host in configured
+            .split(',')
+            .map(str::trim)
+            .filter(|host| !host.is_empty())
+        {
+            if !hosts.iter().any(|known| known == host) {
+                hosts.push(host.to_owned());
+            }
+        }
+        Ok(Self { local_host, hosts })
+    }
+
+    pub fn local_host(&self) -> &str {
+        &self.local_host
+    }
+
+    pub fn load(&self) -> Vec<HostSnapshot> {
+        let handles = self
+            .hosts
+            .iter()
+            .cloned()
+            .map(|host| {
+                let local = host == self.local_host;
+                thread::spawn(move || load_host(host, local))
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect()
+    }
+
+    pub fn preview(&self, key: &SessionKey, lines: usize) -> Result<String> {
+        let output = self
+            .run_with_timeout(key, &["history", &key.name], Duration::from_secs(6))?
+            .context("preview timed out")?;
+        if !output.status.success() {
+            bail!("{}", concise_error(&output));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let rows = text.lines().collect::<Vec<_>>();
+        let start = rows.len().saturating_sub(lines);
+        Ok(rows[start..].join("\n"))
+    }
+
+    pub fn attach(&self, key: &SessionKey) -> Result<()> {
+        let status = if key.host == self.local_host {
+            Command::new("env")
+                .args(["ZMX_SESSION_PREFIX=", "zmx", "attach", &key.name])
+                .status()
+        } else {
+            Command::new("ssh")
+                .args(ssh_options(true))
+                .arg(&key.host)
+                .arg(remote_zmx(&["attach", &key.name]))
+                .status()
+        }
+        .with_context(|| format!("could not attach to {}/{}", key.host, key.name))?;
+        if !status.success() {
+            bail!("attach exited with {status}");
+        }
+        Ok(())
+    }
+
+    pub fn create(&self, host: &str, name: &str) -> Result<()> {
+        self.attach(&SessionKey {
+            host: host.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    pub fn rename(&self, key: &SessionKey, title: &str) -> Result<()> {
+        let assignment = format!("title={title}");
+        let output = self.run(key, &["set", &key.name, &assignment])?;
+        if !output.status.success() {
+            bail!("{}", concise_error(&output));
+        }
+        Ok(())
+    }
+
+    pub fn kill(&self, key: &SessionKey) -> Result<()> {
+        let output = self.run(key, &["kill", &key.name])?;
+        if !output.status.success() {
+            bail!("{}", concise_error(&output));
+        }
+        Ok(())
+    }
+
+    fn run(&self, key: &SessionKey, args: &[&str]) -> Result<Output> {
+        self.command(key, args)?
+            .output()
+            .with_context(|| format!("could not run zmx on {}", key.host))
+    }
+
+    fn run_with_timeout(
+        &self,
+        key: &SessionKey,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Option<Output>> {
+        let command = self.command(key, args)?;
+        output_with_timeout(command, timeout)
+            .with_context(|| format!("could not run zmx on {}", key.host))
+    }
+
+    fn command(&self, key: &SessionKey, args: &[&str]) -> Result<Command> {
+        let mut command = if key.host == self.local_host {
+            let mut command = Command::new("env");
+            command.args(["ZMX_SESSION_PREFIX=", "zmx"]).args(args);
+            command
+        } else {
+            let mut command = Command::new("ssh");
+            command
+                .args(ssh_options(false))
+                .arg(&key.host)
+                .arg(remote_zmx(args));
+            command
+        };
+        command.stdin(Stdio::null());
+        Ok(command)
+    }
+}
+
+fn output_with_timeout(mut command: Command, timeout: Duration) -> Result<Option<Output>> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let stdout = drain_pipe(
+        child
+            .stdout
+            .take()
+            .context("child stdout was not captured")?,
+    );
+    let stderr = drain_pipe(
+        child
+            .stderr
+            .take()
+            .context("child stderr was not captured")?,
+    );
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            let _ = child.wait();
+            let _ = join_pipe(stdout, "stdout");
+            let _ = join_pipe(stderr, "stderr");
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    Ok(Some(Output {
+        status,
+        stdout: join_pipe(stdout, "stdout")?,
+        stderr: join_pipe(stderr, "stderr")?,
+    }))
+}
+
+fn drain_pipe(mut pipe: impl Read + Send + 'static) -> JoinHandle<io::Result<Vec<u8>>> {
+    thread::spawn(move || {
+        let mut output = Vec::new();
+        pipe.read_to_end(&mut output)?;
+        Ok(output)
+    })
+}
+
+fn join_pipe(reader: JoinHandle<io::Result<Vec<u8>>>, stream: &'static str) -> Result<Vec<u8>> {
+    reader
+        .join()
+        .map_err(|_| anyhow!("{stream} reader panicked"))?
+        .with_context(|| format!("could not read child {stream}"))
+}
+
+fn load_host(host: String, local: bool) -> HostSnapshot {
+    let output = if local {
+        Command::new("env")
+            .args(["ZMX_SESSION_PREFIX=", "zmx", "list"])
+            .stderr(Stdio::piped())
+            .output()
+    } else {
+        Command::new("ssh")
+            .args(ssh_options(false))
+            .arg(&host)
+            .arg("env ZMX_SESSION_PREFIX= zmx list")
+            .output()
+    };
+    match output {
+        Ok(output) if output.status.success() => HostSnapshot {
+            sessions: parse_sessions(&host, &String::from_utf8_lossy(&output.stdout)),
+            name: host,
+            local,
+            state: HostState::Reachable,
+        },
+        Ok(output) => HostSnapshot {
+            name: host,
+            local,
+            state: HostState::Unreachable(concise_error(&output)),
+            sessions: Vec::new(),
+        },
+        Err(error) => HostSnapshot {
+            name: host,
+            local,
+            state: HostState::Unreachable(error.to_string()),
+            sessions: Vec::new(),
+        },
+    }
+}
+
+fn parse_sessions(host: &str, output: &str) -> Vec<Session> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let mut sessions = output
+        .lines()
+        .filter_map(|line| parse_session(host, line, now))
+        .collect::<Vec<_>>();
+    sessions.sort_by(|left, right| {
+        state_rank(left.state)
+            .cmp(&state_rank(right.state))
+            .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
+    });
+    sessions
+}
+
+fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
+    let fields = line
+        .trim()
+        .trim_start_matches('→')
+        .trim()
+        .split('\t')
+        .filter_map(|field| field.split_once('='))
+        .collect::<HashMap<_, _>>();
+    let name = fields
+        .get("name")
+        .or_else(|| fields.get("session_name"))?
+        .to_string();
+    let title = fields
+        .get("title")
+        .filter(|title| !title.is_empty())
+        .map_or_else(|| name.clone(), |title| (*title).to_owned());
+    let clients = fields
+        .get("clients")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let heartbeat = fields
+        .get("pi_heartbeat")
+        .and_then(|value| value.parse::<u64>().ok());
+    let fresh = heartbeat.is_some_and(|heartbeat| now.saturating_sub(heartbeat) <= 30);
+    let state = if fresh {
+        match fields.get("pi_state").copied() {
+            Some("waiting") => AgentState::Waiting,
+            Some("working") => AgentState::Working,
+            _ => AgentState::Idle,
+        }
+    } else {
+        AgentState::Idle
+    };
+    Some(Session {
+        key: SessionKey {
+            host: host.to_owned(),
+            name,
+        },
+        title,
+        clients,
+        state,
+    })
+}
+
+fn state_rank(state: AgentState) -> u8 {
+    match state {
+        AgentState::Waiting => 0,
+        AgentState::Working => 1,
+        AgentState::Idle => 2,
+    }
+}
+
+fn ssh_options(tty: bool) -> Vec<&'static str> {
+    let mut options = vec![
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=3",
+        "-o",
+        "ControlMaster=auto",
+        "-o",
+        "ControlPersist=60",
+        "-o",
+        "ControlPath=/tmp/zmx-picker-%i-%C",
+    ];
+    if tty {
+        options.push("-t");
+    }
+    options
+}
+
+fn remote_zmx(args: &[&str]) -> String {
+    let arguments = args
+        .iter()
+        .map(|argument| shell_quote(argument))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("env ZMX_SESSION_PREFIX= zmx {arguments}")
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn concise_error(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if stderr.is_empty() {
+        output.status.to_string()
+    } else {
+        stderr.lines().next().unwrap_or_default().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_titles_clients_and_fresh_agent_state() {
+        let session = parse_session(
+            "kikir",
+            "  name=demo\tpid=1\tclients=2\ttitle=review\tpi_state=waiting\tpi_heartbeat=100",
+            120,
+        )
+        .unwrap();
+        assert_eq!(session.key.name, "demo");
+        assert_eq!(session.title, "review");
+        assert_eq!(session.clients, 2);
+        assert_eq!(session.state, AgentState::Waiting);
+    }
+
+    #[test]
+    fn expires_stale_agent_state() {
+        let session = parse_session(
+            "kikir",
+            "name=demo\tpi_state=working\tpi_heartbeat=100",
+            131,
+        )
+        .unwrap();
+        assert_eq!(session.state, AgentState::Idle);
+    }
+
+    #[test]
+    fn quotes_remote_arguments() {
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn timeout_runner_drains_output_larger_than_a_pipe() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "dd if=/dev/zero bs=262144 count=1 2>/dev/null"]);
+        let output = output_with_timeout(command, Duration::from_secs(5))
+            .unwrap()
+            .expect("large output command timed out");
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 262_144);
+    }
+
+    #[test]
+    fn timeout_runner_stops_slow_commands() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 5"]);
+        let started = Instant::now();
+        let output = output_with_timeout(command, Duration::from_millis(50)).unwrap();
+        assert!(output.is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+}

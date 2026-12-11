@@ -16,6 +16,7 @@ in
         nix-index-comma
         pi-agent
         yazi
+        zmx-picker
       ];
       home-manager.sharedModules = [
         cfg.modules.homeManager.profile-development
@@ -50,6 +51,7 @@ in
         nix-index-comma
         pi-agent
         yazi
+        zmx-picker
       ];
       networking.networkmanager.enable = true;
       programs.ssh.startAgent = true;

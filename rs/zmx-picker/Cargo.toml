@@ -1,0 +1,15 @@
+[package]
+name = "zmx-picker"
+version = "0.1.0"
+edition = "2024"
+description = "Multi-host terminal session manager for zmx"
+license = "MIT"
+repository = "https://github.com/rrvsh/tools"
+readme = "README.md"
+keywords = ["zmx", "terminal", "tui", "session"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+anyhow = "1.0"
+crossterm = "0.29"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }

@@ -505,9 +505,137 @@ function zmx-prev
   __zmx-cycle prev
 end
 
+function __zmx-picker-attach-selected
+  set -l anchor $argv[1]
+  set -l current_host $argv[2]
+  set -l host $argv[3]
+  set -l session $argv[4]
+  set -l selected_session "$host/$session"
+
+  if test -n "$anchor"; and test "$selected_session" != "$anchor"
+    set -l anchor_fields (string split -m 1 / -- "$anchor")
+    if test "$anchor_fields[1]" = "$current_host"
+      set -l anchor_session "$anchor_fields[2]"
+      set -l local_sessions (env ZMX_SESSION_PREFIX= zmx list 2>/dev/null)
+      if test $status -eq 0
+        for metadata in $local_sessions
+          set -l candidate (string match -r -g 'name=([^\t]+)' -- "$metadata")
+          if test "$candidate" != "$anchor_session"
+            continue
+          end
+
+          set -l clients (string match -r -g '(?:^|\t)clients=([0-9]+)' -- "$metadata")
+          set -l ephemeral (string match -r -g '(?:^|\t)startup_ephemeral=([^\t]*)' -- "$metadata")
+          set -l title (string match -r -g '(?:^|\t)title=([^\t]+)' -- "$metadata")
+          set -l pi_state (string match -r -g '(?:^|\t)pi_state=([^\t]+)' -- "$metadata")
+          if test "$clients" = 0; and test "$ephemeral" = 1; and test -z "$title"; and test -z "$pi_state"
+            env ZMX_SESSION_PREFIX= zmx kill "$anchor_session"
+          end
+          break
+        end
+      end
+    end
+  end
+
+  set -g __zmx_selected_session "$selected_session"
+  if test "$host" = "$current_host"
+    __zmx_attach "$session"
+    return $status
+  end
+
+  set -l encoded_session (printf '%s' "$session" | base64 | string join '')
+  set -l control_path "/tmp/zmx-picker-"(id -u)'-%C'
+  if set -q ZMX_SELECT_CONTROL_PATH
+    set control_path "$ZMX_SELECT_CONTROL_PATH"
+  end
+  set -l session_ended_status 200
+  set -l token "$fish_pid-"(random)"-"(random)"-"(date +%s)
+  set -l remote_command "
+    set session (printf '%s' '$encoded_session' | base64 --decode)
+    if set -q ZMX_DIR
+      set murder_dir \"\$ZMX_DIR/murder\"
+    else if set -q XDG_RUNTIME_DIR
+      set murder_dir \"\$XDG_RUNTIME_DIR/zmx-murder\"
+    else
+      set runtime_dir /tmp
+      if set -q TMPDIR
+        set runtime_dir (string trim -r -c / -- \"\$TMPDIR\")
+      end
+      set murder_dir \"\$runtime_dir/zmx-murder-\"(id -u)
+    end
+    set marker \"\$murder_dir/$token\"
+    command mkdir -p -- \"\$murder_dir\"
+    command chmod 700 \"\$murder_dir\"
+    command rm -f -- \"\$marker\"
+
+    env \\
+      ZMX_MURDER_TOKEN='$token' \\
+      ZMX_TRACK_ENV='$__zmx_tracked_envs' \\
+      ZMX_SESSION_PREFIX= \\
+      zmx attach \"\$session\"
+    set attach_status \$status
+    set sessions (env ZMX_SESSION_PREFIX= zmx list --short 2>/dev/null)
+
+    if test -e \"\$marker\"
+      command rm -f -- \"\$marker\"
+      exit $session_ended_status
+    end
+
+    if not contains -- \"\$session\" \$sessions
+      exit $session_ended_status
+    end
+
+    exit \$attach_status
+  "
+  ssh \
+    -t \
+    -o BatchMode=yes \
+    -o ConnectTimeout=3 \
+    -o ControlMaster=auto \
+    -o ControlPersist=60 \
+    -o "ControlPath=$control_path" \
+    "$host" \
+    "$remote_command"
+  set -l attach_status $status
+
+  if test $attach_status -eq $session_ended_status
+    __zmx_terminate_shell
+  end
+
+  return $attach_status
+end
+
+function __zmx-select-tui
+  set -l anchor $argv[1]
+  set -l current_host (hostname -s)
+  set -l result_file (mktemp)
+  if test $status -ne 0
+    echo 'zmx: could not create picker result file' >&2
+    return 1
+  end
+
+  zmx-picker --anchor "$anchor" --result-file "$result_file"
+  set -l picker_status $status
+  set -l selected (string split \n -- (string collect <"$result_file"))
+  command rm -f "$result_file"
+  if test $picker_status -ne 0
+    return $picker_status
+  end
+  if test (count $selected) -lt 2
+    return 130
+  end
+
+  __zmx-picker-attach-selected "$anchor" "$current_host" "$selected[1]" "$selected[2]"
+end
+
 function zmx-select
   if set -q ZMX_SESSION
     env ZMX_SESSION_PREFIX= zmx detach
+    return $status
+  end
+
+  if command -sq zmx-picker; and test "$ZMX_PICKER" != fzf
+    __zmx-select-tui $argv
     return $status
   end
 
@@ -746,93 +874,7 @@ end
       set session (__zmx-new-session-name '' $session_names)
     end
 
-    set -l selected_session "$host/$session"
-    if test -n "$anchor"; and test "$selected_session" != "$anchor"
-      set -l anchor_fields (string split -m 1 / -- "$anchor")
-      if test "$anchor_fields[1]" = "$current_host"
-        set -l anchor_session "$anchor_fields[2]"
-        set -l local_sessions (env ZMX_SESSION_PREFIX= zmx list 2>/dev/null)
-        if test $status -eq 0
-          for metadata in $local_sessions
-            set -l candidate (string match -r -g 'name=([^\t]+)' -- "$metadata")
-            if test "$candidate" != "$anchor_session"
-              continue
-            end
-
-            set -l clients (string match -r -g '(?:^|\t)clients=([0-9]+)' -- "$metadata")
-            set -l ephemeral (string match -r -g '(?:^|\t)startup_ephemeral=([^\t]*)' -- "$metadata")
-            set -l title (string match -r -g '(?:^|\t)title=([^\t]+)' -- "$metadata")
-            set -l pi_state (string match -r -g '(?:^|\t)pi_state=([^\t]+)' -- "$metadata")
-            if test "$clients" = 0; and test "$ephemeral" = 1; and test -z "$title"; and test -z "$pi_state"
-              env ZMX_SESSION_PREFIX= zmx kill "$anchor_session"
-            end
-            break
-          end
-        end
-      end
-    end
-
-    set -g __zmx_selected_session "$selected_session"
-    if test "$host" = "$current_host"
-      __zmx_attach "$session"
-    else
-      set -l encoded_session (printf '%s' "$session" | base64 | string join '')
-      set -l session_ended_status 200
-      set -l token "$fish_pid-"(random)"-"(random)"-"(date +%s)
-      set -l remote_command "
-        set session (printf '%s' '$encoded_session' | base64 --decode)
-        if set -q ZMX_DIR
-          set murder_dir \"\$ZMX_DIR/murder\"
-        else if set -q XDG_RUNTIME_DIR
-          set murder_dir \"\$XDG_RUNTIME_DIR/zmx-murder\"
-        else
-          set runtime_dir /tmp
-          if set -q TMPDIR
-            set runtime_dir (string trim -r -c / -- \"\$TMPDIR\")
-          end
-          set murder_dir \"\$runtime_dir/zmx-murder-\"(id -u)
-        end
-        set marker \"\$murder_dir/$token\"
-        command mkdir -p -- \"\$murder_dir\"
-        command chmod 700 \"\$murder_dir\"
-        command rm -f -- \"\$marker\"
-
-        env \\
-          ZMX_MURDER_TOKEN='$token' \\
-          ZMX_TRACK_ENV='$__zmx_tracked_envs' \\
-          ZMX_SESSION_PREFIX= \\
-          zmx attach \"\$session\"
-        set attach_status \$status
-        set sessions (env ZMX_SESSION_PREFIX= zmx list --short 2>/dev/null)
-
-        if test -e \"\$marker\"
-          command rm -f -- \"\$marker\"
-          exit $session_ended_status
-        end
-
-        if not contains -- \"\$session\" \$sessions
-          exit $session_ended_status
-        end
-
-        exit \$attach_status
-      "
-      ssh \
-        -t \
-        -o BatchMode=yes \
-        -o ConnectTimeout=3 \
-        -o ControlMaster=auto \
-        -o ControlPersist=60 \
-        -o "ControlPath=$ZMX_SELECT_CONTROL_PATH" \
-        "$host" \
-        "$remote_command"
-      set -l attach_status $status
-
-      if test $attach_status -eq $session_ended_status
-        __zmx_terminate_shell
-      end
-
-      return $attach_status
-    end
+    __zmx-picker-attach-selected "$anchor" "$current_host" "$host" "$session"
     return $status
   end
 end

@@ -93,8 +93,9 @@ assert_equal 'marker= args=attach normal' "$normal_attach" 'explicit session is 
 set -l current_host (hostname -s)
 printf '#!/bin/sh\nprintf "args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\ncase "$1" in\n  attach|kill) exit 0 ;;\n  set) [ "${ZMX_TEST_SET_FAIL:-}" != 1 ] ;;\n  list)\n    if [ "$2" = --short ]; then\n      printf "source\\ntarget\\n"\n    elif [ "${ZMX_TEST_EPHEMERAL:-}" = 1 ]; then\n      printf "  name=source\\tpid=1\\tclients=0\\tstartup_ephemeral=1\\n  name=target\\tpid=2\\tclients=0\\n"\n    else\n      printf "  name=source\\tpid=1\\tclients=0\\n  name=target\\tpid=2\\tclients=0\\n"\n    fi\n    ;;\nesac\n' >"$stub_directory/zmx"
 printf '#!/bin/sh\nprintf "%%s\\t%s\\tdGFyZ2V0\\t  target\\t\\ttarget\\n" "$ZMX_TEST_HOST"\n' target >"$stub_directory/fzf"
+printf '#!/bin/sh\nprintf "picker args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = --result-file ]; then\n    shift\n    printf "%%s\\ntarget\\n" "$ZMX_TEST_HOST" >"$1"\n    exit 0\n  fi\n  shift\ndone\nexit 2\n' >"$stub_directory/zmx-picker"
 printf '#!/bin/sh\nexit 1\n' >"$stub_directory/ssh"
-command chmod +x "$stub_directory/zmx" "$stub_directory/fzf" "$stub_directory/ssh"
+command chmod +x "$stub_directory/zmx" "$stub_directory/fzf" "$stub_directory/zmx-picker" "$stub_directory/ssh"
 set -lx ZMX_TEST_HOST "$current_host"
 set -e ZMX_SESSION
 
@@ -102,13 +103,18 @@ printf '' >"$zmx_log"
 set -lx ZMX_TEST_EPHEMERAL 1
 zmx-select "$current_host/source"
 assert_equal 0 $status 'picker attaches to a selected local session'
+set -l tui_invocation (string match 'picker args=*' (string split \n -- (string collect <"$zmx_log")))
+assert_equal 1 (string match -q "picker args=--anchor $current_host/source --result-file *" -- "$tui_invocation"; and echo 1; or echo 0) 'TUI picker is the default when installed'
 set -l unused_kill (string match 'args=kill source' (string split \n -- (string collect <"$zmx_log")))
 assert_equal 'args=kill source' "$unused_kill" 'switching removes an unused startup session'
 
 printf '' >"$zmx_log"
 set -e ZMX_TEST_EPHEMERAL
+set -lx ZMX_PICKER fzf
 zmx-select "$current_host/source"
-assert_equal 0 $status 'picker attaches after a startup session is promoted'
+set -l fallback_status $status
+set -e ZMX_PICKER
+assert_equal 0 $fallback_status 'fzf rollback attaches after a startup session is promoted'
 set -l promoted_kill (string match 'args=kill source' (string split \n -- (string collect <"$zmx_log")))
 assert_equal 0 (count $promoted_kill) 'switching preserves a promoted startup session'
 
