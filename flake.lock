@@ -129,6 +129,21 @@
     },
     "crane": {
       "locked": {
+        "lastModified": 1773189535,
+        "narHash": "sha256-E1G/Or6MWeP+L6mpQ0iTFLpzSzlpGrITfU2220Gq47g=",
+        "owner": "ipetkov",
+        "repo": "crane",
+        "rev": "6fa2fb4cf4a89ba49fc9dd5a3eb6cde99d388269",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ipetkov",
+        "repo": "crane",
+        "type": "github"
+      }
+    },
+    "crane_2": {
+      "locked": {
         "lastModified": 1793669695,
         "narHash": "sha256-9EtV4I6Ohw0tjidL31TMOKHhW/QGVG8NuGiemzIaNCs=",
         "owner": "ipetkov",
@@ -1245,6 +1260,28 @@
         "type": "github"
       }
     },
+    "rmpc": {
+      "inputs": {
+        "crane": "crane",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796592663,
+        "narHash": "sha256-eH4aKqqavhcycRxNob6m/nroDH2b0YOTnewpVzdoFMw=",
+        "owner": "mierak",
+        "repo": "rmpc",
+        "rev": "f91dff171282593a21d29ea2aea8c06f4d3bb87d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "mierak",
+        "ref": "v0.12.0",
+        "repo": "rmpc",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "aenyrathia": "aenyrathia",
@@ -1267,6 +1304,7 @@
         "pi-marginalia": "pi-marginalia",
         "pi-session-drain": "pi-session-drain",
         "pi-slopchop": "pi-slopchop",
+        "rmpc": "rmpc",
         "sops-nix": "sops-nix",
         "tuigreet": "tuigreet",
         "zmk-urchin": "zmk-urchin"
@@ -1432,7 +1470,7 @@
     },
     "tuigreet": {
       "inputs": {
-        "crane": "crane",
+        "crane": "crane_2",
         "nixpkgs": [
           "nixpkgs"
         ],

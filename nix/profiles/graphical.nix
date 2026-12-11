@@ -194,6 +194,7 @@ in
           graphicalKeybinds
           firefox
           ghostty
+          rmpc
           inputs.mac-app-util.darwinModules.default
         ];
         system = {
@@ -249,6 +250,7 @@ in
           ghostty
           firefox
           hyprland
+          rmpc
           audio-config
           cursor-themes
           greetd-tuigreet

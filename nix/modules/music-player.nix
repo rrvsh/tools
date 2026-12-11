@@ -18,7 +18,7 @@ in
         openMusicLibrary = pkgs.writeShellApplication {
           name = "open-music-library";
           text = ''
-            exec ${lib.getExe pkgs.ghostty} --title=nemesis-rmpc --window-decoration=none -e ${lib.getExe pkgs.rmpc}
+            exec ${lib.getExe pkgs.ghostty} --title=nemesis-rmpc --window-decoration=none -e ${lib.getExe config.programs.rmpc.package}
           '';
         };
         playerctlCommand = "${lib.getExe pkgs.playerctl} --player=mpd";
@@ -43,14 +43,6 @@ in
               type "pipewire"
               name "PipeWire"
             }
-          '';
-        };
-        programs.rmpc = {
-          enable = true;
-          config = ''
-            (
-              address: "127.0.0.1:6600",
-            )
           '';
         };
         services.mpd-mpris = {
