@@ -90,5 +90,9 @@
       url = "github:rrvsh/pi-session-drain/prime";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    zmk-urchin = {
+      url = "github:rrvsh/zmk-urchin/prime";
+      flake = false;
+    };
   };
 }

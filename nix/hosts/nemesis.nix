@@ -15,7 +15,6 @@ in
       profiles = [ "graphical" ];
     };
     modules = [
-      cfg.modules.nixos.agi
       cfg.modules.nixos.user-primary
     ];
     extraConfig =
@@ -54,14 +53,17 @@ in
       };
     machineModules = [
       cfg.modules.nixos.nvidia-graphics
+      cfg.modules.nixos.nemesis-firmware-boot
       cfg.modules.nixos.windows-vm
       cfg.modules.nixos.xremap
       cfg.modules.nixos.steam
       cfg.modules.nixos.prismlauncher
       cfg.modules.nixos.slskd
       cfg.modules.nixos.musicgrabber
+      cfg.modules.nixos.music-player
       cfg.modules.nixos.gtnh-server
       cfg.modules.nixos.gtnh-backups
+      cfg.modules.nixos.life-events
     ];
     extraMachineConfig =
       {

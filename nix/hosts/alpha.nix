@@ -11,7 +11,6 @@ in
       "development"
     ];
     modules = [
-      cfg.modules.darwin.agi
       cfg.modules.darwin.user-primary
       cfg.modules.darwin.rosetta-builder
       cfg.modules.darwin.slskd

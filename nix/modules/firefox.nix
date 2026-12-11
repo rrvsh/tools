@@ -64,6 +64,30 @@ in
         programs.firefox = {
           enable = true;
           package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.firefox;
+          policies.Preferences = {
+            # Let Gesturefy suppress the context menu after a right-drag gesture.
+            "dom.event.contextmenu.enabled" = {
+              Value = true;
+              Status = "locked";
+            };
+            "ui.context_menus.after_mouseup" = {
+              Value = true;
+              Status = "locked";
+            };
+            # Apply PDF colors without managing or locking individual Firefox profiles.
+            "pdfjs.forcePageColors" = {
+              Value = true;
+              Status = "default";
+            };
+            "pdfjs.pageColorsBackground" = {
+              Value = "#1b1b1b";
+              Status = "default";
+            };
+            "pdfjs.pageColorsForeground" = {
+              Value = "#d8d8d8";
+              Status = "default";
+            };
+          };
         };
         xdg = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           mimeApps = {
