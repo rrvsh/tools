@@ -232,6 +232,12 @@ in
             `open -gj -a "Google Chrome" --args --no-startup-window`. Run it on the browser host,
             over SSH when remote. Never omit `--no-startup-window`.
 
+            Never control graphical applications with OS-wide keyboard or pointer injection,
+            including `CGEvent`, AppleScript `System Events`, `cliclick`, or `pyautogui`. It can
+            target the user's active app; this has opened the macOS emoji picker. If Browse is
+            unavailable or requires human authentication, stop and request a handoff. Subagents
+            without Browse must report the blocker instead of bypassing Browse.
+
             ### Missing tools
 
             - If a command or binary is missing, try comma first: `, <command> [args...]`.
