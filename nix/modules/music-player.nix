@@ -126,19 +126,21 @@ in
               ];
             }
           ];
-          window_rule = {
-            name = "nemesis-rmpc";
-            match = {
-              initial_class = "^com[.]mitchellh[.]ghostty$";
-              initial_title = "^nemesis-rmpc$";
-            };
-            float = true;
-            center = true;
-            size = [
-              "monitor_w * 0.68"
-              "monitor_h * 0.74"
-            ];
-          };
+          window_rule = [
+            {
+              name = "nemesis-rmpc";
+              match = {
+                initial_class = "^com[.]mitchellh[.]ghostty$";
+                initial_title = "^nemesis-rmpc$";
+              };
+              float = true;
+              center = true;
+              size = [
+                "monitor_w * 0.68"
+                "monitor_h * 0.74"
+              ];
+            }
+          ];
         };
       };
   };
