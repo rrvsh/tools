@@ -96,7 +96,7 @@ in
               printf 'font-family =\nfont-family = %s\nwindow-title-font-family = %s\n' "$font" "$font"
               if [ "$font" = Cozette3x ]; then
                 # Keep scaled glyphs without scaling the underline into them.
-                printf 'adjust-underline-position = 2\nadjust-underline-thickness = -2\n'
+                printf 'adjust-underline-position = 5\nadjust-underline-thickness = 0\n'
               else
                 printf 'adjust-underline-position = 0\nadjust-underline-thickness = 0\n'
               fi
@@ -235,8 +235,8 @@ in
             font-family = "Cozette3x";
             font-synthetic-style = false;
             # Cozette3x needs a thin underline below its scaled pixel grid.
-            adjust-underline-position = 2;
-            adjust-underline-thickness = -2;
+            adjust-underline-position = 5;
+            adjust-underline-thickness = 0;
             window-padding-x = 8;
             window-padding-y = 8;
             window-theme = "ghostty";
