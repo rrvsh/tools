@@ -40,12 +40,160 @@ in
       home-manager.sharedModules = [ cfg.modules.homeManager.ghostty ];
       homebrew.casks = [ "ghostty" ];
     };
-    nixos.ghostty = {
-      home-manager.sharedModules = [ cfg.modules.homeManager.ghostty ];
-    };
-    homeManager.ghostty =
+    nixos.ghostty =
       { pkgs, ... }:
       {
+        home-manager.sharedModules = [ cfg.modules.homeManager.ghostty ];
+        fonts.packages = with cfg.packages.${pkgs.stdenv.hostPlatform.system}; [
+          cozette
+          sergamon
+        ];
+      };
+    homeManager.ghostty =
+      { config, pkgs, ... }:
+      let
+        runtimeFontConfig = "${config.home.homeDirectory}/.local/state/ghostty/font.conf";
+        fontListCommand = ''fc-list : family | tr ',' '\n' | awk '{$1=$1; if (NF) print}' | sort -fu'';
+        ghosttyFont = pkgs.writeShellApplication {
+          name = "ghostty-font";
+          runtimeInputs = with pkgs; [
+            coreutils
+            fontconfig
+            gawk
+            systemd
+          ];
+          text = ''
+            available_fonts() {
+              ${fontListCommand}
+            }
+
+            if [ "$#" -eq 0 ]; then
+              if [ -f "${runtimeFontConfig}" ]; then
+                awk -F ' = ' '/^font-family = / { print "Current override: " $2; exit }' "${runtimeFontConfig}"
+              else
+                echo "Current override: none (using declarative default)"
+              fi
+              echo
+              echo "Available fonts:"
+              available_fonts
+              exit 0
+            fi
+
+            requested="$*"
+            font="$(available_fonts | awk -v requested="$requested" 'tolower($0) == tolower(requested) { print; exit }')"
+            if [ -z "$font" ]; then
+              echo "ghostty-font: font is not installed: $requested" >&2
+              echo "Run ghostty-font without arguments to list installed fonts." >&2
+              exit 1
+            fi
+
+            install -d -m 700 "$(dirname "${runtimeFontConfig}")"
+            temporary="$(mktemp "${runtimeFontConfig}.XXXXXX")"
+            trap 'rm -f "$temporary"' EXIT
+            # Ghostty accumulates repeated font-family entries as fallbacks.
+            # Reset the list before setting the runtime-selected primary font.
+            printf 'font-family =\nfont-family = %s\nwindow-title-font-family = %s\n' "$font" "$font" > "$temporary"
+            chmod 600 "$temporary"
+            mv "$temporary" "${runtimeFontConfig}"
+            trap - EXIT
+
+            if busctl --user call \
+              com.mitchellh.ghostty \
+              /com/mitchellh/ghostty \
+              org.gtk.Actions \
+              Activate \
+              'sava{sv}' \
+              reload-config \
+              0 \
+              0 >/dev/null 2>&1
+            then
+              echo "Ghostty font: $font"
+            else
+              echo "Ghostty font saved as $font; it will apply when Ghostty next starts."
+            fi
+          '';
+        };
+        ghosttyFontPicker = pkgs.writeShellApplication {
+          name = "ghostty-font-picker";
+          runtimeInputs = with pkgs; [
+            coreutils
+            fontconfig
+            gawk
+            ghosttyFont
+            wofi
+          ];
+          text = ''
+            selection="$(${fontListCommand} | wofi \
+              --dmenu \
+              --prompt "Ghostty font" \
+              --insensitive \
+              --no-custom-entry \
+              --cache-file /dev/null \
+              --lines 12 \
+              --width 420)" || exit 0
+            [ -n "$selection" ] || exit 0
+            exec ghostty-font "$selection"
+          '';
+        };
+        linuxStyle = pkgs.writeText "ghostty-linux.css" ''
+          tabbar,
+          tabbar .box,
+          tabbar tabbox,
+          tabbar tabbox > tabboxchild,
+          tabbar tab,
+          tabbar button {
+            border-radius: 0;
+            box-shadow: none;
+          }
+
+          tabbar .box {
+            padding: 0;
+            border-bottom: 1px solid #4f4f4f;
+          }
+
+          tabbar tabbox {
+            min-height: 28px;
+            padding: 0;
+          }
+
+          tabbar tab {
+            min-height: 24px;
+            padding: 2px 8px;
+            background: transparent;
+            border-right: 1px solid #4f4f4f;
+          }
+
+          tabbar tab:hover {
+            background: #181818;
+          }
+
+          tabbar tab:selected {
+            background: #181818;
+            box-shadow: inset 0 -2px #ffa560;
+          }
+
+          tabbar tab indicator {
+            border-radius: 0;
+            background: #ffa560;
+          }
+
+          tabbar button.image-button {
+            min-width: 24px;
+            min-height: 24px;
+            padding: 0;
+          }
+
+          tabbar .start-action,
+          tabbar .end-action {
+            padding: 0;
+          }
+        '';
+      in
+      {
+        home.packages = lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+          ghosttyFont
+          ghosttyFontPicker
+        ];
         programs.ghostty = {
           enable = true;
           package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.ghostty;
@@ -73,6 +221,21 @@ in
               }=${ghosttyActions.${action}}"
             ) cfg.graphicalKeybinds.applications.ghostty;
           }
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            config-file = "?${runtimeFontConfig}";
+            theme = "Builtin Pastel Dark";
+            font-family = "Cozette3x";
+            font-synthetic-style = false;
+            window-padding-x = 8;
+            window-padding-y = 8;
+            window-theme = "ghostty";
+            window-title-font-family = "Cozette3x";
+            window-titlebar-background = "#000000";
+            window-titlebar-foreground = "#bbbbbb";
+            gtk-wide-tabs = false;
+            gtk-toolbar-style = "raised-border";
+            gtk-custom-css = toString linuxStyle;
+          }
           // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
             "macos-auto-secure-input" = false;
           };
@@ -87,13 +250,23 @@ in
           # instead, and keep `%F` as normal desktop-file argument expansion.
           # `editor-shim` is the required argv[0] placeholder for `sh -c`; file
           # paths start after it so they are preserved in `$@`.
-          desktopEntries.editor = {
-            name = "Editor";
-            exec = "${pkgs.writeShellScript "open-in-editor" ''
-              exec ${pkgs.ghostty}/bin/ghostty -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
-            ''} %F";
-            noDisplay = true;
-            mimeType = editorMimeTypes;
+          desktopEntries = {
+            editor = {
+              name = "Editor";
+              exec = "${pkgs.writeShellScript "open-in-editor" ''
+                exec ${pkgs.ghostty}/bin/ghostty -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
+              ''} %F";
+              noDisplay = true;
+              mimeType = editorMimeTypes;
+            };
+            ghostty-font-picker = {
+              name = "Ghostty Font Picker";
+              comment = "Change the font in running Ghostty windows";
+              exec = lib.getExe ghosttyFontPicker;
+              icon = "preferences-desktop-font";
+              categories = [ "Utility" ];
+              terminal = false;
+            };
           };
           mimeApps = {
             enable = true;
