@@ -14,28 +14,20 @@ Scope {
 
     required property var modelData
 
-    property bool powerMenuOpen: false
-    property bool musicMenuOpen: false
+    property bool paletteOpen: false
     property bool cursorVisible: true
     property string machineCommand: ""
     readonly property string hostName: String(Quickshell.env("HOSTNAME") || "nemesis").split(".")[0]
     readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
+    readonly property string musicCommand: root.slugify(root.musicPlayer?.trackTitle || "music")
 
-    function setMusicMenuOpen(open) {
-        musicMenuOpen = open && musicPlayer !== null;
-        if (musicMenuOpen)
-            powerMenuOpen = false;
+    function setPaletteOpen(open) {
+        paletteOpen = open;
     }
 
-    function setPowerMenuOpen(open) {
-        powerMenuOpen = open;
-        if (powerMenuOpen)
-            musicMenuOpen = false;
-    }
-
-    onMusicPlayerChanged: {
-        if (root.musicPlayer === null)
-            root.setMusicMenuOpen(false);
+    function slugify(value) {
+        const slug = value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        return slug.length > 0 ? slug : "music";
     }
 
     SystemClock {
@@ -45,20 +37,30 @@ Scope {
     }
 
     Timer {
-        id: musicCloseTimer
-
-        interval: 180
-        onTriggered: {
-            if (!musicMouse.containsMouse && !musicPopup.hovered)
-                root.setMusicMenuOpen(false);
-        }
-    }
-
-    Timer {
         interval: 500
         running: root.machineCommand.length === 0
         repeat: true
         onTriggered: root.cursorVisible = !root.cursorVisible
+    }
+
+    Timer {
+        id: commandResetTimer
+
+        interval: 1000
+        onTriggered: {
+            root.machineCommand = "";
+            root.cursorVisible = true;
+        }
+    }
+
+    Timer {
+        id: paletteCloseTimer
+
+        interval: 180
+        onTriggered: {
+            if (!cursorMouse.containsMouse && !commandPalette.hovered)
+                root.setPaletteOpen(false);
+        }
     }
 
     // This fixed-height surface owns the background and workspace reservation.
@@ -90,13 +92,16 @@ Scope {
         focusable: false
         mask: Region {
             Region {
-                item: nowPlaying
-            }
-            Region {
                 item: currentTime
             }
             Region {
-                item: menuButton
+                item: machinePromptHost
+            }
+            Region {
+                item: machineCommandText
+            }
+            Region {
+                item: commandCursor
             }
         }
         WlrLayershell.layer: WlrLayer.Overlay
@@ -120,173 +125,184 @@ Scope {
             font.weight: Font.Normal
         }
 
-        Item {
-            id: menuButton
+        Row {
+            id: machinePrompt
 
-            implicitWidth: machinePrompt.implicitWidth
-            implicitHeight: parent.height
             anchors {
-                top: parent.top
+                verticalCenter: parent.verticalCenter
                 left: parent.left
                 leftMargin: 8
             }
 
-            Row {
-                id: machinePrompt
+            Text {
+                id: machinePromptHost
 
-                anchors.verticalCenter: parent.verticalCenter
+                text: `${root.hostName}> `
+                color: "#d8d4ca"
+                font.family: "Cozette1x"
+                renderType: Text.NativeRendering
+                font.pixelSize: 12
+                font.weight: Font.Normal
+            }
 
-                Text {
-                    text: `${root.hostName}> `
-                    color: "#d8d4ca"
-                    font.family: "Cozette1x"
-                    renderType: Text.NativeRendering
-                    font.pixelSize: 12
-                    font.weight: Font.Normal
-                }
+            Text {
+                id: machineCommandText
 
-                Text {
-                    visible: root.machineCommand.length > 0
-                    text: root.machineCommand
-                    color: "#b89254"
-                    font.family: "Cozette1x"
-                    renderType: Text.NativeRendering
-                    font.pixelSize: 12
-                    font.weight: Font.Normal
-                }
+                visible: root.machineCommand.length > 0
+                text: root.machineCommand
+                color: "#b89254"
+                font.family: "Cozette1x"
+                renderType: Text.NativeRendering
+                font.pixelSize: 12
+                font.weight: Font.Normal
+            }
 
-                Text {
-                    id: commandCursor
+            Text {
+                id: commandCursor
 
-                    visible: root.machineCommand.length === 0
-                    text: "_"
-                    color: root.powerMenuOpen ? "#b89254" : cursorMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
-                    opacity: root.cursorVisible ? 1 : 0
-                    font.family: "Cozette1x"
-                    renderType: Text.NativeRendering
-                    font.pixelSize: 12
-                    font.weight: Font.Normal
+                visible: root.machineCommand.length === 0
+                text: "_"
+                color: root.paletteOpen ? "#b89254" : cursorMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
+                opacity: root.cursorVisible ? 1 : 0
+                font.family: "Cozette1x"
+                renderType: Text.NativeRendering
+                font.pixelSize: 12
+                font.weight: Font.Normal
 
-                    MouseArea {
-                        id: cursorMouse
+                MouseArea {
+                    id: cursorMouse
 
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.setPowerMenuOpen(!root.powerMenuOpen)
+                    anchors {
+                        verticalCenter: parent.verticalCenter
+                        horizontalCenter: parent.horizontalCenter
                     }
+                    width: parent.width + 16
+                    height: chromeWindow.height
+                    acceptedButtons: Qt.NoButton
+                    hoverEnabled: true
+                    onEntered: {
+                        paletteCloseTimer.stop();
+                        root.setPaletteOpen(true);
+                    }
+                    onExited: paletteCloseTimer.restart()
                 }
             }
         }
 
-        Text {
-            id: nowPlaying
+        PopupWindow {
+            id: commandPalette
 
-            visible: root.musicPlayer !== null
-            width: Math.min(implicitWidth, chromeWindow.width / 3)
-            anchors {
-                verticalCenter: parent.verticalCenter
-                right: parent.right
-                rightMargin: 8
+            readonly property bool hovered: paletteHover.hovered
+            readonly property real entryWidth: Math.max(musicEntryText.implicitWidth, rebootEntryText.implicitWidth) + 24
+
+            implicitWidth: entryWidth
+            implicitHeight: commandEntries.height + 4
+            color: "transparent"
+            grabFocus: false
+            mask: Region {
+                item: root.paletteOpen ? paletteArea : null
             }
-            text: {
-                const artist = root.musicPlayer?.trackArtist ?? "";
-                const title = root.musicPlayer?.trackTitle ?? "";
-                if (title.length === 0)
-                    return "Music";
-                return artist.length > 0 ? `${artist} — ${title}` : title;
-            }
-            color: root.musicMenuOpen ? "#b89254" : musicMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
-            elide: Text.ElideRight
-            font.family: "Cozette1x"
-            renderType: Text.NativeRendering
-            font.pixelSize: 12
-            font.weight: Font.Normal
-
-            MouseArea {
-                id: musicMouse
-
-                anchors.fill: parent
-                acceptedButtons: Qt.MiddleButton
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onEntered: {
-                    musicCloseTimer.stop();
-                    root.setMusicMenuOpen(true);
-                }
-                onExited: musicCloseTimer.restart()
-                onClicked: root.musicPlayer?.togglePlaying()
-            }
-        }
-
-        MusicPopup {
-            id: musicPopup
-
-            player: root.musicPlayer
-            open: root.musicMenuOpen
             parentWindow: chromeWindow
-            relativeX: chromeWindow.width - width
+            relativeX: machinePrompt.x + commandCursor.x - 12
             relativeY: chromeWindow.height
             visible: true
             onHoveredChanged: {
                 if (hovered)
-                    musicCloseTimer.stop();
-                else if (!musicMouse.containsMouse)
-                    musicCloseTimer.restart();
+                    paletteCloseTimer.stop();
+                else if (!cursorMouse.containsMouse)
+                    paletteCloseTimer.restart();
             }
-            onDismissRequested: root.setMusicMenuOpen(false)
-        }
-    }
 
-    PopupWindow {
-        id: powerMenu
+            Item {
+                id: paletteArea
 
-        implicitWidth: powerMenuLabel.implicitWidth
-        implicitHeight: powerMenuLabel.implicitHeight
-        color: "transparent"
-        grabFocus: false
-        mask: Region {
-            item: root.powerMenuOpen ? powerMenuLabel : null
-        }
-        parentWindow: chromeWindow
-        relativeX: menuButton.x + commandCursor.x
-        relativeY: chromeWindow.height
-        visible: true
-        onClosed: root.setPowerMenuOpen(false)
+                anchors.fill: parent
+                visible: root.paletteOpen
 
-        Shortcut {
-            sequence: "Escape"
-            enabled: root.powerMenuOpen
-            onActivated: root.setPowerMenuOpen(false)
-        }
+                Rectangle {
+                    anchors.fill: parent
+                    color: "#59000000"
+                }
 
-        Text {
-            id: powerMenuLabel
+                HoverHandler {
+                    id: paletteHover
+                }
 
-            anchors {
-                top: parent.top
-                left: parent.left
-            }
-            visible: root.powerMenuOpen
-            text: "reboot into windows 11"
-            color: powerAction.containsMouse ? "#d2ad68" : "#d8d4ca"
-            font.family: "Cozette1x"
-            renderType: Text.NativeRendering
-            font.pixelSize: 12
-            font.weight: Font.Normal
-        }
+                Column {
+                    id: commandEntries
 
-        MouseArea {
-            id: powerAction
+                    x: 0
+                    y: 2
 
-            anchors.fill: parent
-            visible: root.powerMenuOpen
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                root.machineCommand = powerMenuLabel.text;
-                root.setPowerMenuOpen(false);
-                Qt.callLater(() => Quickshell.execDetached(["@rebootToWindows@"]));
+                    Item {
+                        width: commandPalette.entryWidth
+                        height: 15
+
+                        Text {
+                            id: musicEntryText
+
+                            anchors {
+                                verticalCenter: parent.verticalCenter
+                                left: parent.left
+                                leftMargin: 12
+                            }
+                            text: root.musicCommand
+                            color: musicEntryMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
+                            font.family: "Cozette1x"
+                            renderType: Text.NativeRendering
+                            font.pixelSize: 12
+                            font.weight: Font.Normal
+                        }
+
+                        MouseArea {
+                            id: musicEntryMouse
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.machineCommand = root.musicCommand;
+                                root.setPaletteOpen(false);
+                                commandResetTimer.restart();
+                                Quickshell.execDetached(["open-music-library"]);
+                            }
+                        }
+                    }
+
+                    Item {
+                        width: commandPalette.entryWidth
+                        height: 15
+
+                        Text {
+                            id: rebootEntryText
+
+                            anchors {
+                                verticalCenter: parent.verticalCenter
+                                left: parent.left
+                                leftMargin: 12
+                            }
+                            text: "reboot into windows 11"
+                            color: rebootEntryMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
+                            font.family: "Cozette1x"
+                            renderType: Text.NativeRendering
+                            font.pixelSize: 12
+                            font.weight: Font.Normal
+                        }
+
+                        MouseArea {
+                            id: rebootEntryMouse
+
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.machineCommand = rebootEntryText.text;
+                                root.setPaletteOpen(false);
+                                Qt.callLater(() => Quickshell.execDetached(["@rebootToWindows@"]));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
