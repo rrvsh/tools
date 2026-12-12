@@ -15,10 +15,37 @@ in
         ...
       }:
       let
+        mpdSocket = "${config.home.homeDirectory}/.local/share/mpd/socket";
         openMusicLibrary = pkgs.writeShellApplication {
           name = "open-music-library";
           text = ''
             exec ${lib.getExe pkgs.ghostty} --title=nemesis-rmpc --window-decoration=none -e ${lib.getExe pkgs.rmpc}
+          '';
+        };
+        playNow = pkgs.writeShellApplication {
+          name = "yazi-mpd-play-now";
+          runtimeInputs = [ pkgs.file ];
+          checkPhase = ''
+            ${lib.getExe pkgs.python3} -m py_compile ${./yazi-mpd-play-now.py}
+            YAZI_MPD_PLAY_NOW_MODULE=${./yazi-mpd-play-now.py} \
+              ${lib.getExe pkgs.python3} ${./yazi-mpd-play-now_test.py}
+          '';
+          text = ''
+            if [ "$#" -ne 1 ]; then
+              echo "usage: yazi-mpd-play-now PATH" >&2
+              exit 1
+            fi
+
+            mime=$(file --brief --dereference --mime-type -- "$1")
+            case "$mime" in
+              audio/*|application/ogg) ;;
+              *) exit 2 ;;
+            esac
+
+            exec ${lib.getExe pkgs.python3} ${./yazi-mpd-play-now.py} \
+              --socket ${lib.escapeShellArg mpdSocket} \
+              --music-root ${lib.escapeShellArg config.services.mpd.musicDirectory} \
+              "$1"
           '';
         };
         playerctlCommand = "${lib.getExe pkgs.playerctl} --player=mpd";
@@ -27,6 +54,7 @@ in
         home.packages = with pkgs; [
           mpc
           openMusicLibrary
+          playNow
           playerctl
         ];
         services.mpd = {
@@ -36,6 +64,8 @@ in
           musicDirectory = "${config.home.homeDirectory}/Music";
           network.listenAddress = "127.0.0.1";
           extraConfig = ''
+            # Local clients use the socket to audition absolute paths outside the library.
+            bind_to_address "${mpdSocket}"
             auto_update "yes"
             replaygain "track"
             replaygain_limit "yes"
@@ -45,13 +75,25 @@ in
             }
           '';
         };
-        programs.rmpc = {
-          enable = true;
-          config = ''
-            (
-              address: "127.0.0.1:6600",
-            )
-          '';
+        programs = {
+          rmpc = {
+            enable = true;
+            config = ''
+              (
+                address: "127.0.0.1:6600",
+              )
+            '';
+          };
+          yazi = {
+            plugins.mpd-play-now = ./mpd-play-now.yazi;
+            keymap.mgr.prepend_keymap = [
+              {
+                on = "<Enter>";
+                run = "plugin mpd-play-now";
+                desc = "Play audio now or open";
+              }
+            ];
+          };
         };
         services.mpd-mpris = {
           enable = true;
