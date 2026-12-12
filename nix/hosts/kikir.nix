@@ -18,6 +18,7 @@ in
     modules = [
       cfg.modules.darwin.user-primary
       cfg.modules.darwin.aerospace
+      cfg.modules.darwin.utm
       (
         { pkgs, ... }:
         {
