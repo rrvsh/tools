@@ -85,6 +85,10 @@ Common commit types:
 
 Treat each review comment as an example of a possible general rule. Address the specific comment, then persist any non-obvious durable principle in the applicable `AGENTS.md`. Do not persist task-specific details.
 
+### Code comments
+
+Add concise comments for non-obvious behavior, scoped overrides, and safety boundaries. Explain why the behavior exists rather than restating the code.
+
 ## Nix config organization
 
 The Nix config in `nix/` is organized as hosts, profiles, and atomic modules. Hosts compose profiles and host-specific modules; profiles compose reusable capabilities; modules define one concern each.
