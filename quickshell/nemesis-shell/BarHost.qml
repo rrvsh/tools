@@ -6,6 +6,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 
@@ -17,23 +18,91 @@ Scope {
     property bool paletteOpen: false
     property bool cursorVisible: true
     property string machineCommand: ""
+    property string musicFileName: "nothing playing"
     readonly property string hostName: String(Quickshell.env("HOSTNAME") || "nemesis").split(".")[0]
     readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
-    readonly property string musicCommand: root.slugify(root.musicPlayer?.trackTitle || "music")
+    readonly property var paletteCommands: [
+        {
+            label: "new ghostty window",
+            command: ["ghostty"]
+        },
+        {
+            label: "new firefox window",
+            command: ["@firefox@", "--new-window", "about:blank"]
+        },
+        {
+            label: `rmpc -> ${root.musicFileName}`,
+            command: ["open-music-library"]
+        },
+        {
+            label: "typing room",
+            command: ["open-typing-room"]
+        },
+        {
+            label: "reboot to windows 11",
+            command: ["@rebootToWindows@"],
+            destructive: true
+        }
+    ]
+    readonly property string longestPaletteLabel: {
+        let longest = "";
+        for (const entry of root.paletteCommands) {
+            if (entry.label.length > longest.length)
+                longest = entry.label;
+        }
+        return longest;
+    }
 
     function setPaletteOpen(open) {
         paletteOpen = open;
     }
 
-    function slugify(value) {
-        const slug = value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-        return slug.length > 0 ? slug : "music";
+    function runPaletteCommand(entry) {
+        root.machineCommand = entry.label;
+        root.setPaletteOpen(false);
+        if (!entry.destructive)
+            commandResetTimer.restart();
+        const command = entry.command;
+        Qt.callLater(() => Quickshell.execDetached(command));
+    }
+
+    function updateMusicFileName(value) {
+        const path = String(value).trim();
+        const segments = path.split("/");
+        root.musicFileName = segments[segments.length - 1] || "nothing playing";
     }
 
     SystemClock {
         id: clock
 
         precision: SystemClock.Minutes
+    }
+
+    Process {
+        id: musicFileProcess
+
+        command: ["@mpc@", "--format", "%file%", "current"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: root.updateMusicFileName(text)
+        }
+    }
+
+    Connections {
+        target: root.musicPlayer
+
+        function onMetadataChanged() {
+            musicFileProcess.running = true;
+        }
+    }
+
+    TextMetrics {
+        id: paletteTextMetrics
+
+        text: root.longestPaletteLabel
+        font.family: "Cozette1x"
+        font.pixelSize: 12
+        font.weight: Font.Normal
     }
 
     Timer {
@@ -193,7 +262,7 @@ Scope {
             id: commandPalette
 
             readonly property bool hovered: paletteHover.hovered
-            readonly property real entryWidth: Math.max(musicEntryText.implicitWidth, rebootEntryText.implicitWidth) + 24
+            readonly property real entryWidth: paletteTextMetrics.advanceWidth + 24
 
             implicitWidth: entryWidth
             implicitHeight: commandEntries.height + 4
@@ -234,71 +303,36 @@ Scope {
                     x: 0
                     y: 2
 
-                    Item {
-                        width: commandPalette.entryWidth
-                        height: 15
+                    Repeater {
+                        model: root.paletteCommands
 
-                        Text {
-                            id: musicEntryText
+                        delegate: Item {
+                            required property var modelData
 
-                            anchors {
-                                verticalCenter: parent.verticalCenter
-                                left: parent.left
-                                leftMargin: 12
+                            width: commandPalette.entryWidth
+                            height: 15
+
+                            Text {
+                                anchors {
+                                    verticalCenter: parent.verticalCenter
+                                    left: parent.left
+                                    leftMargin: 12
+                                }
+                                text: parent.modelData.label
+                                color: commandMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
+                                font.family: "Cozette1x"
+                                renderType: Text.NativeRendering
+                                font.pixelSize: 12
+                                font.weight: Font.Normal
                             }
-                            text: root.musicCommand
-                            color: musicEntryMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
-                            font.family: "Cozette1x"
-                            renderType: Text.NativeRendering
-                            font.pixelSize: 12
-                            font.weight: Font.Normal
-                        }
 
-                        MouseArea {
-                            id: musicEntryMouse
+                            MouseArea {
+                                id: commandMouse
 
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                root.machineCommand = root.musicCommand;
-                                root.setPaletteOpen(false);
-                                commandResetTimer.restart();
-                                Quickshell.execDetached(["open-music-library"]);
-                            }
-                        }
-                    }
-
-                    Item {
-                        width: commandPalette.entryWidth
-                        height: 15
-
-                        Text {
-                            id: rebootEntryText
-
-                            anchors {
-                                verticalCenter: parent.verticalCenter
-                                left: parent.left
-                                leftMargin: 12
-                            }
-                            text: "reboot into windows 11"
-                            color: rebootEntryMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
-                            font.family: "Cozette1x"
-                            renderType: Text.NativeRendering
-                            font.pixelSize: 12
-                            font.weight: Font.Normal
-                        }
-
-                        MouseArea {
-                            id: rebootEntryMouse
-
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                root.machineCommand = rebootEntryText.text;
-                                root.setPaletteOpen(false);
-                                Qt.callLater(() => Quickshell.execDetached(["@rebootToWindows@"]));
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.runPaletteCommand(parent.modelData)
                             }
                         }
                     }

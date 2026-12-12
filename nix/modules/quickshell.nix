@@ -18,6 +18,8 @@ in
           cp -r ${../../quickshell/nemesis-shell} "$out"
           chmod -R u+w "$out"
           substituteInPlace "$out/BarHost.qml" \
+            --replace-fail "@firefox@" "${lib.getExe pkgs.firefox}" \
+            --replace-fail "@mpc@" "${lib.getExe pkgs.mpc}" \
             --replace-fail "@rebootToWindows@" "/run/current-system/sw/bin/reboot-to-windows"
         '';
       in

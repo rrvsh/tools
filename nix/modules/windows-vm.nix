@@ -366,6 +366,18 @@
       };
     in
     {
+      home-manager.sharedModules = [
+        {
+          wayland.windowManager.hyprland.settings.bind = lib.mkAfter [
+            {
+              _args = [
+                "ALT + CTRL + 5"
+                (lib.generators.mkLuaInline ''hl.dsp.exec_cmd("${lib.getExe rebootToWindows}")'')
+              ];
+            }
+          ];
+        }
+      ];
       environment = {
         sessionVariables.LIBVIRT_DEFAULT_URI = "qemu:///system";
         systemPackages = [
