@@ -194,6 +194,7 @@ in
           graphicalKeybinds
           firefox
           ghostty
+          typing-room
           inputs.mac-app-util.darwinModules.default
         ];
         system = {
@@ -249,6 +250,7 @@ in
           ghostty
           firefox
           hyprland
+          typing-room
           audio-config
           cursor-themes
           greetd-tuigreet
