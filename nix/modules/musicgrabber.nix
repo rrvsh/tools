@@ -45,6 +45,11 @@
         ...
       }:
       {
+        # MusicGrabber is reachable only through Nemesis's Tailscale interface.
+        # Binding on all addresses lets the service accept that traffic while the
+        # interface-scoped firewall keeps it off the physical LAN.
+        networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 8080 ];
+
         # Keep slskd credentials outside the Nix store. Environment settings take
         # precedence over MusicGrabber's database, so this also locks the working
         # localhost integration instead of letting the UI drift from the service.
@@ -79,6 +84,10 @@
             # locations from HOME. Run as the primary user so every artifact remains
             # user-owned and available to the later organiser.
             HOME = config.users.users.${primaryUser.name}.home;
+
+            # The firewall exposes this port only on tailscale0. The native wrapper
+            # otherwise defaults to loopback, which prevents access from the tailnet.
+            LISTEN_ADDR = "0.0.0.0";
 
             # Let MusicGrabber inspect the complete DJ library for duplicate and
             # health checks, while confining everything it acquires to its own inbox.
