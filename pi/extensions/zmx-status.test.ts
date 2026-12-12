@@ -7,17 +7,38 @@ import {
   clearZmxStatus,
   createZmxStatusExtension,
   publishZmxStatus,
+  readActiveSubagents,
   type ZmxPiState,
 } from "./zmx-status.ts";
 
 type Handler = (...args: never[]) => unknown;
+type EventHandler = (data: unknown) => void;
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const createEventBus = () => {
+  const handlers = new Map<string, Set<EventHandler>>();
+  return {
+    on(event: string, handler: EventHandler) {
+      const eventHandlers = handlers.get(event) ?? new Set<EventHandler>();
+      eventHandlers.add(handler);
+      handlers.set(event, eventHandlers);
+      return () => eventHandlers.delete(handler);
+    },
+    emit(event: string, data: unknown) {
+      for (const handler of handlers.get(event) ?? []) handler(data);
+    },
+  };
+};
+
 const register = (extension: ReturnType<typeof createZmxStatusExtension>) => {
   const handlers = new Map<string, Handler>();
-  extension({ on: (event: string, handler: Handler) => handlers.set(event, handler) } as unknown as ExtensionAPI);
-  return handlers;
+  const events = createEventBus();
+  extension({
+    on: (event: string, handler: Handler) => handlers.set(event, handler),
+    events,
+  } as unknown as ExtensionAPI);
+  return { handlers, events };
 };
 
 const invoke = async (handlers: Map<string, Handler>, event: string) => {
@@ -32,39 +53,68 @@ test("publishes and clears canonical ZMX labels", async () => {
     return {};
   };
 
-  await publishZmxStatus("work-api", "working", 1234, 5678, runner);
+  await publishZmxStatus("work-api", "working", 1234, 5678, 2, runner);
   await clearZmxStatus("work-api", runner);
 
   assert.deepEqual(invocations, [
     {
-      args: ["set", "work-api", "pi_state=working", "pi_pid=1234", "pi_heartbeat=5678"],
+      args: [
+        "set",
+        "work-api",
+        "pi_state=working",
+        "pi_pid=1234",
+        "pi_heartbeat=5678",
+        "pi_subagents=2",
+      ],
       prefix: "",
     },
     {
-      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat="],
+      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents="],
       prefix: "",
     },
   ]);
 });
 
+test("reads the active subagent count through RPC", async () => {
+  const events = createEventBus();
+  events.on("subagents:rpc:v1:request", (raw) => {
+    const request = raw as { requestId: string; method: string };
+    assert.equal(request.method, "status");
+    events.emit(`subagents:rpc:v1:reply:${request.requestId}`, {
+      success: true,
+      data: { fleet: { totalActive: 3 } },
+    });
+  });
+
+  assert.equal(await readActiveSubagents(events, 100), 3);
+});
+
 test("tracks working, prompts, settlement, heartbeats, and shutdown", async () => {
   const originalSession = process.env.ZMX_SESSION;
   process.env.ZMX_SESSION = "work-api";
-  const updates: Array<{ state: ZmxPiState; pid: number; heartbeat: number }> = [];
+  const updates: Array<{
+    state: ZmxPiState;
+    pid: number;
+    heartbeat: number;
+    activeSubagents: number;
+  }> = [];
   const cleared: string[] = [];
   let intervalCallback: (() => void) | undefined;
   let intervalMs = 0;
   let intervalCleared = false;
   let now = 12_345_000;
 
-  const handlers = register(
+  const { handlers } = register(
     createZmxStatusExtension({
-      publish: async (_session, state, pid, heartbeat) => updates.push({ state, pid, heartbeat }),
+      publish: async (_session, state, pid, heartbeat, activeSubagents) =>
+        updates.push({ state, pid, heartbeat, activeSubagents }),
       clear: async (session) => {
         cleared.push(session);
       },
+      readActiveSubagents: async () => 0,
       now: () => now,
       pid: 4321,
+      isSubagentChild: false,
       setInterval: (callback, milliseconds) => {
         intervalCallback = callback;
         intervalMs = milliseconds;
@@ -78,7 +128,12 @@ test("tracks working, prompts, settlement, heartbeats, and shutdown", async () =
 
   try {
     await invoke(handlers, "session_start");
-    assert.deepEqual(updates.at(-1), { state: "waiting", pid: 4321, heartbeat: 12_345 });
+    assert.deepEqual(updates.at(-1), {
+      state: "waiting",
+      pid: 4321,
+      heartbeat: 12_345,
+      activeSubagents: 0,
+    });
     assert.equal(intervalMs, 10_000);
 
     await invoke(handlers, "agent_start");
@@ -93,7 +148,12 @@ test("tracks working, prompts, settlement, heartbeats, and shutdown", async () =
     now = 12_355_000;
     intervalCallback?.();
     await flush();
-    assert.deepEqual(updates.at(-1), { state: "working", pid: 4321, heartbeat: 12_355 });
+    assert.deepEqual(updates.at(-1), {
+      state: "working",
+      pid: 4321,
+      heartbeat: 12_355,
+      activeSubagents: 0,
+    });
 
     await invoke(handlers, "agent_settled");
     assert.equal(updates.at(-1)?.state, "waiting");
@@ -110,12 +170,57 @@ test("tracks working, prompts, settlement, heartbeats, and shutdown", async () =
   }
 });
 
+test("refreshes the active subagent count when jobs change", async () => {
+  const originalSession = process.env.ZMX_SESSION;
+  process.env.ZMX_SESSION = "work-api";
+  const counts: number[] = [];
+  let nextCount = 1;
+  let refreshCallback: (() => void) | undefined;
+  const { handlers, events } = register(
+    createZmxStatusExtension({
+      publish: async (_session, _state, _pid, _heartbeat, activeSubagents) => {
+        counts.push(activeSubagents);
+      },
+      clear: async () => {},
+      readActiveSubagents: async () => nextCount,
+      isSubagentChild: false,
+      setInterval: () => ({ unref() {} }) as ReturnType<typeof setInterval>,
+      clearInterval: () => {},
+      setTimeout: (callback) => {
+        refreshCallback = callback;
+        return { unref() {} } as ReturnType<typeof setTimeout>;
+      },
+      clearTimeout: () => {},
+    }),
+  );
+
+  try {
+    await invoke(handlers, "session_start");
+    assert.equal(counts.at(-1), 1);
+
+    nextCount = 2;
+    events.emit("subagent:jobs-changed", { version: 1 });
+    refreshCallback?.();
+    await flush();
+    assert.equal(counts.at(-1), 2);
+  } finally {
+    await invoke(handlers, "session_shutdown");
+    if (originalSession === undefined) delete process.env.ZMX_SESSION;
+    else process.env.ZMX_SESSION = originalSession;
+  }
+});
+
+test("subagent children do not register shared status handlers", () => {
+  const { handlers } = register(createZmxStatusExtension({ isSubagentChild: true }));
+  assert.equal(handlers.size, 0);
+});
+
 test("does nothing outside ZMX", async () => {
   const originalSession = process.env.ZMX_SESSION;
   delete process.env.ZMX_SESSION;
   let publishes = 0;
   let clears = 0;
-  const handlers = register(
+  const { handlers } = register(
     createZmxStatusExtension({
       publish: async () => {
         publishes += 1;
@@ -123,6 +228,8 @@ test("does nothing outside ZMX", async () => {
       clear: async () => {
         clears += 1;
       },
+      readActiveSubagents: async () => 0,
+      isSubagentChild: false,
     }),
   );
 
@@ -142,7 +249,7 @@ test("does nothing outside ZMX", async () => {
 test("monitoring failures do not escape lifecycle handlers", async () => {
   const originalSession = process.env.ZMX_SESSION;
   process.env.ZMX_SESSION = "work-api";
-  const handlers = register(
+  const { handlers } = register(
     createZmxStatusExtension({
       publish: async () => {
         throw new Error("unavailable");
@@ -150,6 +257,10 @@ test("monitoring failures do not escape lifecycle handlers", async () => {
       clear: async () => {
         throw new Error("unavailable");
       },
+      readActiveSubagents: async () => {
+        throw new Error("unavailable");
+      },
+      isSubagentChild: false,
     }),
   );
 
@@ -170,7 +281,7 @@ test("shutdown prevents an older queued update from restoring status", async () 
   const updates: ZmxPiState[] = [];
   let release: (() => void) | undefined;
   let first = true;
-  const handlers = register(
+  const { handlers } = register(
     createZmxStatusExtension({
       publish: async (_session, state) => {
         if (first) {
@@ -182,6 +293,8 @@ test("shutdown prevents an older queued update from restoring status", async () 
         updates.push(state);
       },
       clear: async () => {},
+      readActiveSubagents: async () => 0,
+      isSubagentChild: false,
     }),
   );
 
