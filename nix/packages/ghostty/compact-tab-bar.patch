@@ -1,0 +1,13 @@
+--- a/src/apprt/gtk/ui/1.4/window.blp
++++ b/src/apprt/gtk/ui/1.4/window.blp
+@@ -91 +91,3 @@
+-        expand-tabs: bind template.tabs-wide;
++        // Keep the text-only tab strip content-sized. Reloading configuration
++        // does not reliably update AdwTabBar allocation in existing windows.
++        expand-tabs: false;
+@@ -99 +101 @@
+-          visible: bind $titlebar_style_is_tabs(template.titlebar-style) as <bool>;
++          visible: false;
+@@ -123 +125 @@
+-          visible: bind $titlebar_style_is_tabs(template.titlebar-style) as <bool>;
++          visible: false;

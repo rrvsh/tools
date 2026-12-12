@@ -53,7 +53,10 @@ in
       { config, pkgs, ... }:
       let
         ghosttyPackage = pkgs.ghostty.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [ ../packages/ghostty/scroll-keybindings.patch ];
+          patches = (old.patches or [ ]) ++ [
+            ../packages/ghostty/compact-tab-bar.patch
+            ../packages/ghostty/scroll-keybindings.patch
+          ];
         });
         runtimeFontConfig = "${config.home.homeDirectory}/.local/state/ghostty/font.conf";
         fontListCommand = ''fc-list : family | tr ',' '\n' | awk '{$1=$1; if (NF) print}' | sort -fu'';
@@ -96,7 +99,7 @@ in
             # Ghostty accumulates repeated font-family entries as fallbacks.
             # Reset the list before setting the runtime-selected primary font.
             {
-              printf 'font-family =\nfont-family = %s\nwindow-title-font-family = %s\n' "$font" "$font"
+              printf 'font-family =\nfont-family = %s\nwindow-title-font-family = Cozette1x\n' "$font"
               if [ "$font" = Cozette3x ]; then
                 # Keep scaled glyphs without scaling the underline into them.
                 printf 'adjust-underline-position = 5\nadjust-underline-thickness = 0\n'
@@ -153,50 +156,99 @@ in
           tabbar tabbox > tabboxchild,
           tabbar tab,
           tabbar button {
+            border: 0;
             border-radius: 0;
             box-shadow: none;
           }
 
-          tabbar .box {
+          tabbar .box,
+          tabbar tabbox,
+          tabbar tabbox > tabboxchild {
+            min-width: 0;
+            min-height: 0;
+            margin: 0;
             padding: 0;
-            border-bottom: 1px solid #4f4f4f;
+            background: #000000;
+          }
+
+          tabbar .box:backdrop > scrolledwindow,
+          tabbar .box:backdrop > .start-action,
+          tabbar .box:backdrop > .end-action {
+            filter: none;
           }
 
           tabbar tabbox {
-            min-height: 28px;
-            padding: 0;
+            padding-left: 10px;
           }
 
           tabbar tab {
-            min-height: 24px;
-            padding: 2px 8px;
-            background: transparent;
-            border-right: 1px solid #4f4f4f;
-          }
-
-          tabbar tab:hover {
-            background: #181818;
-          }
-
-          tabbar tab:selected {
-            background: #181818;
-            box-shadow: inset 0 -2px #ffa560;
-          }
-
-          tabbar tab indicator {
-            border-radius: 0;
-            background: #ffa560;
-          }
-
-          tabbar button.image-button {
-            min-width: 24px;
-            min-height: 24px;
+            min-width: 0;
+            min-height: 0;
+            margin: 0;
             padding: 0;
+            opacity: 1;
+            background: #000000;
+          }
+
+          tabbar tabbox > separator {
+            min-width: 4px;
+            min-height: 0;
+            margin: 0;
+            opacity: 1;
+            background-color: #000000;
+            background-image: radial-gradient(circle, #b8b3aa 0, #b8b3aa 1px, transparent 2px);
+            background-repeat: no-repeat;
+            background-position: center;
+            background-size: 4px 4px;
+          }
+
+          tabbar tabbox > separator.hidden {
+            opacity: 0;
+            background-image: none;
+          }
+
+          tabbar tab label {
+            min-width: 0;
+            min-height: 0;
+            margin: 0;
+            padding: 0;
+            color: #f2efe8;
+            opacity: 1;
+            font-family: Cozette1x;
+            font-size: 11px;
+            font-weight: normal;
+          }
+
+          tabbar tab:hover label {
+            color: #ffe0a0;
+          }
+
+          tabbar tab:selected label {
+            color: #e7c179;
+          }
+
+          tabbar tab indicator,
+          tabbar tab button,
+          tabbar tab button.image-button,
+          tabbar button.image-button {
+            min-width: 0;
+            min-height: 0;
+            margin: 0;
+            padding: 0;
+            opacity: 0;
+            -gtk-icon-size: 0;
           }
 
           tabbar .start-action,
-          tabbar .end-action {
+          tabbar .end-action,
+          tabbar .start-action *,
+          tabbar .end-action * {
+            min-width: 0;
+            min-height: 0;
+            margin: 0;
             padding: 0;
+            opacity: 0;
+            -gtk-icon-size: 0;
           }
         '';
       in
@@ -250,7 +302,7 @@ in
             window-padding-x = 8;
             window-padding-y = 8;
             window-theme = "ghostty";
-            window-title-font-family = "Cozette3x";
+            window-title-font-family = "Cozette1x";
             window-titlebar-background = "#000000";
             window-titlebar-foreground = "#bbbbbb";
             gtk-wide-tabs = false;
