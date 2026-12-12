@@ -159,11 +159,7 @@ fn render_row(row: &Row) -> ListItem<'static> {
             ]))
         }
         Row::Session(session) => {
-            let (marker, color) = match session.state {
-                AgentState::Waiting => ("!", WAITING),
-                AgentState::Working => ("●", WORKING),
-                AgentState::Idle => ("·", MUTED),
-            };
+            let (marker, color) = session_marker(session.state, session.active_subagents);
             let clients = if session.clients > 0 {
                 format!("  {} attached", session.clients)
             } else {
@@ -179,6 +175,17 @@ fn render_row(row: &Row) -> ListItem<'static> {
                 Span::styled(clients, Style::default().fg(MUTED)),
             ]))
         }
+    }
+}
+
+fn session_marker(state: AgentState, active_subagents: usize) -> (&'static str, Color) {
+    if active_subagents > 0 {
+        return ("◆", ACCENT);
+    }
+    match state {
+        AgentState::Waiting => ("!", WAITING),
+        AgentState::Working => ("●", WORKING),
+        AgentState::Idle => ("·", MUTED),
     }
 }
 
@@ -264,6 +271,15 @@ fn centered(width_percent: u16, height: u16, area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_subagents_take_marker_priority() {
+        assert_eq!(session_marker(AgentState::Waiting, 1), ("◆", ACCENT));
+        assert_eq!(session_marker(AgentState::Working, 2), ("◆", ACCENT));
+        assert_eq!(session_marker(AgentState::Waiting, 0), ("!", WAITING));
+        assert_eq!(session_marker(AgentState::Working, 0), ("●", WORKING));
+        assert_eq!(session_marker(AgentState::Idle, 0), ("·", MUTED));
+    }
 
     #[test]
     fn preview_uses_the_last_visible_lines() {

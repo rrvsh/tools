@@ -27,6 +27,7 @@ pub struct Session {
     pub title: String,
     pub clients: usize,
     pub state: AgentState,
+    pub active_subagents: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -323,6 +324,14 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
     } else {
         AgentState::Idle
     };
+    let active_subagents = if fresh {
+        fields
+            .get("pi_subagents")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0)
+    } else {
+        0
+    };
     Some(Session {
         key: SessionKey {
             host: host.to_owned(),
@@ -331,6 +340,7 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         title,
         clients,
         state,
+        active_subagents,
     })
 }
 
@@ -391,7 +401,7 @@ mod tests {
     fn parses_titles_clients_and_fresh_agent_state() {
         let session = parse_session(
             "kikir",
-            "  name=demo\tpid=1\tclients=2\ttitle=review\tpi_state=waiting\tpi_heartbeat=100",
+            "  name=demo\tpid=1\tclients=2\ttitle=review\tpi_state=waiting\tpi_heartbeat=100\tpi_subagents=2",
             120,
         )
         .unwrap();
@@ -399,6 +409,7 @@ mod tests {
         assert_eq!(session.title, "review");
         assert_eq!(session.clients, 2);
         assert_eq!(session.state, AgentState::Waiting);
+        assert_eq!(session.active_subagents, 2);
     }
 
     #[test]
@@ -423,6 +434,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(session.state, AgentState::Idle);
+        assert_eq!(session.active_subagents, 0);
     }
 
     #[test]
