@@ -40,6 +40,10 @@
       inputs.hyprland.follows = "hyprland";
     };
     import-tree.url = "github:vic/import-tree";
+    keybr-tui = {
+      url = "github:y0sif/keybr-tui";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     tuigreet = {
       url = "github:tuigreet/tuigreet";
       inputs.nixpkgs.follows = "nixpkgs";

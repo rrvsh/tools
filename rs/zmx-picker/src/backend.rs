@@ -295,6 +295,9 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         .split('\t')
         .filter_map(|field| field.split_once('='))
         .collect::<HashMap<_, _>>();
+    if fields.get("picker") == Some(&"hidden") {
+        return None;
+    }
     let name = fields
         .get("name")
         .or_else(|| fields.get("session_name"))?
@@ -396,6 +399,19 @@ mod tests {
         assert_eq!(session.title, "review");
         assert_eq!(session.clients, 2);
         assert_eq!(session.state, AgentState::Waiting);
+    }
+
+    #[test]
+    fn hides_sessions_labelled_for_picker_exclusion() {
+        assert!(
+            parse_session(
+                "nemesis",
+                "name=typing-room\tclients=0\tpicker=hidden\trole=typing-room",
+                120,
+            )
+            .is_none()
+        );
+        assert!(parse_session("nemesis", "name=visible\tclients=0", 120).is_some());
     }
 
     #[test]
