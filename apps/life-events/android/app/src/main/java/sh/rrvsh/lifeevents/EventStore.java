@@ -12,6 +12,8 @@ import org.json.JSONObject;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 final class EventStore extends SQLiteOpenHelper {
@@ -76,6 +78,32 @@ final class EventStore extends SQLiteOpenHelper {
                 "SELECT count(*) FROM events WHERE sent_at IS NULL", null)) {
             cursor.moveToFirst();
             return cursor.getInt(0);
+        }
+    }
+
+    List<RecentNote> recentNotes(int limit) throws JSONException {
+        List<RecentNote> notes = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT recorded_at, payload_json FROM events " +
+                "WHERE event_type = 'note.captured' ORDER BY recorded_at DESC LIMIT ?",
+                new String[]{Integer.toString(limit)})) {
+            while (cursor.moveToNext()) {
+                notes.add(new RecentNote(
+                    cursor.getString(0),
+                    new JSONObject(cursor.getString(1)).getString("text")
+                ));
+            }
+        }
+        return notes;
+    }
+
+    static final class RecentNote {
+        final String recordedAt;
+        final String text;
+
+        RecentNote(String recordedAt, String text) {
+            this.recordedAt = recordedAt;
+            this.text = text;
         }
     }
 

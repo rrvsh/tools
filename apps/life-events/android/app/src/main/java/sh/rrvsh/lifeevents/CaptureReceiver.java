@@ -22,9 +22,9 @@ public final class CaptureReceiver extends BroadcastReceiver {
         try (EventStore store = new EventStore(context)) {
             store.captureNote(text);
             SyncJobService.schedule(context);
-            Toast.makeText(context, R.string.captured, Toast.LENGTH_SHORT).show();
+            Toast.makeText(context, R.string.saved, Toast.LENGTH_SHORT).show();
         } catch (Exception error) {
-            Toast.makeText(context, R.string.capture_failed, Toast.LENGTH_LONG).show();
+            Toast.makeText(context, R.string.save_failed, Toast.LENGTH_LONG).show();
         }
         QuickCapture.show(context);
     }
