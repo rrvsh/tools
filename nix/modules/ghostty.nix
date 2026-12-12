@@ -52,6 +52,9 @@ in
     homeManager.ghostty =
       { config, pkgs, ... }:
       let
+        ghosttyPackage = pkgs.ghostty.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [ ../packages/ghostty/scroll-keybindings.patch ];
+        });
         runtimeFontConfig = "${config.home.homeDirectory}/.local/state/ghostty/font.conf";
         fontListCommand = ''fc-list : family | tr ',' '\n' | awk '{$1=$1; if (NF) print}' | sort -fu'';
         ghosttyFont = pkgs.writeShellApplication {
@@ -204,30 +207,37 @@ in
         ];
         programs.ghostty = {
           enable = true;
-          package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.ghostty;
+          package = if pkgs.stdenv.hostPlatform.isDarwin then null else ghosttyPackage;
           settings = {
             font-size = lib.mkDefault 16;
             "shell-integration-features" = "ssh-env,ssh-terminfo";
-            keybind = [
-              "ctrl+shift+j=scroll_page_lines:1"
-              "ctrl+shift+k=scroll_page_lines:-1"
-              "ctrl+shift+d=scroll_page_fractional:0.5"
-              "ctrl+shift+u=scroll_page_fractional:-0.5"
-            ]
-            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-              "super+c=copy_to_clipboard"
-              "super+v=paste_from_clipboard"
-              "super+t=new_tab"
-              "super+w=close_tab:this"
-              "super+left=csi:H"
-              "super+right=csi:F"
-            ]
-            ++ lib.mapAttrsToList (
-              action: binding:
-              "${
-                lib.concatStringsSep "+" (binding.modifiers ++ [ (lib.toLower binding.key) ])
-              }=${ghosttyActions.${action}}"
-            ) cfg.graphicalKeybinds.applications.ghostty;
+            keybind =
+              lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+                "ctrl+shift+j=scroll_page_lines_accelerated:1;0=1,2=2,4=3,6=5,10=8,16=12,24=16"
+                "ctrl+shift+k=scroll_page_lines_accelerated:-1;0=1,2=2,4=3,6=5,10=8,16=12,24=16"
+              ]
+              ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+                "ctrl+shift+j=scroll_page_lines:1"
+                "ctrl+shift+k=scroll_page_lines:-1"
+              ]
+              ++ [
+                "ctrl+shift+d=scroll_page_fractional:0.5"
+                "ctrl+shift+u=scroll_page_fractional:-0.5"
+              ]
+              ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+                "super+c=copy_to_clipboard"
+                "super+v=paste_from_clipboard"
+                "super+t=new_tab"
+                "super+w=close_tab:this"
+                "super+left=csi:H"
+                "super+right=csi:F"
+              ]
+              ++ lib.mapAttrsToList (
+                action: binding:
+                "${
+                  lib.concatStringsSep "+" (binding.modifiers ++ [ (lib.toLower binding.key) ])
+                }=${ghosttyActions.${action}}"
+              ) cfg.graphicalKeybinds.applications.ghostty;
           }
           // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             config-file = "?${runtimeFontConfig}";
@@ -265,7 +275,7 @@ in
             editor = {
               name = "Editor";
               exec = "${pkgs.writeShellScript "open-in-editor" ''
-                exec ${pkgs.ghostty}/bin/ghostty -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
+                exec ${ghosttyPackage}/bin/ghostty -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
               ''} %F";
               noDisplay = true;
               mimeType = editorMimeTypes;

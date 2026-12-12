@@ -1,0 +1,353 @@
+diff --git a/src/Surface.zig b/src/Surface.zig
+index 369bb23..a9fe193 100644
+--- a/src/Surface.zig
++++ b/src/Surface.zig
+@@ -290,14 +290,57 @@ pub const Keyboard = struct {
+         once: bool,
+     }) = .empty,
+ 
+-    /// The last handled binding. This is used to prevent encoding release
+-    /// events for handled bindings. We only need to keep track of one because
+-    /// at least at the time of writing this, its impossible for two keys of
+-    /// a combination to be handled by different bindings before the release
+-    /// of the prior (namely since you can't bind modifier-only).
+-    last_trigger: ?u64 = null,
++    /// Physical keys that are currently held. Some runtimes report automatic
++    /// keyboard repeats as additional press events, so this lets core input
++    /// distinguish an initial press from those repeated presses.
++    pressed_keys: std.EnumSet(input.Key) = .empty,
++
++    /// Physical keys whose most recent press was consumed by a binding.
++    /// Entries remain after release so duplicate release events are also
++    /// consumed, and are cleared when the physical key is pressed again.
++    consumed_binding_keys: std.EnumSet(input.Key) = .empty,
++
++    /// Repeat state for accelerated line scrolling.
++    accelerated_scroll_trigger: ?u64 = null,
++    accelerated_scroll_repeats: u16 = 0,
++
++    fn press(self: *Keyboard, key: input.Key) bool {
++        const repeated = self.pressed_keys.contains(key);
++        self.pressed_keys.insert(key);
++        self.consumed_binding_keys.remove(key);
++        return repeated;
++    }
++
++    fn release(self: *Keyboard, key: input.Key) void {
++        self.pressed_keys.remove(key);
++    }
++
++    fn consume(self: *Keyboard, key: input.Key) void {
++        self.consumed_binding_keys.insert(key);
++    }
++
++    fn consumesRelease(self: Keyboard, key: input.Key) bool {
++        return self.consumed_binding_keys.contains(key);
++    }
+ };
+ 
++test "Keyboard tracks simultaneous consumed bindings" {
++    var keyboard: Keyboard = .{};
++    keyboard.consume(.key_j);
++    keyboard.consume(.key_k);
++
++    try std.testing.expect(keyboard.consumesRelease(.key_j));
++    try std.testing.expect(keyboard.consumesRelease(.key_k));
++
++    try std.testing.expect(!keyboard.press(.key_j));
++    try std.testing.expect(keyboard.press(.key_j));
++    try std.testing.expect(!keyboard.consumesRelease(.key_j));
++    try std.testing.expect(keyboard.consumesRelease(.key_k));
++
++    keyboard.release(.key_j);
++    try std.testing.expect(!keyboard.press(.key_j));
++}
++
+ /// The configuration that a surface has, this is copied from the main
+ /// Config struct usually to prevent sharing a single value.
+ const DerivedConfig = struct {
+@@ -2973,7 +3016,9 @@ pub fn keyCallback(
+             try self.setSelection(null);
+         }
+ 
+-        if (self.config.scroll_to_bottom.keystroke) self.io.terminal.scrollViewport(.bottom);
++        if (event.action != .release and self.config.scroll_to_bottom.keystroke) {
++            self.io.terminal.scrollViewport(.bottom);
++        }
+ 
+         try self.queueRender();
+     }
+@@ -2989,25 +3034,22 @@ fn maybeHandleBinding(
+     event: input.KeyEvent,
+     insp_ev: ?*inspectorpkg.KeyEvent,
+ ) !?InputEffect {
+-    switch (event.action) {
++    const is_repeat = switch (event.action) {
+         // Release events never trigger a binding but we need to check if
+         // we consumed the press event so we don't encode the release.
+         .release => {
+-            if (self.keyboard.last_trigger) |last| {
+-                if (last == event.bindingHash()) {
+-                    // We don't reset the last trigger on release because
+-                    // an apprt may send multiple release events for a single
+-                    // press event.
+-                    return .consumed;
+-                }
+-            }
++            self.keyboard.release(event.key);
++            if (self.keyboard.consumesRelease(event.key)) return .consumed;
+ 
+             return null;
+         },
+ 
+-        // Carry on processing.
+-        .press, .repeat => {},
+-    }
++        // Some runtimes report automatic repeats as additional presses.
++        .press => self.keyboard.press(event.key),
++
++        // Other runtimes distinguish repeats directly.
++        .repeat => true,
++    };
+ 
+     // Find an entry in the keybind set that matches our event.
+     const entry: input.Binding.Set.Entry = entry: {
+@@ -3110,12 +3152,7 @@ fn maybeHandleBinding(
+         break :consumed false;
+     };
+ 
+-    // We have an action, so at this point we're handling SOMETHING so
+-    // we reset the last trigger to null. We only set this if we actually
+-    // perform an action (below)
+-    self.keyboard.last_trigger = null;
+-
+-    // An action also always resets the sequence set.
++    // An action always resets the sequence set.
+     self.keyboard.sequence_set = null;
+ 
+     // Setup our actions
+@@ -3143,7 +3180,8 @@ fn maybeHandleBinding(
+         // actions perform.
+         var performed: bool = false;
+         for (actions) |action| {
+-            if (self.performBindingAction(action)) |v| {
++            const effective_action = self.bindingActionForEvent(event, is_repeat, action);
++            if (self.performBindingAction(effective_action)) |v| {
+                 performed = performed or v;
+             } else |err| {
+                 log.info(
+@@ -3193,8 +3231,8 @@ fn maybeHandleBinding(
+         // If we had queued events, we deinit them since we consumed
+         self.endKeySequence(.drop, .retain);
+ 
+-        // Store our last trigger so we don't encode the release event
+-        self.keyboard.last_trigger = event.bindingHash();
++        // Remember the physical key so its release event is also consumed.
++        self.keyboard.consume(event.key);
+ 
+         if (insp_ev) |ev| {
+             ev.binding = self.alloc.dupe(
+@@ -3218,6 +3256,32 @@ fn maybeHandleBinding(
+     return null;
+ }
+ 
++fn bindingActionForEvent(
++    self: *Surface,
++    event: input.KeyEvent,
++    is_repeat: bool,
++    action: input.Binding.Action,
++) input.Binding.Action {
++    const scroll = switch (action) {
++        .scroll_page_lines_accelerated => |scroll| scroll,
++        else => return action,
++    };
++
++    const trigger = event.bindingHash();
++    if (is_repeat and self.keyboard.accelerated_scroll_trigger == trigger) {
++        self.keyboard.accelerated_scroll_repeats +|= 1;
++    } else {
++        self.keyboard.accelerated_scroll_trigger = trigger;
++        self.keyboard.accelerated_scroll_repeats = 0;
++    }
++
++    return .{
++        .scroll_page_lines = scroll.delta(
++            self.keyboard.accelerated_scroll_repeats,
++        ),
++    };
++}
++
+ fn deactivateAllKeyTables(self: *Surface) !bool {
+     switch (self.keyboard.table_stack.items.len) {
+         // No key table active. This does nothing.
+@@ -5426,6 +5490,12 @@ pub fn performBindingAction(self: *Surface, action: input.Binding.Action) !bool
+             }, .unlocked);
+         },
+ 
++        .scroll_page_lines_accelerated => |scroll| {
++            self.queueIo(.{
++                .scroll_viewport = .{ .delta = scroll.lines },
++            }, .unlocked);
++        },
++
+         .jump_to_prompt => |delta| {
+             self.queueIo(.{
+                 .jump_to_prompt = @intCast(delta),
+diff --git a/src/cli/args.zig b/src/cli/args.zig
+index a99e199..14c7a33 100644
+--- a/src/cli/args.zig
++++ b/src/cli/args.zig
+@@ -443,11 +443,16 @@ pub fn parseIntoField(
+                         value orelse return error.ValueRequired,
+                     ) orelse return error.InvalidValue,
+ 
+-                    .@"struct" => try parseStruct(
+-                        Field,
+-                        alloc,
+-                        value orelse return error.ValueRequired,
+-                    ),
++                    .@"struct" => if (@hasDecl(Field, "parse"))
++                        Field.parse(
++                            value orelse return error.ValueRequired,
++                        ) catch return error.InvalidValue
++                    else
++                        try parseStruct(
++                            Field,
++                            alloc,
++                            value orelse return error.ValueRequired,
++                        ),
+ 
+                     .@"union" => try parseTaggedUnion(
+                         Field,
+diff --git a/src/input/Binding.zig b/src/input/Binding.zig
+index 7db3cf6..0356bd0 100644
+--- a/src/input/Binding.zig
++++ b/src/input/Binding.zig
+@@ -475,6 +475,12 @@ pub const Action = union(enum) {
+     /// lines.
+     scroll_page_lines: i16,
+ 
++    /// Scroll the screen using a configurable acceleration curve while the
++    /// key is held. The value is a signed base line count followed by
++    /// repeat-threshold-to-multiplier steps, for example:
++    /// `-1;0=1,2=2,4=3,6=5`.
++    scroll_page_lines_accelerated: AcceleratedScroll,
++
+     /// Adjust the current selection in the given direction or position,
+     /// relative to the cursor.
+     ///
+@@ -1117,6 +1123,76 @@ pub const Action = union(enum) {
+         u16,
+     };
+ 
++    pub const AcceleratedScroll = struct {
++        lines: i16,
++        steps: [max_steps]Step = @splat(.{}),
++        len: u8 = 0,
++
++        const max_steps = 16;
++
++        const Step = struct {
++            repeats: u16 = 0,
++            multiplier: u16 = 0,
++        };
++
++        pub fn parse(param: []const u8) !AcceleratedScroll {
++            const separator = std.mem.indexOfScalar(u8, param, ';') orelse
++                return Error.InvalidFormat;
++            var result: AcceleratedScroll = .{
++                .lines = try Action.parseInt(i16, param[0..separator]),
++            };
++
++            var previous_threshold: ?u16 = null;
++            var steps = std.mem.splitScalar(u8, param[separator + 1 ..], ',');
++            while (steps.next()) |step| {
++                if (result.len == max_steps) return Error.InvalidFormat;
++                const equals = std.mem.indexOfScalar(u8, step, '=') orelse
++                    return Error.InvalidFormat;
++                const threshold = try Action.parseInt(u16, step[0..equals]);
++                const multiplier = try Action.parseInt(u16, step[equals + 1 ..]);
++                if (multiplier == 0) return Error.InvalidFormat;
++                if (previous_threshold) |previous| {
++                    if (threshold <= previous) return Error.InvalidFormat;
++                } else if (threshold != 0) return Error.InvalidFormat;
++
++                result.steps[result.len] = .{
++                    .repeats = threshold,
++                    .multiplier = multiplier,
++                };
++                result.len += 1;
++                previous_threshold = threshold;
++            }
++            if (result.len == 0) return Error.InvalidFormat;
++            return result;
++        }
++
++        pub fn delta(self: AcceleratedScroll, repeats: u16) i16 {
++            var multiplier = self.steps[0].multiplier;
++            for (self.steps[1..self.len]) |step| {
++                if (repeats < step.repeats) break;
++                multiplier = step.multiplier;
++            }
++            return @intCast(std.math.clamp(
++                @as(i32, self.lines) * @as(i32, multiplier),
++                std.math.minInt(i16),
++                std.math.maxInt(i16),
++            ));
++        }
++
++        pub fn clone(self: AcceleratedScroll, alloc: Allocator) Allocator.Error!AcceleratedScroll {
++            _ = alloc;
++            return self;
++        }
++
++        pub fn format(self: AcceleratedScroll, writer: *std.Io.Writer) std.Io.Writer.Error!void {
++            try writer.print("{d};", .{self.lines});
++            for (self.steps[0..self.len], 0..) |step, i| {
++                if (i > 0) try writer.writeAll(",");
++                try writer.print("{d}={d}", .{ step.repeats, step.multiplier });
++            }
++        }
++    };
++
+     pub const CopyToClipboard = enum {
+         plain,
+         vt,
+@@ -1413,6 +1489,7 @@ pub const Action = union(enum) {
+             .scroll_page_down,
+             .scroll_page_fractional,
+             .scroll_page_lines,
++            .scroll_page_lines_accelerated,
+             .adjust_selection,
+             .jump_to_prompt,
+             .write_scrollback_file,
+@@ -4922,3 +4999,17 @@ test "set: formatEntries leaf_chained with text action" {
+     ;
+     try testing.expectEqualStrings(expected, output.written());
+ }
++
++test "accelerated scroll parses and applies configured curve" {
++    const action = try Action.parse(
++        "scroll_page_lines_accelerated:-1;0=1,2=2,4=3,6=5,10=8,16=12,24=16",
++    );
++    const scroll = action.scroll_page_lines_accelerated;
++
++    try std.testing.expectEqual(@as(i16, -1), scroll.delta(0));
++    try std.testing.expectEqual(@as(i16, -1), scroll.delta(1));
++    try std.testing.expectEqual(@as(i16, -2), scroll.delta(2));
++    try std.testing.expectEqual(@as(i16, -5), scroll.delta(9));
++    try std.testing.expectEqual(@as(i16, -16), scroll.delta(24));
++    try std.testing.expectEqual(@as(i16, -16), scroll.delta(std.math.maxInt(u16)));
++}
+diff --git a/src/input/command.zig b/src/input/command.zig
+index 115979e..ef7d22f 100644
+--- a/src/input/command.zig
++++ b/src/input/command.zig
+@@ -724,6 +724,7 @@ fn actionCommands(action: Action.Key) []const Command {
+         .scroll_to_row,
+         .scroll_page_fractional,
+         .scroll_page_lines,
++        .scroll_page_lines_accelerated,
+         .adjust_selection,
+         .jump_to_prompt,
+         .write_scrollback_file,
