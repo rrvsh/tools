@@ -92,7 +92,15 @@ in
             trap 'rm -f "$temporary"' EXIT
             # Ghostty accumulates repeated font-family entries as fallbacks.
             # Reset the list before setting the runtime-selected primary font.
-            printf 'font-family =\nfont-family = %s\nwindow-title-font-family = %s\n' "$font" "$font" > "$temporary"
+            {
+              printf 'font-family =\nfont-family = %s\nwindow-title-font-family = %s\n' "$font" "$font"
+              if [ "$font" = Cozette3x ]; then
+                # Keep scaled glyphs without scaling the underline into them.
+                printf 'adjust-underline-position = 2\nadjust-underline-thickness = -2\n'
+              else
+                printf 'adjust-underline-position = 0\nadjust-underline-thickness = 0\n'
+              fi
+            } > "$temporary"
             chmod 600 "$temporary"
             mv "$temporary" "${runtimeFontConfig}"
             trap - EXIT
@@ -226,6 +234,9 @@ in
             theme = "Builtin Pastel Dark";
             font-family = "Cozette3x";
             font-synthetic-style = false;
+            # Cozette3x needs a thin underline below its scaled pixel grid.
+            adjust-underline-position = 2;
+            adjust-underline-thickness = -2;
             window-padding-x = 8;
             window-padding-y = 8;
             window-theme = "ghostty";
