@@ -38,6 +38,8 @@
               settings = {
                 "org/gnome/desktop/screensaver".lock-enabled = false;
                 "org/gnome/desktop/session".idle-delay = lib.gvariant.mkUint32 0;
+                # Start unattended pilot boots at the desktop instead of stopping at GNOME's welcome dialog.
+                "org/gnome/shell".welcome-dialog-last-shown-version = pkgs.gnome-shell.version;
               };
             }
           ];
