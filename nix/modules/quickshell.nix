@@ -8,7 +8,7 @@ in
       { pkgs, ... }:
       {
         home-manager.sharedModules = [ cfg.modules.homeManager.quickshell ];
-        fonts.packages = [ pkgs.monocraft ];
+        fonts.packages = [ cfg.packages.${pkgs.stdenv.hostPlatform.system}.cozette ];
       };
     homeManager.quickshell =
       { lib, pkgs, ... }:

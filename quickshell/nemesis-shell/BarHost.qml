@@ -6,7 +6,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 
@@ -15,44 +14,14 @@ Scope {
 
     required property var modelData
 
-    property bool revealRequested: false
     property bool powerMenuOpen: false
     property bool musicMenuOpen: false
-    property int hoveredControls: 0
     readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
 
     function setMusicMenuOpen(open) {
         musicMenuOpen = open && musicPlayer !== null;
-        if (musicMenuOpen) {
+        if (musicMenuOpen)
             powerMenuOpen = false;
-            hideTimer.stop();
-            revealRequested = true;
-        } else if (!powerMenuOpen) {
-            hideTimer.restart();
-        }
-    }
-
-    function setControlHovered(hovered) {
-        hoveredControls += hovered ? 1 : -1;
-        hoveredControls = Math.max(hoveredControls, 0);
-        if (hoveredControls > 0) {
-            hideTimer.stop();
-            revealRequested = true;
-        } else {
-            hideTimer.restart();
-        }
-    }
-
-    Timer {
-        id: hideTimer
-
-        interval: 300
-        onTriggered: {
-            if (root.hoveredControls === 0 && !root.musicMenuOpen) {
-                root.powerMenuOpen = false;
-                root.revealRequested = false;
-            }
-        }
     }
 
     onMusicPlayerChanged: {
@@ -66,16 +35,17 @@ Scope {
         precision: SystemClock.Minutes
     }
 
+    // This fixed-height surface owns the background and workspace reservation.
+    // Interactive chrome and popups use separate overlay surfaces so opening a
+    // menu cannot change the usable height of application windows.
     PanelWindow {
-        id: edgeWindow
-
         screen: root.modelData
-        implicitHeight: 2
-        color: "transparent"
-        exclusionMode: ExclusionMode.Ignore
+        implicitHeight: 25
+        color: "#000000"
+        exclusiveZone: 25
         focusable: false
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "nemesis-shell-edge"
+        WlrLayershell.layer: WlrLayer.Top
+        WlrLayershell.namespace: "nemesis-shell-background"
 
         anchors {
             top: true
@@ -83,31 +53,26 @@ Scope {
             right: true
         }
 
-        HoverHandler {
-            onHoveredChanged: {
-                if (hovered) {
-                    hideTimer.stop();
-                    root.revealRequested = true;
-                } else {
-                    hideTimer.restart();
-                }
+        Rectangle {
+            height: 1
+            color: "#333333"
+            anchors {
+                bottom: parent.bottom
+                left: parent.left
+                right: parent.right
             }
         }
     }
 
     PanelWindow {
-        id: barWindow
+        id: chromeWindow
 
         screen: root.modelData
-        visible: (Hyprland.monitorFor(root.modelData)?.activeWorkspace?.toplevels?.values.length ?? 0) === 0 || root.revealRequested || root.powerMenuOpen || root.musicMenuOpen
-        implicitHeight: root.powerMenuOpen ? 72 : 31
+        implicitHeight: 25
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
         focusable: false
         mask: Region {
-            Region {
-                item: currentTask
-            }
             Region {
                 item: nowPlaying
             }
@@ -115,14 +80,11 @@ Scope {
                 item: currentTime
             }
             Region {
-                item: power
-            }
-            Region {
-                item: powerMenu
+                item: menuButton
             }
         }
         WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "nemesis-shell-bar"
+        WlrLayershell.namespace: "nemesis-shell-chrome"
 
         anchors {
             top: true
@@ -130,41 +92,68 @@ Scope {
             right: true
         }
 
-        Pill {
-            id: currentTask
+        Text {
+            id: currentTime
 
-            text: {
-                const minutes = clock.hours * 60 + clock.minutes;
-                if (minutes >= 360 && minutes < 480)
-                    return "chill";
-                if (minutes >= 480 && minutes < 600)
-                    return "study";
-                if (minutes >= 600 && minutes < 840)
-                    return "work";
-                if (minutes >= 840 && minutes < 960)
-                    return "chill";
-                if (minutes >= 960 && minutes < 1080)
-                    return "work";
-                if (minutes >= 1080 && minutes < 1260)
-                    return "chill";
-                return "free";
+            anchors {
+                verticalCenter: parent.verticalCenter
+                left: parent.left
+                leftMargin: 8
             }
+            text: Qt.formatDateTime(clock.date, "HH:mm")
+            color: "#bbbbbb"
+            font.family: "Cozette1x"
+            renderType: Text.NativeRendering
+            font.pixelSize: 12
+            font.weight: Font.Normal
+        }
+
+        Item {
+            id: menuButton
+
+            implicitWidth: menuGlyph.implicitWidth + 16
+            implicitHeight: parent.height
             anchors {
                 top: parent.top
-                left: parent.left
-                topMargin: 4
+                right: parent.right
             }
 
-            HoverHandler {
-                onHoveredChanged: root.setControlHovered(hovered)
+            Text {
+                id: menuGlyph
+
+                anchors.centerIn: parent
+                text: "☰"
+                color: root.powerMenuOpen ? "#ffa560" : menuMouse.containsMouse ? "#ffffff" : "#bbbbbb"
+                font.family: "Cozette1x"
+                renderType: Text.NativeRendering
+                font.pixelSize: 12
+                font.weight: Font.Normal
+            }
+
+            MouseArea {
+                id: menuMouse
+
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    root.powerMenuOpen = !root.powerMenuOpen;
+                    if (root.powerMenuOpen)
+                        root.setMusicMenuOpen(false);
+                }
             }
         }
 
-        Pill {
+        Text {
             id: nowPlaying
 
             visible: root.musicPlayer !== null
-            maximumWidth: 480
+            width: Math.min(implicitWidth, chromeWindow.width / 3)
+            anchors {
+                verticalCenter: parent.verticalCenter
+                right: menuButton.left
+                rightMargin: 8
+            }
             text: {
                 const artist = root.musicPlayer?.trackArtist ?? "";
                 const title = root.musicPlayer?.trackTitle ?? "";
@@ -172,16 +161,19 @@ Scope {
                     return "Music";
                 return artist.length > 0 ? `${artist} — ${title}` : title;
             }
-            anchors {
-                top: parent.top
-                left: currentTask.right
-                topMargin: 4
-                leftMargin: 6
-            }
+            color: root.musicMenuOpen ? "#ffa560" : musicMouse.containsMouse ? "#ffffff" : "#bbbbbb"
+            elide: Text.ElideRight
+            font.family: "Cozette1x"
+            renderType: Text.NativeRendering
+            font.pixelSize: 12
+            font.weight: Font.Normal
 
             MouseArea {
+                id: musicMouse
+
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: mouse => {
                     if (mouse.button === Qt.MiddleButton)
@@ -190,104 +182,66 @@ Scope {
                         root.setMusicMenuOpen(!root.musicMenuOpen);
                 }
             }
-
-            HoverHandler {
-                onHoveredChanged: root.setControlHovered(hovered)
-            }
         }
 
         MusicPopup {
             player: root.musicPlayer
-            parentWindow: barWindow
+            parentWindow: chromeWindow
             relativeX: nowPlaying.x
-            relativeY: nowPlaying.y + nowPlaying.height + 6
+            relativeY: chromeWindow.height + 4
             visible: root.musicMenuOpen
             onDismissRequested: root.setMusicMenuOpen(false)
         }
+    }
 
-        Pill {
-            id: currentTime
+    PopupWindow {
+        id: powerMenu
 
-            text: Qt.formatDateTime(clock.date, "HH:mm")
-            anchors {
-                top: parent.top
-                horizontalCenter: parent.horizontalCenter
-                topMargin: 4
-            }
+        implicitWidth: powerMenuLabel.implicitWidth + 16
+        implicitHeight: powerMenuLabel.implicitHeight + 12
+        color: "transparent"
+        grabFocus: true
+        parentWindow: chromeWindow
+        relativeX: chromeWindow.width - width
+        relativeY: chromeWindow.height + 4
+        visible: root.powerMenuOpen
+        onClosed: root.powerMenuOpen = false
 
-            HoverHandler {
-                onHoveredChanged: root.setControlHovered(hovered)
-            }
-        }
-
-        Pill {
-            id: power
-
-            text: "⏻"
-            anchors {
-                top: parent.top
-                right: parent.right
-                topMargin: 4
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    root.powerMenuOpen = !root.powerMenuOpen;
-                    if (root.powerMenuOpen) {
-                        root.setMusicMenuOpen(false);
-                        hideTimer.stop();
-                        root.revealRequested = true;
-                    } else {
-                        hideTimer.restart();
-                    }
-                }
-            }
-
-            HoverHandler {
-                onHoveredChanged: root.setControlHovered(hovered)
-            }
+        Shortcut {
+            sequence: "Escape"
+            enabled: powerMenu.visible
+            onActivated: root.powerMenuOpen = false
         }
 
         Rectangle {
-            id: powerMenu
-
-            visible: root.powerMenuOpen
-            implicitWidth: powerMenuLabel.implicitWidth + 16
-            implicitHeight: powerMenuLabel.implicitHeight + 12
-            radius: 8
+            anchors.fill: parent
+            radius: 0
             color: "#000000"
-            border.color: "#ffffff"
+            border.color: "#4f4f4f"
             border.width: 1
-            anchors {
-                top: power.bottom
-                right: parent.right
-                topMargin: 6
-            }
 
             Text {
                 id: powerMenuLabel
 
                 anchors.centerIn: parent
                 text: "Reboot to Windows 11"
-                color: "#ffffff"
-                font.family: "Monocraft"
+                color: powerAction.containsMouse ? "#ffa560" : "#bbbbbb"
+                font.family: "Cozette1x"
+                renderType: Text.NativeRendering
                 font.pixelSize: 12
                 font.weight: Font.Normal
             }
 
             MouseArea {
+                id: powerAction
+
                 anchors.fill: parent
+                hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
                     root.powerMenuOpen = false;
                     Quickshell.execDetached(["@rebootToWindows@"]);
                 }
-            }
-
-            HoverHandler {
-                onHoveredChanged: root.setControlHovered(hovered)
             }
         }
     }

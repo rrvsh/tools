@@ -63,9 +63,9 @@ PopupWindow {
 
     Rectangle {
         anchors.fill: parent
-        radius: 14
+        radius: 0
         color: "#000000"
-        border.color: "#ffffff"
+        border.color: "#4f4f4f"
         border.width: 1
 
         ColumnLayout {
@@ -80,9 +80,9 @@ PopupWindow {
                 Rectangle {
                     Layout.preferredWidth: 112
                     Layout.preferredHeight: 112
-                    radius: 10
+                    radius: 0
                     color: "#181818"
-                    border.color: "#555555"
+                    border.color: "#4f4f4f"
                     border.width: 1
                     clip: true
 
@@ -112,7 +112,8 @@ PopupWindow {
                         text: root.player?.trackTitle || "Nothing playing"
                         color: "#ffffff"
                         elide: Text.ElideRight
-                        font.family: "Monocraft"
+                        font.family: "Cozette1x"
+                        renderType: Text.NativeRendering
                         font.pixelSize: 17
                         font.weight: Font.Bold
                     }
@@ -120,26 +121,29 @@ PopupWindow {
                     Text {
                         Layout.fillWidth: true
                         text: root.player?.trackArtist || "MPD"
-                        color: "#cccccc"
+                        color: "#bbbbbb"
                         elide: Text.ElideRight
-                        font.family: "Monocraft"
+                        font.family: "Cozette1x"
+                        renderType: Text.NativeRendering
                         font.pixelSize: 13
                     }
 
                     Text {
                         Layout.fillWidth: true
                         text: root.player?.trackAlbum || "Library ready"
-                        color: "#888888"
+                        color: "#666666"
                         elide: Text.ElideRight
-                        font.family: "Monocraft"
+                        font.family: "Cozette1x"
+                        renderType: Text.NativeRendering
                         font.pixelSize: 12
                     }
 
                     Text {
                         Layout.fillWidth: true
                         text: MprisPlaybackState.toString(root.player?.playbackState ?? MprisPlaybackState.Stopped)
-                        color: "#888888"
-                        font.family: "Monocraft"
+                        color: "#666666"
+                        font.family: "Cozette1x"
+                        renderType: Text.NativeRendering
                         font.pixelSize: 11
                     }
                 }
@@ -164,25 +168,25 @@ PopupWindow {
                         x: progressSlider.leftPadding
                         y: progressSlider.topPadding + progressSlider.availableHeight / 2 - height / 2
                         width: progressSlider.availableWidth
-                        height: 4
-                        radius: 2
-                        color: "#444444"
+                        height: 1
+                        radius: 0
+                        color: "#4f4f4f"
 
                         Rectangle {
                             width: progressSlider.visualPosition * parent.width
                             height: parent.height
-                            radius: parent.radius
-                            color: "#ffffff"
+                            radius: 0
+                            color: "#ffa560"
                         }
                     }
 
                     handle: Rectangle {
                         x: progressSlider.leftPadding + progressSlider.visualPosition * (progressSlider.availableWidth - width)
                         y: progressSlider.topPadding + progressSlider.availableHeight / 2 - height / 2
-                        implicitWidth: 12
+                        implicitWidth: 3
                         implicitHeight: 12
-                        radius: 6
-                        color: progressSlider.enabled ? "#ffffff" : "#777777"
+                        radius: 0
+                        color: progressSlider.enabled ? "#ffffff" : "#666666"
                     }
                 }
 
@@ -192,7 +196,8 @@ PopupWindow {
                     Text {
                         text: root.formatTime(root.player?.position ?? 0)
                         color: "#aaaaaa"
-                        font.family: "Monocraft"
+                        font.family: "Cozette1x"
+                        renderType: Text.NativeRendering
                         font.pixelSize: 10
                     }
 
@@ -203,7 +208,8 @@ PopupWindow {
                     Text {
                         text: root.formatTime(root.player?.length ?? 0)
                         color: "#aaaaaa"
-                        font.family: "Monocraft"
+                        font.family: "Cozette1x"
+                        renderType: Text.NativeRendering
                         font.pixelSize: 10
                     }
                 }
@@ -239,8 +245,9 @@ PopupWindow {
 
                 Text {
                     text: "Volume"
-                    color: "#cccccc"
-                    font.family: "Monocraft"
+                    color: "#bbbbbb"
+                    font.family: "Cozette1x"
+                    renderType: Text.NativeRendering
                     font.pixelSize: 11
                 }
 
@@ -259,32 +266,33 @@ PopupWindow {
                         x: volumeSlider.leftPadding
                         y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
                         width: volumeSlider.availableWidth
-                        height: 4
-                        radius: 2
-                        color: "#444444"
+                        height: 1
+                        radius: 0
+                        color: "#4f4f4f"
 
                         Rectangle {
                             width: volumeSlider.visualPosition * parent.width
                             height: parent.height
-                            radius: parent.radius
-                            color: "#ffffff"
+                            radius: 0
+                            color: "#ffa560"
                         }
                     }
 
                     handle: Rectangle {
                         x: volumeSlider.leftPadding + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
                         y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
-                        implicitWidth: 12
+                        implicitWidth: 3
                         implicitHeight: 12
-                        radius: 6
-                        color: volumeSlider.enabled ? "#ffffff" : "#777777"
+                        radius: 0
+                        color: volumeSlider.enabled ? "#ffffff" : "#666666"
                     }
                 }
 
                 Text {
                     text: `${Math.round((root.player?.volume ?? 0) * 100)}%`
                     color: "#aaaaaa"
-                    font.family: "Monocraft"
+                    font.family: "Cozette1x"
+                    renderType: Text.NativeRendering
                     font.pixelSize: 10
                 }
             }
@@ -333,10 +341,9 @@ PopupWindow {
 
         implicitWidth: buttonLabel.implicitWidth + 18
         implicitHeight: 30
-        radius: 8
-        color: active || primary ? "#ffffff" : "#000000"
-        border.color: "#ffffff"
-        border.width: 1
+        radius: 0
+        color: "transparent"
+        border.width: 0
         opacity: enabled ? 1 : 0.4
 
         Text {
@@ -344,15 +351,19 @@ PopupWindow {
 
             anchors.centerIn: parent
             text: button.label
-            color: button.active || button.primary ? "#000000" : "#ffffff"
-            font.family: "Monocraft"
+            color: button.active || button.primary ? "#ffa560" : buttonMouse.containsMouse ? "#ffffff" : "#bbbbbb"
+            font.family: "Cozette1x"
+            renderType: Text.NativeRendering
             font.pixelSize: 11
             font.weight: Font.Normal
         }
 
         MouseArea {
+            id: buttonMouse
+
             anchors.fill: parent
             enabled: button.enabled
+            hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: button.clicked()
         }
