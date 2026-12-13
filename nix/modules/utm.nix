@@ -5,6 +5,7 @@
     };
     nixos.utm =
       {
+        config,
         lib,
         pkgs,
         primaryUser,
@@ -30,45 +31,50 @@
             ];
           };
         };
-        networking.networkmanager.enable = true;
-        programs.dconf = {
-          enable = true;
-          profiles.user.databases = [
+        home-manager = {
+          sharedModules = [
             {
-              settings = {
-                "org/gnome/desktop/screensaver".lock-enabled = false;
-                "org/gnome/desktop/session".idle-delay = lib.gvariant.mkUint32 0;
-                # Start unattended VM boots at the desktop instead of stopping at GNOME's welcome dialog.
-                "org/gnome/shell".welcome-dialog-last-shown-version = pkgs.gnome-shell.version;
-              };
+              programs.fish.loginShellInit = lib.mkBefore ''
+                if test (tty) = /dev/tty1; and not set -q WAYLAND_DISPLAY
+                  exec ${config.programs.hyprland.package}/bin/start-hyprland
+                end
+              '';
+              # macOS owns idle locking for the full-screen guest workflow.
+              services.hypridle.enable = lib.mkForce false;
             }
           ];
-        };
-        services = {
-          desktopManager.gnome.enable = true;
-          displayManager = {
-            gdm.enable = true;
-            autoLogin = {
-              enable = true;
-              user = primaryUser.name;
+          users.${primaryUser.name} = {
+            home = {
+              username = primaryUser.name;
+              homeDirectory = config.users.users.${primaryUser.name}.home;
             };
-            defaultSession = "gnome";
+            programs.git.settings = {
+              user.name = primaryUser.fullName;
+              user.email = primaryUser.email;
+            };
           };
-          gnome.gnome-initial-setup.enable = false;
+        };
+        nix.settings.trusted-users = [ primaryUser.name ];
+        # The Pi extension flakes build natively on ARM but have not added aarch64-linux to their metadata yet.
+        nixpkgs.config.allowUnsupportedSystem = true;
+        programs.fish.enable = true;
+        services = {
+          getty.autologinUser = primaryUser.name;
+          greetd.enable = lib.mkForce false;
           openssh.enable = true;
           qemuGuest.enable = true;
           spice-vdagentd.enable = true;
+          tuigreet.enable = lib.mkForce false;
         };
-        security.sudo.wheelNeedsPassword = false;
         users.users.${primaryUser.name} = {
           isNormalUser = true;
           description = primaryUser.fullName;
           extraGroups = [ "wheel" ];
-          # macOS is the pilot's lock boundary; keep password login disabled inside the guest.
+          shell = pkgs.fish;
+          # macOS is the guest's lock boundary; keep password login disabled.
           hashedPassword = "!";
           openssh.authorizedKeys.keys = primaryUser.sshAuthorizedKeys;
         };
-        time.timeZone = "Asia/Singapore";
       };
   };
 }

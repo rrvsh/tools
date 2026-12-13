@@ -22,15 +22,40 @@ in
     };
   config.flake.modules.homeManager.hyprland =
     { pkgs, ... }:
+    let
+      system = pkgs.stdenv.hostPlatform.system;
+      hyprlandPackage = inputs.hyprland.packages.${system}.hyprland;
+      dynamicCursors =
+        inputs.hypr-dynamic-cursors.packages.${system}.hypr-dynamic-cursors or (pkgs.stdenvNoCC.mkDerivation
+          {
+            pname = "hypr-dynamic-cursors";
+            version = "unstable-2026-12-09";
+            src = inputs.hypr-dynamic-cursors;
+            inherit (hyprlandPackage) buildInputs;
+            nativeBuildInputs = hyprlandPackage.nativeBuildInputs ++ [
+              hyprlandPackage
+              pkgs.gcc14
+            ];
+            enableParallelBuilding = true;
+            dontUseCmakeConfigure = true;
+            dontUseMesonConfigure = true;
+            dontUseNinjaBuild = true;
+            dontUseNinjaInstall = true;
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 out/dynamic-cursors.so "$out/lib/libhypr-dynamic-cursors.so"
+              runHook postInstall
+            '';
+          }
+        );
+    in
     {
       wayland.windowManager.hyprland = {
         enable = true;
         configType = "lua";
         package = null;
         portalPackage = null;
-        plugins = [
-          inputs.hypr-dynamic-cursors.packages.${pkgs.stdenv.hostPlatform.system}.hypr-dynamic-cursors
-        ];
+        plugins = [ dynamicCursors ];
         settings = {
           monitor = [
             {

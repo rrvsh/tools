@@ -1,7 +1,6 @@
 {
   config,
   inputs,
-  lib,
   projectRoot,
   ...
 }:
@@ -33,12 +32,24 @@ in
     darwin.pi-agent = osModule;
     nixos.pi-agent = osModule;
     homeManager.pi-agent =
-      { pkgs, config, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         system = pkgs.stdenv.hostPlatform.system;
-        marginalia = inputs.pi-marginalia.packages.${system}.pi-marginalia;
-        slopchop = inputs.pi-slopchop.packages.${system}.pi-slopchop;
-        sessionDrain = inputs.pi-session-drain.packages.${system}.pi-session-drain;
+        extensionPackage =
+          input: modulePath: name:
+          input.packages.${system}.${name}
+            or ((import "${input}/${modulePath}" { inherit lib; }).perSystem { inherit pkgs; })
+            .packages.${name};
+        marginalia = extensionPackage inputs.pi-marginalia "nix/pi-marginalia.nix" "pi-marginalia";
+        slopchop = extensionPackage inputs.pi-slopchop "nix/pi-slopchop.nix" "pi-slopchop";
+        sessionDrain =
+          extensionPackage inputs.pi-session-drain "nix/pi-session-drain.nix"
+            "pi-session-drain";
         piSessionIndex = cfg.packages.${system}.pi-session-index;
         piPackage = inputs.llm-agents.packages.${system}.pi.overrideAttrs (old: {
           # llm-agents packages Pi from its published npm tarball, so these narrow
