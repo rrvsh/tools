@@ -15,7 +15,7 @@
           systemd-boot.enable = true;
           efi.canTouchEfiVariables = true;
         };
-        # The pilot installer creates stable labels so the configuration is independent of VirtIO device names.
+        # The installer creates stable labels so the configuration is independent of VirtIO device names.
         fileSystems = {
           "/" = {
             device = "/dev/disk/by-label/nixos";
@@ -38,7 +38,7 @@
               settings = {
                 "org/gnome/desktop/screensaver".lock-enabled = false;
                 "org/gnome/desktop/session".idle-delay = lib.gvariant.mkUint32 0;
-                # Start unattended pilot boots at the desktop instead of stopping at GNOME's welcome dialog.
+                # Start unattended VM boots at the desktop instead of stopping at GNOME's welcome dialog.
                 "org/gnome/shell".welcome-dialog-last-shown-version = pkgs.gnome-shell.version;
               };
             }
