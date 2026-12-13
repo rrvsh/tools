@@ -58,12 +58,7 @@ in
     homeManager.ghostty =
       { config, pkgs, ... }:
       let
-        ghosttyPackage = pkgs.ghostty.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [
-            ../packages/ghostty/compact-tab-bar.patch
-            ../packages/ghostty/scroll-keybindings.patch
-          ];
-        });
+        ghosttyPackage = cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched;
         runtimeFontConfig = "${config.home.homeDirectory}/.local/state/ghostty/font.conf";
         fontListCommand = ''fc-list : family | tr ',' '\n' | awk '{$1=$1; if (NF) print}' | sort -fu'';
         ghosttyFont = pkgs.writeShellApplication {
