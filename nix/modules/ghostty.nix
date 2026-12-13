@@ -36,10 +36,16 @@ let
 in
 {
   config.flake.modules = {
-    darwin.ghostty = {
-      home-manager.sharedModules = [ cfg.modules.homeManager.ghostty ];
-      homebrew.casks = [ "ghostty" ];
-    };
+    darwin.ghostty =
+      { pkgs, ... }:
+      {
+        home-manager.sharedModules = [ cfg.modules.homeManager.ghostty ];
+        homebrew.casks = [ "ghostty" ];
+        fonts.packages = with cfg.packages.${pkgs.stdenv.hostPlatform.system}; [
+          cozette
+          sergamon
+        ];
+      };
     nixos.ghostty =
       { pkgs, ... }:
       {
@@ -262,6 +268,13 @@ in
           package = if pkgs.stdenv.hostPlatform.isDarwin then null else ghosttyPackage;
           settings = {
             font-size = lib.mkDefault 16;
+            theme = "Builtin Pastel Dark";
+            # CoreText does not expose Cozette's bitmap OpenType strikes, so
+            # Darwin uses the matching vector face instead of falling back.
+            font-family = if pkgs.stdenv.hostPlatform.isDarwin then "CozetteVector" else "Cozette3x";
+            font-synthetic-style = false;
+            adjust-underline-position = if pkgs.stdenv.hostPlatform.isDarwin then 0 else 5;
+            adjust-underline-thickness = 0;
             "shell-integration-features" = "ssh-env,ssh-terminfo";
             keybind =
               lib.optionals pkgs.stdenv.hostPlatform.isLinux [
@@ -293,12 +306,6 @@ in
           }
           // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             config-file = "?${runtimeFontConfig}";
-            theme = "Builtin Pastel Dark";
-            font-family = "Cozette3x";
-            font-synthetic-style = false;
-            # Cozette3x needs a thin underline below its scaled pixel grid.
-            adjust-underline-position = 5;
-            adjust-underline-thickness = 0;
             window-padding-x = 8;
             window-padding-y = 8;
             window-theme = "ghostty";
