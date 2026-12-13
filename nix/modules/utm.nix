@@ -39,6 +39,8 @@
                   exec ${config.programs.hyprland.package}/bin/start-hyprland
                 end
               '';
+              # ActivityWatch starts before the tty-launched compositor and is outside the minimal guest pilot.
+              services.activitywatch.enable = lib.mkForce false;
               # macOS owns idle locking for the full-screen guest workflow.
               services.hypridle.enable = lib.mkForce false;
               # The pilot does not copy the host's private SSH identity into the guest.
