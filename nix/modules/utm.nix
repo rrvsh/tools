@@ -64,8 +64,12 @@
           openssh.enable = true;
           qemuGuest.enable = true;
           spice-vdagentd.enable = true;
+          # The pilot does not copy the host's private decryption identity into the guest.
+          tailscale.enable = lib.mkForce false;
           tuigreet.enable = lib.mkForce false;
         };
+        # Keep shared profile behavior while excluding secrets that the minimal guest cannot decrypt.
+        sops.secrets = lib.mkForce { };
         users.users.${primaryUser.name} = {
           isNormalUser = true;
           description = primaryUser.fullName;
