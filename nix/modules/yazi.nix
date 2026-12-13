@@ -26,7 +26,7 @@ in
           '';
           text = ''
             exec ${lib.getExe python} ${./yazi-file-manager.py} \
-              --ghostty ${lib.getExe pkgs.ghostty} \
+              --ghostty ${lib.getExe cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched} \
               --yazi ${lib.getExe yaziPackage} \
               "$@"
           '';
