@@ -93,4 +93,12 @@ in
       )
     ];
   };
+  config.flake.hosts.nixos.kikir = {
+    hostPlatform = "aarch64-linux";
+    primaryUser = primaryUsers.rafiq;
+    modules = [
+      cfg.modules.nixos.user-config
+      cfg.modules.nixos.utm
+    ];
+  };
 }

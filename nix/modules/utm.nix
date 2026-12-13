@@ -3,7 +3,7 @@
     darwin.utm = {
       homebrew.casks = [ "utm" ];
     };
-    nixos.utm-guest =
+    nixos.utm =
       {
         lib,
         pkgs,
@@ -68,11 +68,6 @@
           hashedPassword = "!";
           openssh.authorizedKeys.keys = primaryUser.sshAuthorizedKeys;
         };
-        environment.systemPackages = with pkgs; [
-          fastfetch
-          git
-          mesa-demos
-        ];
         time.timeZone = "Asia/Singapore";
       };
   };
