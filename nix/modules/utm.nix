@@ -41,6 +41,8 @@
               '';
               # macOS owns idle locking for the full-screen guest workflow.
               services.hypridle.enable = lib.mkForce false;
+              # The pilot does not copy the host's private SSH identity into the guest.
+              systemd.user.services.ssh-add = lib.mkForce { };
             }
           ];
           users.${primaryUser.name} = {

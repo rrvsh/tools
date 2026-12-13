@@ -21,33 +21,9 @@ in
       };
     };
   config.flake.modules.homeManager.hyprland =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     let
-      system = pkgs.stdenv.hostPlatform.system;
-      hyprlandPackage = inputs.hyprland.packages.${system}.hyprland;
-      dynamicCursors =
-        inputs.hypr-dynamic-cursors.packages.${system}.hypr-dynamic-cursors or (pkgs.stdenvNoCC.mkDerivation
-          {
-            pname = "hypr-dynamic-cursors";
-            version = "unstable-2026-12-09";
-            src = inputs.hypr-dynamic-cursors;
-            inherit (hyprlandPackage) buildInputs;
-            nativeBuildInputs = hyprlandPackage.nativeBuildInputs ++ [
-              hyprlandPackage
-              pkgs.gcc14
-            ];
-            enableParallelBuilding = true;
-            dontUseCmakeConfigure = true;
-            dontUseMesonConfigure = true;
-            dontUseNinjaBuild = true;
-            dontUseNinjaInstall = true;
-            installPhase = ''
-              runHook preInstall
-              install -Dm755 out/dynamic-cursors.so "$out/lib/libhypr-dynamic-cursors.so"
-              runHook postInstall
-            '';
-          }
-        );
+      supportsDynamicCursors = pkgs.stdenv.hostPlatform.isx86_64;
     in
     {
       wayland.windowManager.hyprland = {
@@ -55,7 +31,10 @@ in
         configType = "lua";
         package = null;
         portalPackage = null;
-        plugins = [ dynamicCursors ];
+        # The plugin's hook implementation explicitly supports x86_64 only.
+        plugins = lib.optionals supportsDynamicCursors [
+          inputs.hypr-dynamic-cursors.packages.${pkgs.stdenv.hostPlatform.system}.hypr-dynamic-cursors
+        ];
         settings = {
           monitor = [
             {
@@ -83,6 +62,8 @@ in
               disable_splash_rendering = true;
               background_color = "rgba(000000ff)";
             };
+          }
+          // lib.optionalAttrs supportsDynamicCursors {
             plugin.dynamic_cursors = {
               mode = "tilt";
               tilt = {
