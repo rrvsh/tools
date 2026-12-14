@@ -207,6 +207,10 @@ in
               (projectRoot + "/pi/extensions/codex-usage.ts")
               (projectRoot + "/pi/extensions/zmx-title.ts")
               (projectRoot + "/pi/extensions/zmx-status.ts")
+              # The auto-discovered bootstrap registers the same reload_runtime tool.
+              "-extensions/night-reload.ts"
+              # Keep the sibling status reader available for the relative import.
+              "${projectRoot + "/pi/extensions"}/reload-runtime.ts"
               (projectRoot + "/pi/extensions/thread-title")
             ];
           };

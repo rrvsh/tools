@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -93,14 +94,13 @@ export const clearZmxStatus = async (session: string, runner: ZmxRunner = runZmx
   );
 };
 
-let rpcRequestSequence = 0;
-
 export const readActiveSubagents = (
   events: EventBus,
   timeoutMs = requestTimeoutMs,
 ): Promise<number> =>
   new Promise((resolve, reject) => {
-    const requestId = `zmx-status-${process.pid}-${Date.now()}-${++rpcRequestSequence}`;
+    // Independently loaded extensions may request status in the same millisecond.
+    const requestId = randomUUID();
     const replyEvent = `${subagentRpcReplyPrefix}${requestId}`;
     let settled = false;
     let timeout: Timeout | undefined;
@@ -118,9 +118,9 @@ export const readActiveSubagents = (
         data?: { fleet?: { totalActive?: unknown } };
         error?: { message?: unknown };
       };
-      const count = reply.data?.fleet?.totalActive;
+      const count = reply?.data?.fleet?.totalActive;
       if (
-        reply.success === true &&
+        reply?.success === true &&
         typeof count === "number" &&
         Number.isSafeInteger(count) &&
         count >= 0
@@ -128,7 +128,7 @@ export const readActiveSubagents = (
         finish({ count });
         return;
       }
-      const message = typeof reply.error?.message === "string" ? reply.error.message : "invalid response";
+      const message = typeof reply?.error?.message === "string" ? reply.error.message : "invalid response";
       finish({ error: new Error(`pi-subagents status failed: ${message}`) });
     });
     timeout = setTimeout(
