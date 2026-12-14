@@ -52,6 +52,7 @@ in
         };
       };
     machineModules = [
+      cfg.modules.nixos.voxtype
       cfg.modules.nixos.nvidia-graphics
       cfg.modules.nixos.nemesis-firmware-boot
       cfg.modules.nixos.windows-vm

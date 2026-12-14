@@ -255,7 +255,6 @@ in
           cursor-themes
           greetd-tuigreet
           removable-media
-          voxtype
         ];
         services.tuigreet = {
           enable = true;
