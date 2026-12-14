@@ -25,11 +25,14 @@ REQUIRED_FIELDS = {
 
 
 def connect(database: Path) -> sqlite3.Connection:
-    database.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(database, timeout=10)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA foreign_keys = ON")
+    return connection
+
+
+def initialize_database(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA journal_mode = WAL")
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS events (
@@ -56,14 +59,19 @@ def connect(database: Path) -> sqlite3.Connection:
         ) STRICT
         """
     )
+    # Even ignored inserts consume AUTOINCREMENT values. Only backfill missing
+    # receipts at startup so reads and retries never replay the event history.
     connection.execute(
         """
-        INSERT OR IGNORE INTO event_receipts (event_id)
-        SELECT event_id FROM events ORDER BY received_at, event_id
+        INSERT INTO event_receipts (event_id)
+        SELECT event_id FROM events
+        WHERE NOT EXISTS (
+            SELECT 1 FROM event_receipts WHERE event_receipts.event_id = events.event_id
+        )
+        ORDER BY received_at, event_id
         """
     )
     connection.commit()
-    return connection
 
 
 class EventServer(ThreadingHTTPServer):
@@ -77,8 +85,9 @@ class EventServer(ThreadingHTTPServer):
         self.database = database
         self.token = token
         self.android_releases = android_releases
-        with closing(connect(database)):
-            pass
+        database.parent.mkdir(parents=True, exist_ok=True)
+        with closing(connect(database)) as connection:
+            initialize_database(connection)
         super().__init__(address, EventHandler)
 
 
