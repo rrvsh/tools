@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, copyFile, link, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -22,6 +22,8 @@ const RECOVERY_GUIDANCE =
   "Tell the user the save failed without quoting the lesson or repository details. Nothing is queued; keep this session available. Ask them to review `git status --short --untracked-files=normal` privately in the configured Pi memory directory and resolve their changes. Do not alter their work or save a copy elsewhere. Only after they confirm the repository is clean, retry the original observe call from this session.";
 const DIRTY_MEMORY = `Memory repository has uncommitted changes. Observation not saved. ${RECOVERY_GUIDANCE}`;
 const BUSY_MEMORY = `Memory repository is busy or changed during observe. Observation not saved. ${RECOVERY_GUIDANCE}`;
+const UNCERTAIN_MEMORY =
+  "Observation outcome uncertain. Do not repeat the operation, remove locks or quote repository details. Ask the user to inspect local history, status and any remaining lock privately.";
 export const MEMORY_GUIDANCE = `Pi has one global memory directory at {memoryDirectory}.
 
 Read linked topic files with ordinary file tools when their detail is relevant. Use the observe tool only for durable information that will help future sessions. Allowed memory types are user, feedback, project, and reference. Use replace only when deliberately updating the same memory; otherwise create a distinct name or folder.
@@ -84,6 +86,23 @@ const requireCleanMemory = async (root: string, indexFile?: string, staged: stri
   }
 };
 
+const readGitIndex = async (path: string): Promise<Buffer | undefined> => {
+  try {
+    return await readFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+const readHead = async (root: string): Promise<string> => {
+  // Porcelain explicitly distinguishes an unborn branch from a failed HEAD lookup.
+  const status = await git(root, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no"]);
+  const oid = status.match(/^# branch\.oid (\(initial\)|[0-9a-f]+)\0/)?.[1];
+  if (!oid) throw new Error(UNCERTAIN_MEMORY);
+  return oid === "(initial)" ? "" : oid;
+};
+
 const pathExists = async (path: string): Promise<boolean> => {
   try {
     await access(path, constants.F_OK);
@@ -143,7 +162,13 @@ const parseSessions = (content: string): string[] => {
     throw new Error("Existing memory does not have valid observe frontmatter");
   }
 
-  const sessions: unknown = JSON.parse(match[1] ?? "null");
+  let sessions: unknown;
+  try {
+    sessions = JSON.parse(match[1] ?? "null");
+  } catch {
+    // JSON syntax errors can include excerpts of private frontmatter.
+    throw new Error("Existing memory frontmatter has an invalid sessions list");
+  }
   if (!Array.isArray(sessions) || sessions.some((session) => typeof session !== "string")) {
     throw new Error("Existing memory frontmatter has an invalid sessions list");
   }
@@ -280,10 +305,22 @@ export const observeMemory = async (
     { path: indexPath, relativePath: "MEMORY.md", before: previousIndex, after: index },
   ];
   const written: typeof files = [];
+  let originalHead: string;
+  let tree: string | undefined;
+  let originalIndex: Buffer | undefined;
+  // Sync clients can replace either index despite the local Git lock.
+  const indexesUnchanged = async () => {
+    if (tree) await git(root, ["diff-index", "--cached", "--quiet", tree, "--"], lockedIndex);
+    const current = await readGitIndex(gitIndex);
+    return originalIndex ? current?.equals(originalIndex) === true : current === undefined;
+  };
+  const repositoryUnchanged = async () => (await readHead(root)) === originalHead && (await indexesUnchanged());
   try {
     await requireCleanMemory(root);
-    if (await pathExists(gitIndex)) {
-      await copyFile(gitIndex, lockedIndex);
+    originalHead = await readHead(root);
+    originalIndex = await readGitIndex(gitIndex);
+    if (originalIndex) {
+      await writeFile(lockedIndex, originalIndex);
     } else {
       await git(root, ["read-tree", "--empty"], lockedIndex);
     }
@@ -307,6 +344,8 @@ export const observeMemory = async (
         throw new Error(BUSY_MEMORY);
       }
     }
+    tree = (await git(root, ["write-tree"], lockedIndex)).trim();
+    if (!(await repositoryUnchanged())) throw new Error(UNCERTAIN_MEMORY);
     const action = existed ? "replace" : "observe";
     await git(
       root,
@@ -323,6 +362,11 @@ export const observeMemory = async (
       lockedIndex,
     );
   } catch (error) {
+    // Git can exit unsuccessfully after moving HEAD, e.g. during post-commit.
+    // If ownership is uncertain, leave both the files and lock for review.
+    if (written.length > 0 && !(await repositoryUnchanged().catch(() => false))) {
+      throw new Error(UNCERTAIN_MEMORY);
+    }
     const restored = await Promise.allSettled(written.map(({ path, before, after }) => updateFile(path, after, before)));
     try {
       await rm(lockedIndex, { force: true });
@@ -334,26 +378,19 @@ export const observeMemory = async (
     }
     throw new Error(BUSY_MEMORY);
   }
-  // Once commit succeeds, don't roll back or suggest a blind retry.
-  let commit: string;
-  try {
-    try {
-      commit = (await git(root, ["rev-parse", "HEAD"])).trim();
-    } finally {
-      await rename(lockedIndex, gitIndex);
-    }
-  } catch {
-    throw new Error(
-      "Observation committed, but Git finalization failed. Ask the user to inspect local history and status privately before retrying.",
-    );
-  }
 
-  return {
-    action: existed ? "replaced" : "created",
-    path: relativePath,
-    commit,
-    sessions,
-  };
+  try {
+    const [commit, parent, committedTree] = (await git(root, ["log", "-1", "--format=%H%x00%P%x00%T"]))
+      .trim()
+      .split("\0");
+    if (!commit || !/^[0-9a-f]+$/.test(commit) || parent !== originalHead || committedTree !== tree || !(await indexesUnchanged())) {
+      throw new Error(UNCERTAIN_MEMORY);
+    }
+    await rename(lockedIndex, gitIndex);
+    return { action: existed ? "replaced" : "created", path: relativePath, commit, sessions };
+  } catch {
+    throw new Error(UNCERTAIN_MEMORY);
+  }
 };
 
 /** Reread the index for every request so observations appear on the next turn. */

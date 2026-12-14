@@ -74,11 +74,15 @@ The memory repository must be clean before `observe` runs. Staged, unstaged and 
 
 ### Recovering an unsaved observation
 
+If the tool reports an **uncertain outcome**, the commit may already exist. Do not retry, remove locks or report a failed save. Ask the user to inspect local history, status and any remaining lock privately. The steps below apply only to a confirmed unsaved observation.
+
 1. Tell the user the observation was **not saved**. Do not repeat the lesson, file names, status output or diffs. The original tool call in this Pi session is the retry source; there is no queue, fallback file or automatic retry. Keep the session available.
 2. Ask the user to run `git status --short --untracked-files=normal` privately in the configured memory directory (`PI_MEMORY_DIR` or the default above), wait for other writers to finish and resolve their own edits. Do not stage, commit, stash, discard changes or remove locks on their behalf.
 3. Once the user confirms the repository is clean, retry the original `observe` call in that session. If an entry now exists, check the intended change rather than forcing `replace`. Only report success after a confirmed commit.
 
-Pi runs `observe` sequentially. The extension also uses Git's index lock to exclude other Git writers, rechecks cleanliness and verifies the staged topic and index. A failed commit discards its temporary staging and only rolls back files still containing the bytes written by that call. If another editor changed a file, the edits remain for manual review. If Git reported a successful commit but finalization failed, inspect local history before retrying.
+Pi runs `observe` sequentially. Git's index lock excludes cooperating local index writers, not Syncthing or writers on another host. Let sync settle and use one writer at a time. The extension checks the staged topic and index, then verifies the commit's parent, tree and both indexes before publishing. These checks cannot make file synchronization atomic. Use only trusted hooks that do not change staging.
+
+On a confirmed commit failure, the extension discards its temporary staging and only rolls back files still containing the bytes it wrote. If Git may have updated HEAD or the index changed unexpectedly, it leaves the files and any remaining lock for private review.
 
 Inspect the history with ordinary Git commands:
 

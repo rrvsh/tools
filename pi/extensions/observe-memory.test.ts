@@ -225,6 +225,19 @@ test("refuses malformed generated frontmatter instead of replacing it", async ()
   );
 });
 
+test("masks raw session data in malformed JSON errors", async () => {
+  const directory = await temporaryMemory();
+  const first = await observeMemory(directory, observation, "session-one");
+  const entry = join(directory, first.path);
+  await writeFile(entry, (await readFile(entry, "utf8")).replace('["session-one"]', "[private-session]"));
+  await git(directory, "add", first.path);
+  await git(directory, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "bad sessions");
+
+  await assert.rejects(observeMemory(directory, { ...observation, replace: true }, "session-two"), {
+    message: "Existing memory frontmatter has an invalid sessions list",
+  });
+});
+
 for (const state of ["staged", "unstaged", "untracked"]) {
   test(`refuses ${state} changes with private recovery guidance and no writes`, async () => {
     const directory = await temporaryMemory();
@@ -379,6 +392,51 @@ test("rolls files and staging back when a Git commit fails", async () => {
   assert.equal(await git(directory, "rev-parse", "HEAD"), headBefore);
   assert.equal(await git(directory, "status", "--porcelain"), "");
 });
+
+test("does not roll back or unlink a replaced lock on a failed commit", async () => {
+  const directory = await temporaryMemory();
+  const first = await observeMemory(directory, observation, "session-one");
+  const hook = join(directory, ".git", "hooks", "pre-commit");
+  await writeFile(hook, "#!/bin/sh\nprintf peer > .git/peer\nmv .git/peer .git/index.lock\nexit 1\n", { mode: 0o755 });
+
+  await assert.rejects(observeMemory(directory, { ...observation, replace: true }, "session-two"), /outcome uncertain/);
+  assert.equal(await git(directory, "rev-parse", "HEAD"), first.commit);
+  assert.equal(await readFile(join(directory, ".git", "index.lock"), "utf8"), "peer");
+  assert.match(await readFile(join(directory, first.path), "utf8"), /session-two/);
+});
+
+for (const [scenario, command] of [
+  ["Git is interrupted after updating HEAD", 'kill -TERM "$PPID"'],
+  ["a peer replaces the index", "printf peer > peer.md\nGIT_INDEX_FILE=.git/peer git add peer.md\nmv .git/peer .git/index"],
+  ["a peer replaces the lock", "cp .git/index .git/peer\nmv .git/peer .git/index.lock"],
+] as const) {
+  test(`leaves files and lock for private review when ${scenario}`, async () => {
+    const directory = await temporaryMemory();
+    await observeMemory(directory, observation, "session-one");
+    const index = join(directory, ".git", "index");
+    const previous = await readFile(index);
+    const hook = join(directory, ".git", "hooks", "post-commit");
+    await writeFile(hook, `#!/bin/sh\nset -e\n${command}\n`, { mode: 0o755 });
+
+    await assert.rejects(observeMemory(directory, { ...observation, name: "Private topic" }, "session-two"), (error: Error) => {
+      assert.match(error.message, /outcome uncertain.*history.*lock privately/);
+      assert.doesNotMatch(error.message, /retry|not saved|save failed|private topic|peer\.md/i);
+      return true;
+    });
+
+    assert.equal(await git(directory, "rev-list", "--count", "HEAD"), "2");
+    for (const path of ["MEMORY.md", "feedback/private-topic.md"]) {
+      assert.equal((await readFile(join(directory, path), "utf8")).trim(), await git(directory, "show", `HEAD:${path}`));
+    }
+    const lock = await readFile(`${index}.lock`);
+    if (scenario === "a peer replaces the lock") assert.deepEqual(lock, previous);
+    if (scenario === "a peer replaces the index") {
+      assert.equal(await git(directory, "show", ":peer.md"), "peer");
+    } else {
+      assert.deepEqual(await readFile(index), previous);
+    }
+  });
+}
 
 test("preserves unrelated index content and does not truncate long indexes", async () => {
   const directory = await temporaryMemory();
