@@ -11,7 +11,12 @@ in
         fonts.packages = [ cfg.packages.${pkgs.stdenv.hostPlatform.system}.cozette ];
       };
     homeManager.quickshell =
-      { lib, pkgs, ... }:
+      {
+        hostName,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         inherit (pkgs) quickshell;
         # These values were verified against Nemesis's Philips display; avoid
@@ -155,6 +160,8 @@ in
           };
           Service = {
             Environment = [
+              # systemd user services do not reliably inherit the machine hostname.
+              "HOSTNAME=${hostName}"
               "QS_DISABLE_CRASH_HANDLER=1"
               "QS_DISABLE_FILE_WATCHER=1"
               "QS_NO_RELOAD_POPUP=1"

@@ -21,14 +21,18 @@ in
       };
     };
   config.flake.modules.homeManager.hyprland =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
+    let
+      supportsDynamicCursors = pkgs.stdenv.hostPlatform.isx86_64;
+    in
     {
       wayland.windowManager.hyprland = {
         enable = true;
         configType = "lua";
         package = null;
         portalPackage = null;
-        plugins = [
+        # The plugin's hook implementation explicitly supports x86_64 only.
+        plugins = lib.optionals supportsDynamicCursors [
           inputs.hypr-dynamic-cursors.packages.${pkgs.stdenv.hostPlatform.system}.hypr-dynamic-cursors
         ];
         settings = {
@@ -58,6 +62,8 @@ in
               disable_splash_rendering = true;
               background_color = "rgba(000000ff)";
             };
+          }
+          // lib.optionalAttrs supportsDynamicCursors {
             plugin.dynamic_cursors = {
               mode = "tilt";
               tilt = {
