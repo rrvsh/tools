@@ -86,7 +86,7 @@ class PlayNowTests(unittest.TestCase):
         commands = self.run_client(
             [
                 ["state: pause", "songid: 7", "OK"],
-                ["file: current.flac", "OK"],
+                ["file: current.flac", "Id: 7", "OK"],
                 ["OK"],
                 ["OK"],
             ],
@@ -101,6 +101,33 @@ class PlayNowTests(unittest.TestCase):
                 'playid "7"',
             ],
         )
+
+    def test_restarts_selected_song_if_playback_advances_after_status(self):
+        commands = self.run_client(
+            [
+                ["state: play", "songid: 7", "OK"],
+                ["file: next.flac", "Id: 8", "OK"],
+                ["OK"],
+                ["OK"],
+            ],
+            ["next.flac"],
+        )
+        self.assertEqual(
+            commands,
+            ["status", "currentsong", 'seekid "8" "0"', 'playid "8"'],
+        )
+
+    def test_does_not_guess_id_when_current_song_has_none(self):
+        with self.assertRaisesRegex(MODULE.MpdError, "current song"):
+            self.run_client(
+                [
+                    ["state: play", "songid: 7", "OK"],
+                    ["file: next.flac", "OK"],
+                    ["OK"],
+                    ["OK"],
+                ],
+                ["next.flac"],
+            )
 
     def test_appends_and_plays_when_nothing_is_active(self):
         commands = self.run_client(

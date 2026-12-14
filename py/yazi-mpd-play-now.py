@@ -72,10 +72,13 @@ def path_candidates(path: Path, music_root: Path):
 def play_now(client: MpdClient, candidates):
     status = fields(client.command("status"))
     current = fields(client.command("currentsong"))
-    current_id = status.get("songid")
-    active = status.get("state") in {"play", "pause"} and current_id is not None
+    active = status.get("state") in {"play", "pause"} and "songid" in status
 
     if active and current.get("file") in candidates:
+        # Playback may advance after status. Use the ID returned with the matching file.
+        current_id = current.get("Id")
+        if current_id is None:
+            raise MpdError("MPD did not return an id for the current song")
         client.command("seekid", current_id, "0")
         client.command("playid", current_id)
         return
