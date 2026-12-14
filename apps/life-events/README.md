@@ -40,24 +40,17 @@ The signing key must remain available for the lifetime of the package. Its encry
 
 ## Development
 
-Run the Android event receipt tests on the JVM without a device or credentials:
+Run the offline tests from the repository root:
 
 ```sh
-nix develop .#life-events -c sh -e <<'SH'
-cd apps/life-events/android
-out=$(mktemp -d)
-trap 'rm -rf "$out"' EXIT
-javac -d "$out" app/src/main/java/sh/rrvsh/lifeevents/EventReceipt.java tests/EventReceiptTest.java
-java -cp "$out" sh.rrvsh.lifeevents.EventReceiptTest
-SH
+nix develop .#life-events -c ./apps/life-events/test.sh
 ```
 
-Run server tests:
-
-```sh
-nix develop .#life-events -c sh -c \
-  'cd apps/life-events/server && python -m unittest discover -s tests -v'
-```
+From `apps/life-events` inside that dev shell, run `./test.sh`. The runner starts
+Python discovery in `server/` so `import server` loads `server.py`, then runs
+`test_publisher.py` if present here or in `tests/`, and checks Android event
+receipts on the JVM. Tests use synthetic data and loopback only; no device,
+credentials, APK build or publication is needed.
 
 Build the reproducible unsigned release APK:
 
