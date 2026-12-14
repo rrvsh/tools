@@ -1007,6 +1007,7 @@ dependencies = [
  "chrono",
  "rayon",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
 ]
