@@ -1,7 +1,8 @@
 <resources>
-    <color name="paper">#F5F1E8</color>
-    <color name="ink">#19221D</color>
-    <color name="moss">#315C49</color>
-    <color name="muted">#6F756F</color>
-    <color name="line">#D7D2C7</color>
+    <color name="terminal_black">#000000</color>
+    <color name="terminal_raised">#181818</color>
+    <color name="terminal_text">#D8D4CA</color>
+    <color name="terminal_muted">#BBBBBB</color>
+    <color name="terminal_gold">#B89254</color>
+    <color name="terminal_hover">#D2AD68</color>
 </resources>

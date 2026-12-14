@@ -1,21 +1,24 @@
 <resources>
     <string name="app_name">log</string>
+    <string name="shell_prompt">log&gt; _</string>
     <string name="main_prompt">what happened?</string>
     <string name="note_hint">Met Sam for coffee at 10:30</string>
-    <string name="add_to_log">add to log</string>
+    <string name="add_to_log">add to log &gt;</string>
     <string name="saved">saved</string>
     <string name="offline">offline</string>
     <plurals name="waiting_count">
         <item quantity="one">%1$d waiting</item>
         <item quantity="other">%1$d waiting</item>
     </plurals>
-    <string name="recent">recent</string>
+    <string name="recent">recent/</string>
     <string name="today">today</string>
     <string name="yesterday">yesterday</string>
-    <string name="no_entries">Your entries will appear here.</string>
+    <string name="no_entries">no entries yet</string>
     <string name="settings">settings</string>
+    <string name="sync_status">sync: %1$s</string>
+    <string name="server">server</string>
     <string name="server_url_hint">http://100.98.114.23:8787</string>
-    <string name="save">save</string>
+    <string name="save">save &gt;</string>
     <string name="cancel">cancel</string>
     <string name="settings_saved">settings saved</string>
     <string name="save_failed">could not save</string>

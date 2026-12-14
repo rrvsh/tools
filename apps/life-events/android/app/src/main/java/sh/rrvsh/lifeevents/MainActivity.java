@@ -2,16 +2,19 @@ package sh.rrvsh.lifeevents;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -34,98 +37,93 @@ public final class MainActivity extends Activity {
     private LinearLayout recentEntries;
     private TextView status;
     private EditText note;
+    private Typeface terminalTypeface;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         setTitle(R.string.app_name);
+        terminalTypeface = getResources().getFont(R.font.cozette_vector);
+
         Window window = getWindow();
-        window.setStatusBarColor(getColor(R.color.paper));
-        window.setNavigationBarColor(getColor(R.color.paper));
+        window.setStatusBarColor(getColor(R.color.terminal_black));
+        window.setNavigationBarColor(getColor(R.color.terminal_black));
+        window.getDecorView().setSystemUiVisibility(0);
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(24), dp(20), dp(24), dp(24));
-        page.setBackgroundColor(getColor(R.color.paper));
+        page.setPadding(dp(16), dp(12), dp(16), dp(24));
+        page.setBackgroundColor(getColor(R.color.terminal_black));
+        // Target SDK 36 draws under system bars, so inset the terminal chrome and controls.
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(
+                dp(16),
+                dp(12) + insets.getSystemWindowInsetTop(),
+                dp(16),
+                dp(24) + insets.getSystemWindowInsetBottom()
+            );
+            return insets;
+        });
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView title = new TextView(this);
-        title.setText(R.string.app_name);
-        title.setTextSize(24);
-        title.setTextColor(getColor(R.color.ink));
-        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView title = terminalText(R.string.shell_prompt, 20, R.color.terminal_text);
         header.addView(title);
 
         Space headerSpace = new Space(this);
         header.addView(headerSpace, new LinearLayout.LayoutParams(0, 1, 1));
 
-        Button settings = new Button(this);
-        settings.setText(R.string.settings);
-        settings.setTextSize(13);
-        settings.setTextColor(getColor(R.color.moss));
-        settings.setAllCaps(false);
-        settings.setBackgroundColor(getColor(android.R.color.transparent));
-        settings.setMinWidth(0);
-        settings.setMinHeight(0);
-        settings.setPadding(dp(12), dp(8), 0, dp(8));
+        Button settings = terminalButton(R.string.settings);
         settings.setOnClickListener(view -> showSettings());
-        header.addView(settings);
+        header.addView(settings, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(48)
+        ));
         page.addView(header);
 
-        TextView prompt = new TextView(this);
-        prompt.setText(R.string.main_prompt);
-        prompt.setTextSize(30);
-        prompt.setTextColor(getColor(R.color.ink));
-        prompt.setPadding(0, dp(32), 0, dp(14));
+        TextView prompt = terminalText(R.string.main_prompt, 18, R.color.terminal_text);
+        prompt.setPadding(0, dp(28), 0, dp(8));
         page.addView(prompt);
 
         note = new EditText(this);
+        note.setId(View.generateViewId());
         note.setHint(R.string.note_hint);
-        note.setTextSize(18);
-        note.setTextColor(getColor(R.color.ink));
-        note.setHintTextColor(getColor(R.color.muted));
-        note.setMinLines(3);
-        note.setGravity(Gravity.TOP);
-        note.setPadding(dp(16), dp(14), dp(16), dp(14));
+        note.setTextSize(17);
+        note.setTextColor(getColor(R.color.terminal_text));
+        note.setHintTextColor(getColor(R.color.terminal_muted));
+        note.setTypeface(terminalTypeface);
+        note.setMinLines(4);
+        note.setGravity(Gravity.TOP | Gravity.START);
+        note.setPadding(dp(14), dp(12), dp(14), dp(12));
         note.setBackgroundResource(R.drawable.log_input);
         note.setInputType(InputType.TYPE_CLASS_TEXT
             | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        prompt.setLabelFor(note.getId());
         page.addView(note, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
 
-        Button add = new Button(this);
-        add.setText(R.string.add_to_log);
-        add.setTextSize(16);
-        add.setTextColor(getColor(R.color.paper));
-        add.setAllCaps(false);
-        add.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        add.setBackgroundResource(R.drawable.log_button);
+        Button add = terminalButton(R.string.add_to_log);
+        add.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         add.setOnClickListener(view -> capture());
         LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(52)
+            dp(48)
         );
-        addParams.setMargins(0, dp(12), 0, 0);
+        addParams.setMargins(0, dp(4), 0, 0);
         page.addView(add, addParams);
 
-        status = new TextView(this);
-        status.setTextSize(13);
-        status.setTextColor(getColor(R.color.muted));
-        status.setTypeface(Typeface.MONOSPACE);
-        status.setPadding(dp(2), dp(10), 0, dp(30));
+        status = terminalText(R.string.saved, 15, R.color.terminal_muted);
+        status.setGravity(Gravity.END);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setPadding(0, 0, 0, dp(28));
         page.addView(status);
 
-        TextView recentTitle = new TextView(this);
-        recentTitle.setText(R.string.recent);
-        recentTitle.setTextSize(14);
-        recentTitle.setTextColor(getColor(R.color.ink));
-        recentTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        recentTitle.setPadding(0, 0, 0, dp(6));
+        TextView recentTitle = terminalText(R.string.recent, 16, R.color.terminal_gold);
+        recentTitle.setPadding(0, 0, 0, dp(4));
         page.addView(recentTitle);
 
         recentEntries = new LinearLayout(this);
@@ -134,7 +132,7 @@ public final class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(getColor(R.color.paper));
+        scroll.setBackgroundColor(getColor(R.color.terminal_black));
         scroll.addView(page);
         setContentView(scroll);
 
@@ -207,11 +205,8 @@ public final class MainActivity extends Activity {
     private void renderRecent(List<EventStore.RecentNote> notes) {
         recentEntries.removeAllViews();
         if (notes.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText(R.string.no_entries);
-            empty.setTextSize(16);
-            empty.setTextColor(getColor(R.color.muted));
-            empty.setPadding(0, dp(16), 0, 0);
+            TextView empty = terminalText(R.string.no_entries, 16, R.color.terminal_muted);
+            empty.setPadding(0, dp(10), 0, 0);
             recentEntries.addView(empty);
             return;
         }
@@ -221,34 +216,25 @@ public final class MainActivity extends Activity {
             Instant instant = Instant.parse(recentNote.recordedAt);
             LocalDate date = instant.atZone(timeZone).toLocalDate();
             if (!date.equals(previousDate)) {
-                TextView dateLabel = new TextView(this);
-                dateLabel.setText(dateLabel(date));
-                dateLabel.setTextSize(12);
-                dateLabel.setTextColor(getColor(R.color.moss));
-                dateLabel.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                dateLabel.setAllCaps(true);
-                dateLabel.setPadding(0, dp(18), 0, dp(7));
+                TextView dateLabel = terminalText(dateLabel(date), 15, R.color.terminal_gold);
+                dateLabel.setPadding(0, dp(16), 0, dp(4));
                 recentEntries.addView(dateLabel);
                 previousDate = date;
             }
 
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.TOP);
-            row.setPadding(0, dp(12), 0, dp(12));
-            row.setBackgroundResource(R.drawable.log_divider);
+            row.setPadding(0, dp(7), 0, dp(7));
 
-            TextView time = new TextView(this);
-            time.setText(TIME_FORMAT.format(instant.atZone(timeZone)));
-            time.setTextSize(13);
-            time.setTextColor(getColor(R.color.muted));
-            time.setTypeface(Typeface.MONOSPACE);
-            row.addView(time, new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView time = terminalText(
+                TIME_FORMAT.format(instant.atZone(timeZone)),
+                15,
+                R.color.terminal_muted
+            );
+            row.addView(time, new LinearLayout.LayoutParams(dp(52), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            TextView text = new TextView(this);
-            text.setText(recentNote.text);
-            text.setTextSize(17);
-            text.setTextColor(getColor(R.color.ink));
-            text.setLineSpacing(0, 1.12f);
+            TextView text = terminalText(recentNote.text, 17, R.color.terminal_text);
+            text.setLineSpacing(0, 1.08f);
             row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             recentEntries.addView(row);
         }
@@ -266,54 +252,142 @@ public final class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(24), dp(4), dp(24), 0);
+        Dialog dialog = new Dialog(this);
+        dialog.setTitle(R.string.settings);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(18), dp(20), dp(12));
+        panel.setBackgroundColor(getColor(R.color.terminal_raised));
 
-        TextView syncLabel = new TextView(this);
-        syncLabel.setText(status.getText());
-        syncLabel.setTextColor(getColor(R.color.muted));
-        syncLabel.setTypeface(Typeface.MONOSPACE);
-        syncLabel.setPadding(0, 0, 0, dp(20));
-        content.addView(syncLabel);
+        TextView title = terminalText(R.string.settings, 20, R.color.terminal_gold);
+        title.setPadding(0, 0, 0, dp(18));
+        panel.addView(title);
+
+        TextView syncLabel = terminalText(
+            getString(R.string.sync_status, status.getText()),
+            15,
+            R.color.terminal_muted
+        );
+        syncLabel.setPadding(0, 0, 0, dp(18));
+        panel.addView(syncLabel);
+
+        TextView serverLabel = terminalText(R.string.server, 16, R.color.terminal_text);
+        panel.addView(serverLabel);
 
         EditText serverUrl = new EditText(this);
+        serverUrl.setId(View.generateViewId());
         serverUrl.setHint(R.string.server_url_hint);
         serverUrl.setSingleLine(true);
+        serverUrl.setTextSize(16);
+        serverUrl.setTextColor(getColor(R.color.terminal_text));
+        serverUrl.setHintTextColor(getColor(R.color.terminal_muted));
+        serverUrl.setTypeface(terminalTypeface);
+        serverUrl.setPadding(dp(12), dp(10), dp(12), dp(10));
+        serverUrl.setBackgroundResource(R.drawable.log_input);
         serverUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         serverUrl.setText(getSharedPreferences("settings", MODE_PRIVATE)
             .getString("server_url", BuildConfig.DEFAULT_SERVER_URL));
-        content.addView(serverUrl);
+        serverLabel.setLabelFor(serverUrl.getId());
+        LinearLayout.LayoutParams serverParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        serverParams.setMargins(0, dp(6), 0, 0);
+        panel.addView(serverUrl, serverParams);
 
-        TextView version = new TextView(this);
-        version.setText(getString(R.string.version, BuildConfig.VERSION_NAME));
-        version.setTextColor(getColor(R.color.muted));
-        version.setPadding(0, dp(20), 0, 0);
-        content.addView(version);
+        TextView version = terminalText(
+            getString(R.string.version, BuildConfig.VERSION_NAME),
+            15,
+            R.color.terminal_muted
+        );
+        version.setPadding(0, dp(16), 0, dp(8));
+        panel.addView(version);
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle(R.string.settings)
-            .setView(content)
-            .setNeutralButton(R.string.check_for_updates, null)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.save, null)
-            .create();
+        Button updates = terminalButton(R.string.check_for_updates);
+        updates.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        updates.setOnClickListener(view -> {
+            UpdateJobService.checkNow(this);
+            Toast.makeText(this, R.string.checking_for_updates, Toast.LENGTH_SHORT).show();
+        });
+        panel.addView(updates, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(48)
+        ));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.END);
+
+        Button cancel = terminalButton(R.string.cancel);
+        cancel.setOnClickListener(view -> dialog.dismiss());
+        actions.addView(cancel, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(48)
+        ));
+
+        Button save = terminalButton(R.string.save);
+        save.setOnClickListener(view -> {
+            getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putString("server_url", serverUrl.getText().toString().replaceAll("/+$", ""))
+                .apply();
+            SyncJobService.schedule(this);
+            UpdateJobService.checkNow(this);
+            Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+        actions.addView(save, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(48)
+        ));
+        panel.addView(actions);
+
+        dialog.setContentView(panel);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.dimAmount = 0.72f;
+            window.setAttributes(attributes);
+        }
         dialog.setOnShowListener(ignored -> {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-                getSharedPreferences("settings", MODE_PRIVATE).edit()
-                    .putString("server_url", serverUrl.getText().toString().replaceAll("/+$", ""))
-                    .apply();
-                SyncJobService.schedule(this);
-                UpdateJobService.checkNow(this);
-                Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show();
-                dialog.dismiss();
-            });
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
-                UpdateJobService.checkNow(this);
-                Toast.makeText(this, R.string.checking_for_updates, Toast.LENGTH_SHORT).show();
-            });
+            Window shownWindow = dialog.getWindow();
+            if (shownWindow != null) {
+                shownWindow.setLayout(
+                    getResources().getDisplayMetrics().widthPixels - dp(32),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                );
+            }
         });
         dialog.show();
+    }
+
+    private TextView terminalText(int text, float size, int color) {
+        return terminalText(getString(text), size, color);
+    }
+
+    private TextView terminalText(CharSequence text, float size, int color) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(getColor(color));
+        view.setTypeface(terminalTypeface);
+        view.setIncludeFontPadding(false);
+        return view;
+    }
+
+    private Button terminalButton(int text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setTextSize(16);
+        button.setTextColor(getColorStateList(R.color.terminal_action));
+        button.setTypeface(terminalTypeface);
+        button.setAllCaps(false);
+        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setMinWidth(dp(48));
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(12), 0, dp(12), 0);
+        button.setIncludeFontPadding(false);
+        return button;
     }
 
     private int dp(int value) {
