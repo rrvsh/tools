@@ -15,7 +15,7 @@ Personal append-only event log with low-friction Android capture and a canonical
 
 The service listens on Nemesis's Tailscale address at port 8787.
 
-- `POST /v1/events` appends an idempotent event.
+- `POST /v1/events` appends an idempotent event. Android marks it sent only after `201 {"status":"created"}` or `200 {"status":"duplicate"}`. Missing or unexpected receipts leave it queued for retry with the same event ID.
 - `GET /v1/events?after=<receive-sequence>&limit=500` reads events in server receive order.
 - `GET /v1/android/latest` returns the current Android release metadata.
 - `GET /v1/android/releases/<sha256>.apk` downloads the current signed APK.
@@ -40,12 +40,17 @@ The signing key must remain available for the lifetime of the package. Its encry
 
 ## Development
 
-Run server tests:
+Run the offline tests from the repository root:
 
 ```sh
-nix develop .#life-events -c sh -c \
-  'cd apps/life-events/server && python -m unittest discover -s tests -v'
+nix develop .#life-events -c ./apps/life-events/test.sh
 ```
+
+From `apps/life-events` inside that dev shell, run `./test.sh`. The runner starts
+Python discovery in `server/` so `import server` loads `server.py`, then runs
+`test_publisher.py` if present here or in `tests/`, and checks Android event
+receipts on the JVM. Tests use synthetic data and loopback only; no device,
+credentials, APK build or publication is needed.
 
 Build the reproducible unsigned release APK:
 

@@ -56,8 +56,12 @@ class ServerTest(unittest.TestCase):
         return event
 
     def test_append_read_and_idempotent_retry(self):
-        self.assertEqual(self.request("POST", "/v1/events", self.event()).status, 201)
-        self.assertEqual(self.request("POST", "/v1/events", self.event()).status, 200)
+        with self.request("POST", "/v1/events", self.event()) as created:
+            self.assertEqual(created.status, 201)
+            self.assertEqual(json.load(created), {"status": "created"})
+        with self.request("POST", "/v1/events", self.event()) as duplicate:
+            self.assertEqual(duplicate.status, 200)
+            self.assertEqual(json.load(duplicate), {"status": "duplicate"})
         body = json.load(self.request("GET", "/v1/events"))
         self.assertEqual(body["events"][0]["payload"], {"text": "hello"})
 
