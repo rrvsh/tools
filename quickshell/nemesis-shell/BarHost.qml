@@ -6,6 +6,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
@@ -22,6 +23,8 @@ Scope {
     property string musicFileName: "nothing playing"
     property string typingMinutes: "0"
     readonly property string hostName: String(Quickshell.env("HOSTNAME") || "nemesis").split(".")[0]
+    readonly property var hyprlandMonitor: Hyprland.monitorFor(root.modelData)
+    readonly property bool fullscreen: root.hyprlandMonitor?.activeWorkspace?.hasFullscreen ?? false
     readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
     readonly property var paletteCommands: [
         {
@@ -79,6 +82,11 @@ Scope {
                 longest = text;
         }
         return longest;
+    }
+
+    onFullscreenChanged: {
+        if (root.fullscreen)
+            root.setPaletteOpen(false);
     }
 
     function setPaletteOpen(open) {
@@ -198,7 +206,7 @@ Scope {
 
         interval: 180
         onTriggered: {
-            if (!cursorMouse.containsMouse && !commandPalette.hovered)
+            if (!paletteTriggerMouse.containsMouse && !commandPalette.hovered)
                 root.setPaletteOpen(false);
         }
     }
@@ -209,6 +217,7 @@ Scope {
     PanelWindow {
         screen: root.modelData
         implicitHeight: 25
+        visible: !root.fullscreen
         color: "#000000"
         exclusiveZone: 25
         focusable: false
@@ -227,6 +236,7 @@ Scope {
 
         screen: root.modelData
         implicitHeight: 25
+        visible: !root.fullscreen
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
         focusable: false
@@ -235,13 +245,7 @@ Scope {
                 item: currentTime
             }
             Region {
-                item: machinePromptHost
-            }
-            Region {
-                item: machineCommandText
-            }
-            Region {
-                item: commandCursor
+                item: paletteTrigger
             }
         }
         WlrLayershell.layer: WlrLayer.Overlay
@@ -306,28 +310,34 @@ Scope {
 
                 visible: root.machineCommand.length === 0
                 text: "_"
-                color: root.paletteOpen ? "#b89254" : cursorMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
+                color: root.paletteOpen ? "#b89254" : paletteTriggerMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
                 opacity: root.cursorVisible ? 1 : 0
                 font.family: "Cozette1x"
                 renderType: Text.NativeRendering
                 font.pixelSize: 12
                 font.weight: Font.Normal
+            }
+        }
 
-                MouseArea {
-                    id: cursorMouse
+        // Keep the hover target on the command line while matching the palette's reach.
+        Item {
+            id: paletteTrigger
 
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: -machinePromptHost.width - 8
-                    width: machinePromptHost.width + commandPalette.entryWidth - 4
-                    height: chromeWindow.height
-                    acceptedButtons: Qt.NoButton
-                    hoverEnabled: true
-                    onEntered: {
-                        paletteCloseTimer.stop();
-                        root.setPaletteOpen(true);
-                    }
-                    onExited: paletteCloseTimer.restart()
+            x: machinePrompt.x
+            width: machinePromptHost.width + commandPalette.entryWidth - 12
+            height: chromeWindow.height
+
+            MouseArea {
+                id: paletteTriggerMouse
+
+                anchors.fill: parent
+                acceptedButtons: Qt.NoButton
+                hoverEnabled: true
+                onEntered: {
+                    paletteCloseTimer.stop();
+                    root.setPaletteOpen(true);
                 }
+                onExited: paletteCloseTimer.restart()
             }
         }
 
@@ -351,7 +361,7 @@ Scope {
             onHoveredChanged: {
                 if (hovered)
                     paletteCloseTimer.stop();
-                else if (!cursorMouse.containsMouse)
+                else if (!paletteTriggerMouse.containsMouse)
                     paletteCloseTimer.restart();
             }
 
@@ -363,7 +373,7 @@ Scope {
 
                 Rectangle {
                     anchors.fill: parent
-                    color: "#59000000"
+                    color: "#80000000"
                 }
 
                 HoverHandler {

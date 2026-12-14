@@ -18,8 +18,62 @@ in
         # assigning meanings to its other undocumented vendor presets.
         monitorPreset = pkgs.writeShellApplication {
           name = "monitor-preset";
-          runtimeInputs = [ pkgs.ddcutil ];
+          runtimeInputs = with pkgs; [
+            coreutils
+            ddcutil
+            gawk
+          ];
           text = ''
+            serial=AU02529009174
+            bus_cache="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/monitor-preset-bus"
+
+            discover_bus() {
+              local bus
+              bus=$(ddcutil detect --brief | awk -v serial="$serial" '
+                /I2C bus:/ {
+                  candidate = $NF
+                  sub(".*/i2c-", "", candidate)
+                }
+                /Monitor:/ && index($0, serial) {
+                  print candidate
+                  exit
+                }
+              ')
+              if [[ ! "$bus" =~ ^[0-9]+$ ]]; then
+                echo "unable to find monitor $serial" >&2
+                return 1
+              fi
+              printf '%s %s\n' "$bus" "$(date +%s)" > "$bus_cache"
+              printf '%s\n' "$bus"
+            }
+
+            resolve_bus() {
+              local bus="" cached_at="" now
+              now=$(date +%s)
+              if [[ -r "$bus_cache" ]] \
+                && read -r bus cached_at < "$bus_cache" \
+                && [[ "$bus" =~ ^[0-9]+$ && "$cached_at" =~ ^[0-9]+$ ]] \
+                && [[ -e "/dev/i2c-$bus" ]] \
+                && ((now - cached_at <= 30)); then
+                printf '%s\n' "$bus"
+                return
+              fi
+              discover_bus
+            }
+
+            run_ddc() {
+              local bus
+              bus=$(resolve_bus)
+              if ddcutil --bus "$bus" --maxtries 4,10,8 "$@"; then
+                return
+              fi
+
+              # A hotplug can invalidate the short-lived bus cache.
+              rm -f "$bus_cache"
+              bus=$(discover_bus)
+              ddcutil --bus "$bus" --maxtries 4,10,8 "$@"
+            }
+
             preset="''${1:-get}"
             case "$preset" in
               get) value="" ;;
@@ -30,10 +84,10 @@ in
             esac
 
             if [[ -n "$value" ]]; then
-              ddcutil --sn AU02529009174 --maxtries 4,10,8 setvcp dc "$value"
+              run_ddc setvcp dc "$value"
             fi
 
-            output=$(ddcutil --sn AU02529009174 --maxtries 4,10,8 getvcp dc --terse)
+            output=$(run_ddc getvcp dc --terse)
             case "$output" in
               *"x00") current=standard ;;
               *"x04") current=game1 ;;
