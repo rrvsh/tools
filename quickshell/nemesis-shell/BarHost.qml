@@ -387,10 +387,14 @@ Scope {
                     y: 2
 
                     Repeater {
-                        model: root.paletteCommands
+                        // Replacing the model during a press destroys the MouseArea before release.
+                        model: root.paletteCommands.length
 
                         delegate: Item {
-                            required property var modelData
+                            id: commandRow
+
+                            required property int index
+                            readonly property var entry: root.paletteCommands[index]
 
                             width: commandPalette.entryWidth
                             height: 15
@@ -401,8 +405,8 @@ Scope {
                                     left: parent.left
                                     leftMargin: 12
                                 }
-                                visible: parent.modelData.options === undefined
-                                text: parent.modelData.label
+                                visible: commandRow.entry.options === undefined
+                                text: commandRow.entry.label
                                 color: commandMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
                                 font.family: "Cozette1x"
                                 renderType: Text.NativeRendering
@@ -416,11 +420,11 @@ Scope {
                                     left: parent.left
                                     leftMargin: 12
                                 }
-                                visible: parent.modelData.options !== undefined
+                                visible: commandRow.entry.options !== undefined
                                 spacing: 4
 
                                 Text {
-                                    text: parent.parent.modelData.label
+                                    text: commandRow.entry.label
                                     color: "#d8d4ca"
                                     font.family: "Cozette1x"
                                     renderType: Text.NativeRendering
@@ -429,13 +433,14 @@ Scope {
                                 }
 
                                 Repeater {
-                                    model: parent.parent.modelData.options ?? []
+                                    model: commandRow.entry.options?.length ?? 0
 
                                     delegate: Text {
-                                        required property var modelData
+                                        required property int index
+                                        readonly property var option: commandRow.entry.options[index]
 
-                                        text: modelData.preset === root.monitorPreset ? `[${modelData.label}]` : modelData.label
-                                        color: modelData.preset === root.monitorPreset ? "#b89254" : optionMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
+                                        text: option.preset === root.monitorPreset ? `[${option.label}]` : option.label
+                                        color: option.preset === root.monitorPreset ? "#b89254" : optionMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
                                         font.family: "Cozette1x"
                                         renderType: Text.NativeRendering
                                         font.pixelSize: 12
@@ -450,10 +455,10 @@ Scope {
                                             }
                                             width: parent.width + 4
                                             height: 15
-                                            enabled: parent.modelData.preset === undefined || !monitorPresetProcess.running
+                                            enabled: parent.option.preset === undefined || !monitorPresetProcess.running
                                             hoverEnabled: enabled
                                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                            onClicked: root.runPaletteOption(parent.modelData)
+                                            onClicked: root.runPaletteOption(parent.option)
                                         }
                                     }
                                 }
@@ -463,16 +468,16 @@ Scope {
                                 id: commandMouse
 
                                 anchors.fill: parent
-                                enabled: parent.modelData.options === undefined
-                                acceptedButtons: parent.modelData.togglePlayback ? Qt.LeftButton | Qt.MiddleButton : Qt.LeftButton
+                                enabled: commandRow.entry.options === undefined
+                                acceptedButtons: commandRow.entry.togglePlayback ? Qt.LeftButton | Qt.MiddleButton : Qt.LeftButton
                                 hoverEnabled: enabled
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: mouse => {
-                                    if (mouse.button === Qt.MiddleButton && parent.modelData.togglePlayback) {
+                                    if (mouse.button === Qt.MiddleButton && commandRow.entry.togglePlayback) {
                                         root.musicPlayer?.togglePlaying();
                                         return;
                                     }
-                                    root.runPaletteCommand(parent.modelData);
+                                    root.runPaletteCommand(commandRow.entry);
                                 }
                             }
                         }
