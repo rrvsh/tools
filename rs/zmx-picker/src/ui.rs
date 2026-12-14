@@ -38,7 +38,21 @@ pub fn draw(frame: &mut Frame, app: &App) {
             "example: billing-review",
             &app.input,
         ),
-        Mode::ConfirmKill => draw_kill_modal(frame, app),
+        Mode::ConfirmKill => {
+            let name = app
+                .selected_session()
+                .map_or("this session", |session| &session.title);
+            draw_alert_modal(
+                frame,
+                "Confirm close",
+                &format!("Close {name}?\n\nThis terminates the session and its processes."),
+            );
+        }
+        Mode::TargetLost => draw_alert_modal(
+            frame,
+            "Action canceled",
+            "Selection changed on refresh.\n\nPress Enter or Esc to dismiss.",
+        ),
         Mode::Normal | Mode::Filter => {}
     }
 }
@@ -195,6 +209,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
         Mode::Normal => "↵ open  n new  r rename  x close  / filter  R refresh  esc return  q quit",
         Mode::New | Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",
         Mode::ConfirmKill => "y close session  n/esc cancel",
+        Mode::TargetLost => "↵/esc dismiss",
     };
     let line = if app.status.is_empty() {
         Line::styled(help, Style::default().fg(MUTED))
@@ -228,20 +243,13 @@ fn draw_input_modal(frame: &mut Frame, title: &str, placeholder: &str, input: &s
     );
 }
 
-fn draw_kill_modal(frame: &mut Frame, app: &App) {
+fn draw_alert_modal(frame: &mut Frame, title: &str, message: &str) {
     let area = centered(60, 7, frame.area());
     frame.render_widget(Clear, area);
-    let name = app
-        .selected_session()
-        .map_or("this session", |session| &session.title);
     frame.render_widget(
-        Paragraph::new(format!(
-            "Close {name}?\n\nThis terminates the session and its processes."
-        ))
-        .alignment(Alignment::Center)
-        .block(
+        Paragraph::new(message).alignment(Alignment::Center).block(
             Block::default()
-                .title(" Confirm close ")
+                .title(format!(" {title} "))
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(DANGER)),
         ),
