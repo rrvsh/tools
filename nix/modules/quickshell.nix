@@ -34,16 +34,17 @@ in
 
             discover_bus() {
               local bus
+              rm -f "$bus_cache"
               bus=$(ddcutil detect --brief | awk -v serial="$serial" '
                 /I2C bus:/ {
                   candidate = $NF
                   sub(".*/i2c-", "", candidate)
                 }
-                /Monitor:/ && index($0, serial) {
-                  print candidate
-                  exit
+                /Monitor:/ {
+                  if ($0 ~ ("(^|[[:space:]:])" serial "([[:space:]:]|$)")) print candidate
+                  candidate = ""
                 }
-              ')
+              ') || return 1
               if [[ ! "$bus" =~ ^[0-9]+$ ]]; then
                 echo "unable to find monitor $serial" >&2
                 return 1
@@ -55,11 +56,12 @@ in
             resolve_bus() {
               local bus="" cached_at="" now
               now=$(date +%s)
-              if [[ -r "$bus_cache" ]] \
+              # A different display can respond on a reused bus. Rediscover by serial before writing.
+              if [[ "$1" == getvcp && -r "$bus_cache" ]] \
                 && read -r bus cached_at < "$bus_cache" \
                 && [[ "$bus" =~ ^[0-9]+$ && "$cached_at" =~ ^[0-9]+$ ]] \
                 && [[ -e "/dev/i2c-$bus" ]] \
-                && ((now - cached_at <= 30)); then
+                && ((cached_at <= now && now - cached_at <= 30)); then
                 printf '%s\n' "$bus"
                 return
               fi
@@ -68,14 +70,13 @@ in
 
             run_ddc() {
               local bus
-              bus=$(resolve_bus)
+              bus=$(resolve_bus "$1") || return 1
               if ddcutil --bus "$bus" --maxtries 4,10,8 "$@"; then
                 return
               fi
 
               # A hotplug can invalidate the short-lived bus cache.
-              rm -f "$bus_cache"
-              bus=$(discover_bus)
+              bus=$(discover_bus) || return 1
               ddcutil --bus "$bus" --maxtries 4,10,8 "$@"
             }
 
