@@ -104,6 +104,7 @@ lint-rs:
 test: test-fish test-nix test-rs test-ts
 
 test-fish:
+  fish fish/rmpc-remote-command.test.fish
   fish fish/zmx.test.fish
 
 test-nix:

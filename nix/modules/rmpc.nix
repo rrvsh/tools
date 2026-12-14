@@ -19,11 +19,17 @@ in
       let
         isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
         rmpcPackage = inputs.rmpc.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        rmpcRemoteCommand = pkgs.writeText "rmpc-remote-command.fish" (
+          builtins.readFile ../../fish/rmpc-remote-command.fish
+        );
         rmpcCommand =
           if isDarwin then
             pkgs.writeShellApplication {
               name = "rmpc";
-              runtimeInputs = [ pkgs.openssh ];
+              runtimeInputs = with pkgs; [
+                fish
+                openssh
+              ];
               text = ''
                 ssh_options=(
                   -o BatchMode=yes
@@ -32,8 +38,11 @@ in
                 if [[ -t 0 && -t 1 ]]; then
                   ssh_options+=(-t)
                 fi
+                # OpenSSH sends one remote command string. Escape each argument for Nemesis's Fish
+                # login shell so boundaries and metacharacters survive without becoming commands.
+                remote_command="$(${lib.getExe pkgs.fish} ${rmpcRemoteCommand} "$@")"
                 # MPD remains loopback-only; the client runs beside it and renders in the local terminal.
-                exec ssh "''${ssh_options[@]}" nemesis rmpc "$@"
+                exec ssh "''${ssh_options[@]}" nemesis "$remote_command"
               '';
             }
           else
