@@ -70,12 +70,15 @@ in
         config,
         lib,
         modulesPath,
+        pkgs,
         ...
       }:
       {
         imports = [ (modulesPath + "/installer/scan/not-detected.nix") ];
         home-manager.sharedModules = [
           {
+            # The drain service's jq isn't on the PATH inherited by Pi's shell tools.
+            programs.pi-coding-agent.extraPackages = [ pkgs.jq ];
             programs.browse.remoteHosts = [ "kikir" ];
           }
         ];
