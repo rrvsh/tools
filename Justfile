@@ -50,6 +50,14 @@ _rb-linux:
 clear-systemd-boot-entry-overrides:
   sudo bash -lc 'for v in /sys/firmware/efi/efivars/LoaderEntryDefault-* /sys/firmware/efi/efivars/LoaderEntryPreferred-*; do [ -e "$v" ] || continue; chattr -i "$v" 2>/dev/null || true; rm -f "$v" || true; done'
 
+# Compare the local active system with an exact host output, without switching.
+[positional-arguments]
+verify-system host revision:
+  @bash scripts/verify-system.sh "$1" "$2"
+
+test-verify-system:
+  bash scripts/verify-system.test.sh
+
 # checks
 
 nice: format lint
