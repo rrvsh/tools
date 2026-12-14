@@ -7,16 +7,21 @@
 }:
 let
   cfg = config.flake;
-  machineSystems = builtins.mapAttrs (toolsLib.hosts.mkSystem {
+  hostSystems = builtins.mapAttrs (toolsLib.machines.mkSystem {
     systemBuilder = inputs.nixpkgs.lib.nixosSystem;
     platformModules = cfg.modules.nixos;
     includeExtraConfig = true;
     includeMachineConfig = true;
-  }) cfg.hosts.nixos;
+  }) cfg.machines.hosts.nixos;
+  guestSystems = builtins.mapAttrs (toolsLib.machines.mkSystem {
+    systemBuilder = inputs.nixpkgs.lib.nixosSystem;
+    platformModules = cfg.modules.nixos;
+    includeExtraConfig = true;
+  }) cfg.machines.guests.nixos;
   vmSystems = lib.mapAttrs' (
     name: value:
     lib.nameValuePair "${name}-vm" (
-      (toolsLib.hosts.mkSystem {
+      (toolsLib.machines.mkSystem {
         systemBuilder = inputs.nixpkgs.lib.nixosSystem;
         platformModules = cfg.modules.nixos;
         includeExtraConfig = true;
@@ -69,9 +74,12 @@ let
           }
         )
     )
-  ) (lib.filterAttrs (_: value: value.vm.enable) cfg.hosts.nixos);
+  ) (lib.filterAttrs (_: value: value.vm.enable) cfg.machines.hosts.nixos);
 in
 {
-  options.flake.hosts.nixos = toolsLib.hosts.hostOptions;
-  config.flake.nixosConfigurations = machineSystems // vmSystems;
+  options.flake.machines = {
+    hosts.nixos = toolsLib.machines.systemOptions;
+    guests.nixos = toolsLib.machines.systemOptions;
+  };
+  config.flake.nixosConfigurations = hostSystems // guestSystems // vmSystems;
 }

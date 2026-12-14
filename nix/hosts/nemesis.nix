@@ -3,7 +3,7 @@ let
   cfg = config.flake;
 in
 {
-  config.flake.hosts.nixos.nemesis = {
+  config.flake.machines.hosts.nixos.nemesis = {
     hostPlatform = "x86_64-linux";
     primaryUser = primaryUsers.rafiq;
     profiles = [
