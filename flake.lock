@@ -8,11 +8,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797235547,
+        "lastModified": 1797249038,
         "narHash": "sha256-nVH6z53y7z7mzLwibyGHxRIMCxHR5IcyAZpkn2th6Tw=",
         "owner": "rrvsh",
         "repo": "aenyrathia",
-        "rev": "e871d5033c1cebbbc00147a4608582b9c755c0be",
+        "rev": "c734db4313db7b09e3368c9bc2d03d4b0abacb5a",
         "type": "github"
       },
       "original": {
@@ -890,11 +890,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797235551,
-        "narHash": "sha256-95pVYMOMbQx35/e2gEr0kZu3q/Mk/SQYM5d9+v0FwbU=",
+        "lastModified": 1797249419,
+        "narHash": "sha256-UPRNGqxS7B2QUQTgJN5RHkpkKhAvOslcvZ1MVeLNE2U=",
         "owner": "rrvsh",
         "repo": "musicgrabber-nix",
-        "rev": "7726ebdfde084b072c45cb9b752ad1d2fa3ee5c0",
+        "rev": "e064cbe5e53c6b1c88a54fdf9b2d143398a978b9",
         "type": "github"
       },
       "original": {
@@ -1198,11 +1198,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797235554,
+        "lastModified": 1797249068,
         "narHash": "sha256-SwUPOe/DtqDi4Fi6Fde2U1VNesvLD35+EggHdncmbBs=",
         "owner": "rrvsh",
         "repo": "pi-marginalia",
-        "rev": "57572e54fac2fdb2c66c5291c785f7bc5d95b05a",
+        "rev": "da18b6eccc596805ae636d099e006bb55d137a00",
         "type": "github"
       },
       "original": {
@@ -1219,11 +1219,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797235557,
+        "lastModified": 1797248971,
         "narHash": "sha256-aSerVGBkvoDiVQ2oNuyf5SCZMRHhCxAdnP1BGkmmRM4=",
         "owner": "rrvsh",
         "repo": "pi-session-drain",
-        "rev": "9b6763742355b178420349e7c7df990a42d2d65d",
+        "rev": "535796f95b2922a530a0edcf22ef99127a507c8b",
         "type": "github"
       },
       "original": {
@@ -1241,11 +1241,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797235560,
+        "lastModified": 1797248920,
         "narHash": "sha256-JDn0qqYEXExzZKgQa6r805b6Vnj+MUZfWLaUgXgHBSQ=",
         "owner": "rrvsh",
         "repo": "pi-slopchop-nix",
-        "rev": "8e12514e0856e049df2a13d14becc7f08310085e",
+        "rev": "071a6cea761f775efa8470303a3199bcd4f5fa96",
         "type": "github"
       },
       "original": {
@@ -1630,11 +1630,11 @@
     "zmk-urchin": {
       "flake": false,
       "locked": {
-        "lastModified": 1797235563,
-        "narHash": "sha256-5Jtgy0x3bUWIj/jGfidAOORkdxkIUZYEDPNXRRP4IwU=",
+        "lastModified": 1797249285,
+        "narHash": "sha256-Hb2saRHS+rXQLb1nKEDQYwZB2/9SadRMc8Vb50Do5k0=",
         "owner": "rrvsh",
         "repo": "zmk-urchin",
-        "rev": "ff897776f1812a1ea86a6e1c30b28cba25645b2f",
+        "rev": "fe16013618980226b7b9e5be0aebaa16ee937ebd",
         "type": "github"
       },
       "original": {
