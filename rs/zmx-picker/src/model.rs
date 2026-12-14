@@ -35,6 +35,7 @@ pub enum Mode {
     New,
     Rename,
     ConfirmKill,
+    TargetLost,
 }
 
 #[derive(Clone, Debug)]
@@ -212,7 +213,7 @@ impl App {
                     title: self.input.trim().to_owned(),
                 })
             }
-            Mode::ConfirmKill => None,
+            Mode::ConfirmKill | Mode::TargetLost => None,
             Mode::Normal => match self.selected_row_key()? {
                 RowKey::Host(_) => {
                     self.begin_new();
@@ -224,6 +225,9 @@ impl App {
     }
 
     pub fn confirm_kill(&self) -> Option<Outcome> {
+        if self.mode != Mode::ConfirmKill {
+            return None;
+        }
         self.selected_key().map(Outcome::Kill)
     }
 
@@ -286,12 +290,30 @@ impl App {
 
     pub fn replace_snapshots(&mut self, snapshots: Vec<HostSnapshot>) {
         let selected = self.selected_row_key();
+        let create_host = (self.mode == Mode::New).then(|| self.selected_host());
         self.snapshots = snapshots;
         self.rebuild_rows();
         if let Some(index) = self.rows.iter().position(|row| Some(row.key()) == selected) {
             self.selected = index;
-        } else {
-            self.select_default_row();
+            return;
+        }
+        // Creation targets the host, so losing just its selected session is harmless.
+        if let Some(host) = &create_host
+            && let Some(index) = self
+                .rows
+                .iter()
+                .position(|row| matches!(row, Row::Host { name, .. } if name == host))
+        {
+            self.selected = index;
+            return;
+        }
+        self.select_default_row();
+        if matches!(self.mode, Mode::Rename | Mode::ConfirmKill)
+            || create_host.is_some_and(|host| host != self.selected_host())
+        {
+            // Stay modal so a queued Enter cannot attach to the fallback session.
+            self.mode = Mode::TargetLost;
+            self.input.clear();
         }
     }
 
@@ -357,6 +379,7 @@ pub fn state_label(state: AgentState) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyCode;
 
     fn session(host: &str, name: &str, title: &str, state: AgentState) -> Session {
         Session {
@@ -470,6 +493,74 @@ mod tests {
             app.selected_row_key(),
             Some(RowKey::Host("alpha".to_owned()))
         );
+    }
+
+    #[test]
+    fn close_confirmation_cannot_follow_the_fallback_session() {
+        for key in [KeyCode::Char('y'), KeyCode::Enter] {
+            let mut app = app();
+            app.move_selection(1);
+            app.begin_kill();
+            let mut snapshots = app.snapshots.clone();
+            snapshots[0].sessions.pop();
+            app.replace_snapshots(snapshots);
+            assert_eq!(app.selected_key().unwrap().name, "one");
+            let outcome = crate::handle_key(&mut app, key.into());
+            assert!(outcome.is_none(), "unexpected action: {outcome:?}");
+            assert!(app.confirm_kill().is_none());
+            if key == KeyCode::Char('y') {
+                assert_eq!(app.mode, Mode::TargetLost);
+                assert!(crate::handle_key(&mut app, KeyCode::Esc.into()).is_none());
+            }
+            assert_eq!(app.mode, Mode::Normal);
+        }
+    }
+
+    fn other_host() -> HostSnapshot {
+        HostSnapshot {
+            name: "alpha".to_owned(),
+            local: false,
+            state: HostState::Reachable,
+            sessions: vec![session("alpha", "one", "other", AgentState::Idle)],
+        }
+    }
+
+    #[test]
+    fn refresh_cannot_redirect_rename_or_creation_to_another_host() {
+        for begin in [App::begin_rename, App::begin_new] {
+            let mut app = app();
+            begin(&mut app);
+            app.insert('x');
+            app.replace_snapshots(vec![other_host()]);
+            let outcome = crate::handle_key(&mut app, KeyCode::Enter.into());
+            assert!(outcome.is_none(), "unexpected action: {outcome:?}");
+            assert_eq!(app.mode, Mode::Normal);
+        }
+    }
+
+    #[test]
+    fn creation_keeps_its_host_when_the_selected_session_disappears() {
+        let mut app = app();
+        app.begin_new();
+        app.insert('x');
+        let mut snapshots = app.snapshots.clone();
+        snapshots[0].sessions.clear();
+        snapshots.push(other_host());
+        app.replace_snapshots(snapshots);
+        assert!(matches!(
+            app.submit(),
+            Some(Outcome::Create { host, name }) if host == "kikir" && name == "x"
+        ));
+    }
+
+    #[test]
+    fn close_confirmation_follows_the_same_session_across_reordering() {
+        let mut app = app();
+        app.begin_kill();
+        let mut snapshots = app.snapshots.clone();
+        snapshots[0].sessions.reverse();
+        app.replace_snapshots(snapshots);
+        assert!(matches!(app.confirm_kill(), Some(Outcome::Kill(key)) if key.name == "one"));
     }
 
     #[test]

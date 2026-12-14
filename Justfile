@@ -115,6 +115,10 @@ test-rs:
 test-ts:
   node --experimental-strip-types --test pi/extensions/*.test.ts
 
+# Opt in: exercises the installed Pi CLI, which isn't a CI dependency.
+test-pi-reload:
+  node --experimental-strip-types --test pi/reload-smoke/reload.test.ts
+
 check: check-gha check-lua check-nix check-qml check-rs test
 
 check-gha:
