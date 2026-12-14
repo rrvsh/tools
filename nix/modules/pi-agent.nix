@@ -203,6 +203,7 @@ in
               (projectRoot + "/pi/extensions/observe-memory.ts")
               (projectRoot + "/pi/extensions/venice-provider.ts")
               (projectRoot + "/pi/extensions/hostname-context.ts")
+              (projectRoot + "/pi/extensions/edit-recovery.ts")
               (projectRoot + "/pi/extensions/system-prompt-viewer.ts")
               (projectRoot + "/pi/extensions/codex-usage.ts")
               (projectRoot + "/pi/extensions/zmx-title.ts")
