@@ -1,0 +1,17 @@
+[package]
+name = "syncthing-conflicts"
+version = "0.1.0"
+edition = "2024"
+description = "Aggregate local Syncthing conflict counts for development hosts"
+license = "MIT"
+repository = "https://github.com/rrvsh/tools"
+readme = "../../README.md"
+keywords = ["syncthing", "conflicts"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+regex-automata = "0.4"
+rustix = { version = "1", features = ["fs", "system"] }
+
+[dev-dependencies]
+tempfile = "3"

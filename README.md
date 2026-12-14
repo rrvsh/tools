@@ -59,6 +59,12 @@ sudo bash -lc 'for v in /sys/firmware/efi/efivars/LoaderEntryDefault-* /sys/firm
 
 Note: on this machine, unsetting from `boot.loader.systemd-boot.extraInstallCommands` did not persist (the variable reappeared by end of switch). The reliable approach here is to unset it after `nh os switch` completes (wired into `Justfile` `rb`).
 
+### Local Syncthing conflict check
+
+Run `nix develop -c just syncthing-conflicts` with the workspace Cargo dependencies cached. The recipe builds offline and counts regular files named like Syncthing conflict copies. It reports only fixed folder IDs and totals for the local development host (music only on Alpha and Nemesis). It neither reads file contents nor contacts Syncthing or other hosts.
+
+The check requires a folder marker, skips symlinks, version archives, temporary copies and excluded Agents subtrees, and lists ignored Pi cleanup copies separately. Counts describe local files, not the daemon index or current peer health. Exit `0` means no other copies, `1` means conflicts, and `2` means incomplete (unavailable root or marker, or scan errors). Treat incomplete counts as lower bounds.
+
 ### Nemesis recovery console cursor
 
 Nemesis hides the default Linux virtual-console cursor during boot. If a recovery console has no visible cursor, restore it with:
