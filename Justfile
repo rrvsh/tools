@@ -12,6 +12,11 @@ rb:
   just check-nix
   just _rb-{{os()}}
 
+# Switch only the approved local host, branch and full Git revision.
+[positional-arguments]
+rb-exact host branch revision:
+  bash scripts/rb-exact.sh "$1" "$2" "$3"
+
 deploy-rrv-sh:
   nix build --accept-flake-config .#nixosConfigurations.hermes.config.system.build.toplevel
   nix copy --no-check-sigs --to ssh-ng://root@rrv.sh ./result
@@ -101,7 +106,10 @@ _lint-qml-linux:
 lint-rs:
   cargo clippy --manifest-path rs/Cargo.toml --fix --allow-dirty --all
 
-test: test-fish test-nix test-rs test-ts
+test: test-fish test-nix test-rb-exact test-rs test-ts
+
+test-rb-exact:
+  bash scripts/rb-exact.test.sh
 
 test-fish:
   fish fish/zmx.test.fish

@@ -23,6 +23,18 @@ Run `nix develop .#ci-rust -c cargo run --quiet --locked --manifest-path rs/Carg
 
 pkill .Hyprland-wrapp
 
+### Rebuild an approved revision on the local host
+
+Keep `nix develop -c just rb` for interactive work. For a separately approved switch, run this from the target host's trusted checkout with the **approved** short hostname, branch and full commit SHA, not values discovered at runtime:
+
+```bash
+bash scripts/rb-exact.sh "$approved_host" "$approved_branch" "$approved_sha"
+```
+
+`just rb-exact` takes the same arguments if `just` is already available. The guard requires noninteractive sudo and a clean checkout, including untracked files. It pins both the dev shell and `nh` to that commit and forbids lock updates and writes. Format, lint and checks run once. If they edit files, the guard leaves them for review and refuses to switch.
+
+Use a dedicated checkout: the guard detects drift but doesn't lock the tree. A failure after `nh` starts doesn't imply rollback; inspect `/run/current-system` and the reported checkout state before retrying. `just test-rb-exact` exercises the guard with mocked switches.
+
 ### verify Hyprland lua config (without switching)
 
 ```bash
