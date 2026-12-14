@@ -33,7 +33,8 @@
     flake-parts.url = "github:hercules-ci/flake-parts";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
     home-manager.url = "github:nix-community/home-manager";
-    hyprland.url = "github:hyprwm/Hyprland";
+    # Newer 0.57 snapshots fail EGL initialization on Nemesis's NVIDIA GPU.
+    hyprland.url = "github:hyprwm/Hyprland/97f1d42160f70616720954d064ebc7f3ad817235";
     # Pin this hypr-dynamic-cursors to Hyprland input - it will break on mismatched revs.
     hypr-dynamic-cursors = {
       url = "github:VirtCode/hypr-dynamic-cursors";
