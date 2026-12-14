@@ -1,6 +1,6 @@
 # MPD and rmpc player
 
-rmpc 0.12 is available on every graphical host. Nemesis also runs MPD as a per-user background player; it indexes `~/Music` recursively, outputs through PipeWire and exposes local control to rmpc, mpc, MPRIS media keys and Quickshell.
+The rmpc 0.12 interface is available on every graphical host. Nemesis runs both rmpc and MPD locally; Alpha and Kikir render an rmpc process running on Nemesis over SSH. MPD remains a per-user Nemesis service that indexes `~/Music` recursively, outputs through PipeWire and exposes local control to rmpc, mpc, MPRIS media keys and Quickshell.
 
 ## Data flow
 
@@ -35,11 +35,13 @@ Run `mpc update` after moving, adding or retagging files. MPD also watches for o
 
 ## Opening rmpc
 
-Run `open-music-library` on any graphical host to launch rmpc in a dedicated Ghostty window. The fixed `rmpc` title lets each configured window manager identify that surface without changing normal Ghostty windows.
+Run `open-music-library` on any graphical host to launch rmpc in a dedicated, centered Ghostty window sized to about 68% by 74% of the primary monitor. The fixed `rmpc` title lets each configured window manager identify that surface without changing normal Ghostty windows.
 
-- On Nemesis, `Alt+Ctrl+3` and the Quickshell **Open library** action launch the window; Hyprland floats, centers and sizes it to the current monitor.
-- On Kikir, `Alt+Ctrl+3` launches the window and AeroSpace keeps it floating. AeroSpace has no window-centering command, so Ghostty and macOS control its initial position and size.
-- Alpha does not run AeroSpace or another declarative window manager. Its Ghostty windows are natively floating, but no global `Alt+Ctrl+3` binding or forced centering is configured.
+- On Nemesis, `Alt+Ctrl+3` and the Quickshell **Open library** action launch the window; Hyprland applies the floating, centering and sizing policy.
+- On Kikir, `Alt+Ctrl+3` launches the window. Ghostty uses its supported initial size and position settings to center it, while AeroSpace's title rule keeps it floating.
+- Alpha uses the same Ghostty size and position settings without installing a window manager. It has no global `Alt+Ctrl+3` binding, so run `open-music-library` from a terminal or launcher.
+
+On Alpha and Kikir, the `rmpc` command and dedicated launcher use the existing `nemesis` SSH host. The TUI runs on Nemesis next to its loopback-only MPD service, while the terminal is displayed locally. Queue and playback changes therefore affect Nemesis, and audio continues to play through Nemesis; the client requires Nemesis to be reachable over SSH.
 
 To use rmpc in the current terminal instead, run:
 
@@ -176,4 +178,4 @@ The top bar remains visible while the card is open. When the bar is otherwise hi
 
 ## Network and service boundary
 
-MPD listens only on `127.0.0.1:6600`. It is not exposed through the firewall. MPD, mpd-mpris and Quickshell run in the user session. Stopping rmpc does not stop playback; stop MPD playback with `s`, `mpc stop` or a media key.
+MPD listens only on `127.0.0.1:6600`. It is not exposed through the firewall. Remote graphical hosts start rmpc through SSH rather than connecting to the MPD port. MPD, mpd-mpris and Quickshell run in the Nemesis user session. Stopping rmpc does not stop playback; stop MPD playback with `s`, `mpc stop` or a media key.

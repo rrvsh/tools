@@ -17,17 +17,63 @@ in
         ...
       }:
       let
+        isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
         rmpcPackage = inputs.rmpc.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        rmpcCommand =
+          if isDarwin then
+            pkgs.writeShellApplication {
+              name = "rmpc";
+              runtimeInputs = [ pkgs.openssh ];
+              text = ''
+                ssh_options=(
+                  -o BatchMode=yes
+                  -o ConnectTimeout=5
+                )
+                if [[ -t 0 && -t 1 ]]; then
+                  ssh_options+=(-t)
+                fi
+                # MPD remains loopback-only; the client runs beside it and renders in the local terminal.
+                exec ssh "''${ssh_options[@]}" nemesis rmpc "$@"
+              '';
+            }
+          else
+            rmpcPackage;
         openMusicLibrary = pkgs.writeShellApplication {
           name = "open-music-library";
           text =
-            if pkgs.stdenv.hostPlatform.isDarwin then
+            if isDarwin then
               ''
+                geometry=$(/usr/bin/osascript -l JavaScript <<'JXA'
+                ObjC.import("AppKit");
+                function run() {
+                  const frame = $.NSScreen.mainScreen.visibleFrame;
+                  return [frame.size.width, frame.size.height].join(" ");
+                }
+                JXA
+                )
+                read -r screen_width screen_height <<< "$geometry"
+
+                # Ghostty sizes terminals in cells but positions them in pixels. These are the
+                # CoreText cell metrics for the launcher-pinned CozetteVector 16 configuration.
+                columns=$(/usr/bin/awk -v width="$screen_width" 'BEGIN { printf "%d", width * 0.68 / 7.3828125 + 0.5 }')
+                rows=$(/usr/bin/awk -v height="$screen_height" 'BEGIN { printf "%d", height * 0.74 / 16 + 0.5 }')
+                window_width=$(/usr/bin/awk -v columns="$columns" 'BEGIN { printf "%d", columns * 7.3828125 + 0.5 }')
+                window_height=$(/usr/bin/awk -v rows="$rows" 'BEGIN { printf "%d", rows * 16 }')
+                position_x=$(/usr/bin/awk -v screen="$screen_width" -v window="$window_width" 'BEGIN { printf "%d", (screen - window) / 2 + 0.5 }')
+                position_y=$(/usr/bin/awk -v screen="$screen_height" -v window="$window_height" 'BEGIN { printf "%d", (screen - window) / 2 + 0.5 }')
+
                 exec /usr/bin/open -na Ghostty --args \
                   --title=rmpc \
+                  --font-family=CozetteVector \
+                  --font-size=16 \
+                  --window-width="$columns" \
+                  --window-height="$rows" \
+                  --window-position-x="$position_x" \
+                  --window-position-y="$position_y" \
+                  --window-save-state=never \
                   --window-decoration=none \
                   --confirm-close-surface=false \
-                  -e ${lib.getExe rmpcPackage}
+                  -e ${lib.getExe rmpcCommand}
               ''
             else
               ''
@@ -35,14 +81,14 @@ in
                   --title=rmpc \
                   --window-decoration=none \
                   --confirm-close-surface=false \
-                  -e ${lib.getExe rmpcPackage}
+                  -e ${lib.getExe rmpcCommand}
               '';
         };
       in
       lib.mkMerge [
         {
-          home.packages = [ openMusicLibrary ];
-          programs.rmpc = {
+          home.packages = [ openMusicLibrary ] ++ lib.optional isDarwin rmpcCommand;
+          programs.rmpc = lib.mkIf (!isDarwin) {
             enable = true;
             package = rmpcPackage;
             config = ''
@@ -79,7 +125,7 @@ in
             ];
           };
         })
-        (lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && config.programs.aerospace.enable) {
+        (lib.mkIf (isDarwin && config.programs.aerospace.enable) {
           programs.aerospace.settings = {
             mode.main.binding.alt-ctrl-3 = "exec-and-forget ${lib.getExe openMusicLibrary}";
             on-window-detected = lib.mkAfter [
