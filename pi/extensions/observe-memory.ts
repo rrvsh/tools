@@ -1,7 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, link, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -17,6 +18,10 @@ export const INDEX_HEADING = "# Memory Index";
 export const DEFAULT_MEMORY_DIRECTORY = join(homedir(), "Agents", "pi-memory");
 export const GIT_AUTHOR_NAME = "Pi Memory";
 export const GIT_AUTHOR_EMAIL = "pi-memory@localhost";
+const RECOVERY_GUIDANCE =
+  "Tell the user the save failed without quoting the lesson or repository details. Nothing is queued; keep this session available. Ask them to review `git status --short --untracked-files=normal` privately in the configured Pi memory directory and resolve their changes. Do not alter their work or save a copy elsewhere. Only after they confirm the repository is clean, retry the original observe call from this session.";
+const DIRTY_MEMORY = `Memory repository has uncommitted changes. Observation not saved. ${RECOVERY_GUIDANCE}`;
+const BUSY_MEMORY = `Memory repository is busy or changed during observe. Observation not saved. ${RECOVERY_GUIDANCE}`;
 export const MEMORY_GUIDANCE = `Pi has one global memory directory at {memoryDirectory}.
 
 Read linked topic files with ordinary file tools when their detail is relevant. Use the observe tool only for durable information that will help future sessions. Allowed memory types are user, feedback, project, and reference. Use replace only when deliberately updating the same memory; otherwise create a distinct name or folder.
@@ -48,19 +53,34 @@ interface PromptEvent {
   systemPromptOptions: { sections: Record<string, string> };
 }
 
-const git = async (directory: string, args: string[], allowFailure = false): Promise<string> => {
+class MemoryRepositoryError extends Error {}
+
+const git = async (directory: string, args: string[], indexFile?: string, maxBuffer?: number): Promise<string> => {
   try {
-    return (
-      await execFileAsync("git", args, {
-        cwd: directory,
-        encoding: "utf8",
-      })
-    ).stdout.trim();
-  } catch (error) {
-    if (allowFailure) {
-      return "";
+    const { stdout } = await execFileAsync("git", ["--no-optional-locks", "--literal-pathspecs", ...args], {
+      cwd: directory,
+      encoding: "utf8",
+      maxBuffer,
+      env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: indexFile },
+    });
+    return stdout;
+  } catch {
+    // Git errors may include paths, commit subjects, hook output or partial status output.
+    throw new MemoryRepositoryError(`Memory Git operation failed. ${RECOVERY_GUIDANCE}`);
+  }
+};
+
+const requireCleanMemory = async (root: string, indexFile?: string, staged: string[] = []): Promise<void> => {
+  const status = await git(
+    root,
+    ["status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none"],
+    indexFile,
+  );
+  // After staging, permit only our own additions/modifications with no worktree edits.
+  for (const record of status.split("\0")) {
+    if (record && !(/^[AM]  /.test(record) && staged.includes(record.slice(3)))) {
+      throw new MemoryRepositoryError(DIRTY_MEMORY);
     }
-    throw error;
   }
 };
 
@@ -73,10 +93,31 @@ const pathExists = async (path: string): Promise<boolean> => {
   }
 };
 
-const writeAtomically = async (path: string, content: string): Promise<void> => {
-  const temporary = `${path}.tmp-${process.pid}`;
-  await writeFile(temporary, content, { encoding: "utf8", mode: 0o600 });
-  await rename(temporary, path);
+// Only roll back files we actually published and that still contain our bytes.
+const updateFile = async (path: string, before: string | undefined, after: string | undefined): Promise<void> => {
+  const temporary = `${path}.tmp-${randomUUID()}`;
+  try {
+    if (after !== undefined) {
+      await writeFile(temporary, after, { flag: "wx", mode: 0o600 });
+    }
+    if (before === undefined) {
+      // Unlike rename, linking a new file refuses to overwrite a concurrent creation.
+      await link(temporary, path);
+    } else {
+      if (!(await lstat(path)).isFile() || !(await readFile(path)).equals(Buffer.from(before))) {
+        throw new Error(BUSY_MEMORY);
+      }
+      if (after === undefined) {
+        await rm(path);
+      } else {
+        await rename(temporary, path);
+      }
+    }
+  } finally {
+    if (after !== undefined) {
+      await rm(temporary, { force: true });
+    }
+  }
 };
 
 const slugify = (name: string): string =>
@@ -113,8 +154,7 @@ const parseSessions = (content: string): string[] => {
  * Apply one observation as a file-and-index Git transaction.
  *
  * The function starts from a clean dedicated repository. If Git cannot commit,
- * it restores both files before returning the error so successful calls are the
- * only calls visible in memory history.
+ * it restores its own edits without resetting anyone else's staging.
  */
 export const observeMemory = async (
   memoryDirectory: string,
@@ -182,13 +222,10 @@ export const observeMemory = async (
       throw error;
     }
   }
-  await mkdir(targetDirectory, { recursive: true });
   if (!(await pathExists(join(root, ".git")))) {
     await git(root, ["init", "--initial-branch=prime"]);
   }
-  if (await git(root, ["status", "--porcelain"])) {
-    throw new Error("Memory repository has uncommitted changes");
-  }
+  await requireCleanMemory(root);
 
   const existed = await pathExists(target);
   if (existed && !input.replace) {
@@ -228,44 +265,93 @@ export const observeMemory = async (
   }
   const index = `${indexLines.join("\n")}\n`;
 
+  // Hold Git's normal index lock across the final clean check and commit. Stage
+  // in that lock file so a failed transaction can discard just its own index.
+  const gitIndex = (await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"])).trimEnd();
+  const lockedIndex = `${gitIndex}.lock`;
   try {
-    await writeAtomically(target, entry);
-    await writeAtomically(indexPath, index);
-    await git(root, ["add", "--", relativePath, "MEMORY.md"]);
+    await writeFile(lockedIndex, "", { flag: "wx", mode: 0o600 });
+  } catch {
+    throw new Error(BUSY_MEMORY);
+  }
+
+  const files = [
+    { path: target, relativePath, before: previousEntry, after: entry },
+    { path: indexPath, relativePath: "MEMORY.md", before: previousIndex, after: index },
+  ];
+  const written: typeof files = [];
+  try {
+    await requireCleanMemory(root);
+    if (await pathExists(gitIndex)) {
+      await copyFile(gitIndex, lockedIndex);
+    } else {
+      await git(root, ["read-tree", "--empty"], lockedIndex);
+    }
+    await mkdir(targetDirectory, { recursive: true });
+    for (const file of files) {
+      await updateFile(file.path, file.before, file.after);
+      written.push(file);
+    }
+    const paths = files.map((file) => file.relativePath);
+    await git(root, ["add", "--", ...paths], lockedIndex);
+    await requireCleanMemory(root, lockedIndex, paths);
+    // A non-Git editor can still change either file while we stage it.
+    for (const file of files) {
+      const blob = await git(
+        root,
+        ["cat-file", "blob", `:${file.relativePath}`],
+        lockedIndex,
+        Buffer.byteLength(file.after),
+      );
+      if (blob !== file.after) {
+        throw new Error(BUSY_MEMORY);
+      }
+    }
     const action = existed ? "replace" : "observe";
-    await git(root, [
-      "-c",
-      `user.name=${GIT_AUTHOR_NAME}`,
-      "-c",
-      `user.email=${GIT_AUTHOR_EMAIL}`,
-      "commit",
-      "--allow-empty",
-      "-m",
-      `memory(${input.metadata.type}): ${action} ${slugify(name).replaceAll("-", " ")}`,
-    ]);
+    await git(
+      root,
+      [
+        "-c",
+        `user.name=${GIT_AUTHOR_NAME}`,
+        "-c",
+        `user.email=${GIT_AUTHOR_EMAIL}`,
+        "commit",
+        "--allow-empty",
+        "-m",
+        `memory(${input.metadata.type}): ${action} ${slugify(name).replaceAll("-", " ")}`,
+      ],
+      lockedIndex,
+    );
   } catch (error) {
-    if (previousEntry === undefined) {
-      await rm(target, { force: true });
-    } else {
-      await writeAtomically(target, previousEntry);
+    const restored = await Promise.allSettled(written.map(({ path, before, after }) => updateFile(path, after, before)));
+    try {
+      await rm(lockedIndex, { force: true });
+    } catch {
+      throw new Error(BUSY_MEMORY);
     }
-    if (previousIndex === undefined) {
-      await rm(indexPath, { force: true });
-    } else {
-      await writeAtomically(indexPath, previousIndex);
+    if (error instanceof MemoryRepositoryError && restored.every((result) => result.status === "fulfilled")) {
+      throw error;
     }
-    if (await git(root, ["rev-parse", "--verify", "HEAD"], true)) {
-      await git(root, ["reset", "--mixed", "HEAD"], true);
-    } else {
-      await git(root, ["rm", "--cached", "--ignore-unmatch", "--", relativePath, "MEMORY.md"], true);
+    throw new Error(BUSY_MEMORY);
+  }
+  // Once commit succeeds, don't roll back or suggest a blind retry.
+  let commit: string;
+  try {
+    try {
+      commit = (await git(root, ["rev-parse", "HEAD"])).trim();
+    } finally {
+      await rename(lockedIndex, gitIndex);
     }
-    throw error;
+  } catch {
+    throw new Error(
+      "Observation committed, but Git finalization failed. Ask the user to inspect local history and status privately before retrying.",
+    );
   }
 
   return {
     action: existed ? "replaced" : "created",
     path: relativePath,
-    commit: await git(root, ["rev-parse", "HEAD"]),
+    commit,
     sessions,
   };
 };
@@ -286,6 +372,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: TOOL_NAME,
     label: "Observe",
+    executionMode: "sequential",
     description: TOOL_DESCRIPTION,
     parameters: {
       type: "object",

@@ -70,7 +70,15 @@ memory(feedback): replace review complete diffs
 
 A valid replacement creates a commit even when its resulting files are unchanged. This keeps one history record per successful operation.
 
-The memory repository must be clean before `observe` runs. This prevents an automatic observation from absorbing unrelated manual edits. If writing or committing fails, the extension restores the entry and index to their previous state.
+The memory repository must be clean before `observe` runs. Staged, unstaged and non-ignored untracked changes block the call, even with `replace: true` or `status.showUntrackedFiles=no`. A dirty refusal creates no topic directory, files or commit.
+
+### Recovering an unsaved observation
+
+1. Tell the user the observation was **not saved**. Do not repeat the lesson, file names, status output or diffs. The original tool call in this Pi session is the retry source; there is no queue, fallback file or automatic retry. Keep the session available.
+2. Ask the user to run `git status --short --untracked-files=normal` privately in the configured memory directory (`PI_MEMORY_DIR` or the default above), wait for other writers to finish and resolve their own edits. Do not stage, commit, stash, discard changes or remove locks on their behalf.
+3. Once the user confirms the repository is clean, retry the original `observe` call in that session. If an entry now exists, check the intended change rather than forcing `replace`. Only report success after a confirmed commit.
+
+Pi runs `observe` sequentially. The extension also uses Git's index lock to exclude other Git writers, rechecks cleanliness and verifies the staged topic and index. A failed commit discards its temporary staging and only rolls back files still containing the bytes written by that call. If another editor changed a file, the edits remain for manual review. If Git reported a successful commit but finalization failed, inspect local history before retrying.
 
 Inspect the history with ordinary Git commands:
 
