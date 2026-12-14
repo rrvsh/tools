@@ -35,9 +35,13 @@ Run `mpc update` after moving, adding or retagging files. MPD also watches for o
 
 ## Opening rmpc
 
-On Nemesis, press `Alt+Ctrl+3` or choose **Open library** from the Quickshell music card. Both launch rmpc in a dedicated, centered floating Ghostty window sized to the current monitor. The fixed `nemesis-rmpc` window title lets Hyprland identify that browser without changing normal Ghostty windows.
+Run `open-music-library` on any graphical host to launch rmpc in a dedicated Ghostty window. The fixed `rmpc` title lets each configured window manager identify that surface without changing normal Ghostty windows.
 
-On any graphical host, run rmpc in the current terminal with:
+- On Nemesis, `Alt+Ctrl+3` and the Quickshell **Open library** action launch the window; Hyprland floats, centers and sizes it to the current monitor.
+- On Kikir, `Alt+Ctrl+3` launches the window and AeroSpace keeps it floating. AeroSpace has no window-centering command, so Ghostty and macOS control its initial position and size.
+- Alpha does not run AeroSpace or another declarative window manager. Its Ghostty windows are natively floating, but no global `Alt+Ctrl+3` binding or forced centering is configured.
+
+To use rmpc in the current terminal instead, run:
 
 ```bash
 rmpc
