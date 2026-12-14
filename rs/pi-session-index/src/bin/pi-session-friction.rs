@@ -417,14 +417,17 @@ mod tests {
     }
 
     fn fixture() -> (PathBuf, PathBuf, String) {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let home = env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("pi-friction-{nonce}"));
+        let temp = env::temp_dir().canonicalize().unwrap();
+        // Parallel tests can read the same timestamp on Darwin. Reserve each home atomically.
+        let mut nonce = 0;
+        let home = loop {
+            let path = temp.join(format!("pi-friction-{}-{nonce}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => nonce += 1,
+                Err(e) => panic!("create fixture home: {e}"),
+            }
+        };
         let group = home
             .join(".pi/agent/sessions")
             .join(workspace(home.to_str().unwrap()));
