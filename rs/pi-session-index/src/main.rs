@@ -530,9 +530,16 @@ fn load_cache(connection: &Connection) -> Result<HashMap<String, (Candidate, Ses
         )?;
     let rows = statement.query_map([], |row| {
         let path: String = row.get(0)?;
+        let stored_size: i64 = row.get(1)?;
         let candidate = Candidate {
             path: PathBuf::from(&path),
-            size: row.get(1)?,
+            size: stored_size.try_into().map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Integer,
+                    Box::new(error),
+                )
+            })?,
             mtime_ns: row.get(2)?,
             file_id: row.get(3)?,
             ctime_ns: row.get(4)?,
@@ -582,9 +589,10 @@ fn write_cache(
             let Some(info) = info else {
                 continue;
             };
+            let stored_size = i64::try_from(candidate.size).context("session file is too large")?;
             statement.execute(params![
                 candidate.path.to_string_lossy(),
-                candidate.size,
+                stored_size,
                 candidate.mtime_ns,
                 candidate.file_id,
                 candidate.ctime_ns,
