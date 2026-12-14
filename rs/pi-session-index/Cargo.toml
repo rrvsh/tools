@@ -2,6 +2,7 @@
 name = "pi-session-index"
 version = "0.1.0"
 edition = "2024"
+default-run = "pi-session-index"
 description = "Fast local metadata index for Pi JSONL sessions"
 license = "MIT"
 repository = "https://github.com/rrvsh/tools"
@@ -15,5 +16,6 @@ blake3 = "1.8"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 rayon = "1.12"
 rusqlite = { version = "0.44", features = ["bundled"] }
+rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

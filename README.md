@@ -11,6 +11,14 @@ these are the tools i currently use :3
 - `kikir` uses UID `502` for `rafiq` and shares `~/Agents` through Syncthing at `100.109.192.110:22000`.
 - Development hosts sync only Pi's `~/.pi/agent/sessions` state. Before moving a session to another machine, wait for the `pi-sessions` folder to finish syncing on both machines. Then start Pi in the equivalent local project before using `/resume`, and never continue the same session concurrently on multiple machines.
 
+### Pi session friction
+
+Run `nix develop .#ci-rust -c cargo run --quiet --locked --manifest-path rs/Cargo.toml --bin pi-session-friction` from this checkout. The command reads the default local Pi session folder directly, without the resume index or a cache. It prints JSON counts only. Unrecognized tools share the `other` bucket.
+
+- `errors` counts top-level `toolResult` messages with `isError: true`. `sessions_with_errors` counts affected files per tool. `consecutive_errors` counts failures immediately following a failure of the same built-in tool in result order, reset by user messages and file boundaries. This is not proof of a retry. Pi does not record a standard top-level tool duration.
+- Both file modification and entry time must be within the last seven days. Only matching home-directory workspaces and session headers qualify. Symlinks, Windows/guest paths, forks and sync-conflict copies are excluded. Synced sessions with an identical home path cannot be distinguished by host.
+- The scan checks up to 16,384 directory entries and the 64 newest candidate files, skipping files over 16 MiB and lines over 512 KiB. Check `inventory_limited`, `skipped_files` and `skipped_lines` before interpreting counts.
+
 ### to kill Hyprland from an SSH session
 
 pkill .Hyprland-wrapp
