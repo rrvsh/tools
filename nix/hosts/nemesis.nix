@@ -89,6 +89,7 @@ in
           # Reclaim build memory before the kernel starts killing the graphical session.
           MemoryHigh = "14G";
           MemoryMax = "18G";
+          OOMPolicy = "continue";
         };
         zramSwap = {
           enable = true;
