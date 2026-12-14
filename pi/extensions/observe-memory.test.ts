@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -225,24 +225,139 @@ test("refuses malformed generated frontmatter instead of replacing it", async ()
   );
 });
 
-test("refuses a dirty memory repository", async () => {
+test("masks raw session data in malformed JSON errors", async () => {
+  const directory = await temporaryMemory();
+  const first = await observeMemory(directory, observation, "session-one");
+  const entry = join(directory, first.path);
+  await writeFile(entry, (await readFile(entry, "utf8")).replace('["session-one"]', "[private-session]"));
+  await git(directory, "add", first.path);
+  await git(directory, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "bad sessions");
+
+  await assert.rejects(observeMemory(directory, { ...observation, replace: true }, "session-two"), {
+    message: "Existing memory frontmatter has an invalid sessions list",
+  });
+});
+
+for (const state of ["staged", "unstaged", "untracked"]) {
+  test(`refuses ${state} changes with private recovery guidance and no writes`, async () => {
+    const directory = await temporaryMemory();
+    const first = await observeMemory(directory, observation, "session-one");
+    await git(directory, "config", "status.showUntrackedFiles", "no");
+    const dirtyPath = state === "untracked" ? "private-name\nprivate-command.md" : first.path;
+    await writeFile(join(directory, dirtyPath), "private manual content\n");
+    if (state === "staged") {
+      await git(directory, "add", "--", dirtyPath);
+    }
+    const before = await readdir(directory);
+    const staging = await readFile(join(directory, ".git", "index"));
+    const index = await readFile(join(directory, "MEMORY.md"));
+    const input = {
+      ...observation,
+      path: "private-folder",
+      name: "private lesson",
+      description: "private description",
+      content: "private body",
+      replace: true,
+    };
+
+    await assert.rejects(observeMemory(directory, input, "private-session"), (error: Error) => {
+      assert.match(error.message, /uncommitted changes.*not saved/);
+      assert.match(error.message, /Nothing is queued.*keep this session available/);
+      assert.match(error.message, /git status.*privately/);
+      assert.match(error.message, /clean.*retry the original observe call from this session/);
+      assert.doesNotMatch(error.message, /private[- ]|review-complete-diffs|git (add|commit|reset|stash|clean)/);
+      assert.ok(!error.message.includes(directory));
+      return true;
+    });
+    assert.deepEqual(await readdir(directory), before);
+    assert.deepEqual(await readFile(join(directory, ".git", "index")), staging);
+    assert.deepEqual(await readFile(join(directory, "MEMORY.md")), index);
+    assert.equal(await readFile(join(directory, dirtyPath), "utf8"), "private manual content\n");
+    assert.equal(await git(directory, "rev-parse", "HEAD"), first.commit);
+
+    if (state === "untracked") {
+      await rm(join(directory, dirtyPath));
+      const retry = await observeMemory(directory, input, "private-session");
+      assert.equal(retry.action, "created");
+      assert.equal(await git(directory, "rev-list", "--count", "HEAD"), "2");
+    }
+  });
+}
+
+test("competing observes cannot overwrite a new topic or roll back the winner", async () => {
   const directory = await temporaryMemory();
   await observeMemory(directory, observation, "session-one");
-  await writeFile(join(directory, "uncommitted.md"), "dirty\n", "utf8");
+  const results = await Promise.allSettled(
+    ["first", "second"].map((content) =>
+      observeMemory(directory, { ...observation, name: "Concurrent", content }, content),
+    ),
+  );
+  const winners = results.filter((result) => result.status === "fulfilled");
+  assert.equal(winners.length, 1);
+  const winner = winners[0]!.value;
+  assert.equal(await git(directory, "rev-parse", "HEAD"), winner.commit);
+  assert.equal(await git(directory, "rev-list", "--count", "HEAD"), "2");
+  assert.equal(await git(directory, "status", "--porcelain"), "");
+  assert.ok((await readFile(join(directory, winner.path), "utf8")).endsWith(`\n${winner.sessions[0]}\n`));
+});
+
+test("does not take over a concurrent Git writer's lock", async () => {
+  const directory = await temporaryMemory();
+  const first = await observeMemory(directory, observation, "session-one");
+  const lock = join(directory, ".git", "index.lock");
+  await writeFile(lock, "other writer");
+
+  await assert.rejects(observeMemory(directory, { ...observation, replace: true }, "session-two"), /busy/);
+
+  assert.equal(await readFile(lock, "utf8"), "other writer");
+  assert.equal(await git(directory, "rev-parse", "HEAD"), first.commit);
+  assert.equal(await git(directory, "status", "--porcelain"), "");
+});
+
+test("refuses a concurrent edit during staging without deleting the edited new topic", async () => {
+  const directory = await temporaryMemory();
+  const first = await observeMemory(directory, observation, "session-one");
+  const previousIndex = await readFile(join(directory, "MEMORY.md"));
+  const hook = join(directory, ".git", "hooks", "post-index-change");
+  await writeFile(hook, "#!/bin/sh\nprintf 'manual edit' > feedback/new-topic.md\n", { mode: 0o755 });
 
   await assert.rejects(
-    observeMemory(
-      directory,
-      {
-        name: "Another entry",
-        description: "Another description",
-        metadata: { type: "project" },
-        content: "Another body",
-      },
-      "session-two",
-    ),
-    /uncommitted changes/,
+    observeMemory(directory, { ...observation, name: "New topic" }, "session-two"),
+    /changed during observe/,
   );
+
+  assert.equal(await readFile(join(directory, "feedback/new-topic.md"), "utf8"), "manual edit");
+  assert.deepEqual(await readFile(join(directory, "MEMORY.md")), previousIndex);
+  assert.equal(await git(directory, "rev-parse", "HEAD"), first.commit);
+  assert.equal(await git(directory, "diff", "--cached"), "");
+});
+
+test("preserves concurrent edits during a failed commit and hides hook output", async () => {
+  const directory = await temporaryMemory();
+  const first = await observeMemory(directory, observation, "session-one");
+  const hook = join(directory, ".git", "hooks", "pre-commit");
+  await writeFile(hook, `#!/bin/sh
+printf 'manual topic' > ${first.path}
+printf 'manual index' > MEMORY.md
+printf 'private diagnostic' >&2
+exit 1
+`);
+  await chmod(hook, 0o755);
+
+  await assert.rejects(
+    observeMemory(directory, { ...observation, replace: true }, "session-two"),
+    (error: Error) => {
+      assert.match(error.message, /changed during observe/);
+      assert.doesNotMatch(error.message, /private diagnostic|manual|review complete diffs/);
+      return true;
+    },
+  );
+
+  assert.equal(await readFile(join(directory, first.path), "utf8"), "manual topic");
+  assert.equal(await readFile(join(directory, "MEMORY.md"), "utf8"), "manual index");
+  assert.equal(await git(directory, "rev-parse", "HEAD"), first.commit);
+  assert.equal(await git(directory, "diff", "--cached"), "");
+  await assert.rejects(observeMemory(directory, observation, "session-two"), /uncommitted changes/);
 });
 
 test("rolls files and staging back when a Git commit fails", async () => {
@@ -251,7 +366,7 @@ test("rolls files and staging back when a Git commit fails", async () => {
   const indexBefore = await readFile(join(directory, "MEMORY.md"), "utf8");
   const headBefore = await git(directory, "rev-parse", "HEAD");
   const hook = join(directory, ".git", "hooks", "pre-commit");
-  await writeFile(hook, "#!/bin/sh\nexit 1\n", "utf8");
+  await writeFile(hook, "#!/bin/sh\necho 'private diagnostic' >&2\nexit 1\n", "utf8");
   await chmod(hook, 0o755);
 
   await assert.rejects(
@@ -265,6 +380,11 @@ test("rolls files and staging back when a Git commit fails", async () => {
       },
       "session-two",
     ),
+    (error: Error) => {
+      assert.match(error.message, /Git operation failed/);
+      assert.doesNotMatch(error.message, /private diagnostic|commit failure/);
+      return true;
+    },
   );
 
   assert.equal(await readFile(join(directory, "MEMORY.md"), "utf8"), indexBefore);
@@ -273,10 +393,55 @@ test("rolls files and staging back when a Git commit fails", async () => {
   assert.equal(await git(directory, "status", "--porcelain"), "");
 });
 
+test("does not roll back or unlink a replaced lock on a failed commit", async () => {
+  const directory = await temporaryMemory();
+  const first = await observeMemory(directory, observation, "session-one");
+  const hook = join(directory, ".git", "hooks", "pre-commit");
+  await writeFile(hook, "#!/bin/sh\nprintf peer > .git/peer\nmv .git/peer .git/index.lock\nexit 1\n", { mode: 0o755 });
+
+  await assert.rejects(observeMemory(directory, { ...observation, replace: true }, "session-two"), /outcome uncertain/);
+  assert.equal(await git(directory, "rev-parse", "HEAD"), first.commit);
+  assert.equal(await readFile(join(directory, ".git", "index.lock"), "utf8"), "peer");
+  assert.match(await readFile(join(directory, first.path), "utf8"), /session-two/);
+});
+
+for (const [scenario, command] of [
+  ["Git is interrupted after updating HEAD", 'kill -TERM "$PPID"'],
+  ["a peer replaces the index", "printf peer > peer.md\nGIT_INDEX_FILE=.git/peer git add peer.md\nmv .git/peer .git/index"],
+  ["a peer replaces the lock", "cp .git/index .git/peer\nmv .git/peer .git/index.lock"],
+] as const) {
+  test(`leaves files and lock for private review when ${scenario}`, async () => {
+    const directory = await temporaryMemory();
+    await observeMemory(directory, observation, "session-one");
+    const index = join(directory, ".git", "index");
+    const previous = await readFile(index);
+    const hook = join(directory, ".git", "hooks", "post-commit");
+    await writeFile(hook, `#!/bin/sh\nset -e\n${command}\n`, { mode: 0o755 });
+
+    await assert.rejects(observeMemory(directory, { ...observation, name: "Private topic" }, "session-two"), (error: Error) => {
+      assert.match(error.message, /outcome uncertain.*history.*lock privately/);
+      assert.doesNotMatch(error.message, /retry|not saved|save failed|private topic|peer\.md/i);
+      return true;
+    });
+
+    assert.equal(await git(directory, "rev-list", "--count", "HEAD"), "2");
+    for (const path of ["MEMORY.md", "feedback/private-topic.md"]) {
+      assert.equal((await readFile(join(directory, path), "utf8")).trim(), await git(directory, "show", `HEAD:${path}`));
+    }
+    const lock = await readFile(`${index}.lock`);
+    if (scenario === "a peer replaces the lock") assert.deepEqual(lock, previous);
+    if (scenario === "a peer replaces the index") {
+      assert.equal(await git(directory, "show", ":peer.md"), "peer");
+    } else {
+      assert.deepEqual(await readFile(index), previous);
+    }
+  });
+}
+
 test("preserves unrelated index content and does not truncate long indexes", async () => {
   const directory = await temporaryMemory();
   await observeMemory(directory, observation, "session-one");
-  const longLine = `- External notes ${"x".repeat(30_000)}\n`;
+  const longLine = `- External notes ${"x".repeat(1_100_000)}\n`;
   await writeFile(join(directory, "MEMORY.md"), `# Memory Index\n\n${longLine}`, "utf8");
   await git(directory, "add", "MEMORY.md");
   await git(directory, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "customize index");
@@ -293,7 +458,7 @@ test("preserves unrelated index content and does not truncate long indexes", asy
   );
 
   const index = await readFile(join(directory, "MEMORY.md"), "utf8");
-  assert.ok(index.length > 30_000);
+  assert.ok(index.length > 1_100_000);
   assert.ok(index.includes(longLine.trimEnd()));
   assert.match(index, /long-index-entry\.md/);
 });
@@ -318,11 +483,11 @@ test("injects current memory guidance and rereads the complete index", async () 
 });
 
 test("registers only the observe tool and memory prompt hook", () => {
-  const tools: Array<{ name: string }> = [];
+  const tools: Array<{ name: string; executionMode: string }> = [];
   const events: string[] = [];
 
   observeMemoryExtension({
-    registerTool: (tool: { name: string }) => tools.push(tool),
+    registerTool: (tool: { name: string; executionMode: string }) => tools.push(tool),
     on: (event: string) => {
       events.push(event);
       return () => undefined;
@@ -330,5 +495,6 @@ test("registers only the observe tool and memory prompt hook", () => {
   } as never);
 
   assert.deepEqual(tools.map((tool) => tool.name), ["observe"]);
+  assert.equal(tools[0]?.executionMode, "sequential");
   assert.deepEqual(events, ["before_agent_start"]);
 });

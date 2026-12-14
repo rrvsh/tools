@@ -70,7 +70,19 @@ memory(feedback): replace review complete diffs
 
 A valid replacement creates a commit even when its resulting files are unchanged. This keeps one history record per successful operation.
 
-The memory repository must be clean before `observe` runs. This prevents an automatic observation from absorbing unrelated manual edits. If writing or committing fails, the extension restores the entry and index to their previous state.
+The memory repository must be clean before `observe` runs. Staged, unstaged and non-ignored untracked changes block the call, even with `replace: true` or `status.showUntrackedFiles=no`. A dirty refusal creates no topic directory, files or commit.
+
+### Recovering an unsaved observation
+
+If the tool reports an **uncertain outcome**, the commit may already exist. Do not retry, remove locks or report a failed save. Ask the user to inspect local history, status and any remaining lock privately. The steps below apply only to a confirmed unsaved observation.
+
+1. Tell the user the observation was **not saved**. Do not repeat the lesson, file names, status output or diffs. The original tool call in this Pi session is the retry source; there is no queue, fallback file or automatic retry. Keep the session available.
+2. Ask the user to run `git status --short --untracked-files=normal` privately in the configured memory directory (`PI_MEMORY_DIR` or the default above), wait for other writers to finish and resolve their own edits. Do not stage, commit, stash, discard changes or remove locks on their behalf.
+3. Once the user confirms the repository is clean, retry the original `observe` call in that session. If an entry now exists, check the intended change rather than forcing `replace`. Only report success after a confirmed commit.
+
+Pi runs `observe` sequentially. Git's index lock excludes cooperating local index writers, not Syncthing or writers on another host. Let sync settle and use one writer at a time. The extension checks the staged topic and index, then verifies the commit's parent, tree and both indexes before publishing. These checks cannot make file synchronization atomic. Use only trusted hooks that do not change staging.
+
+On a confirmed commit failure, the extension discards its temporary staging and only rolls back files still containing the bytes it wrote. If Git may have updated HEAD or the index changed unexpectedly, it leaves the files and any remaining lock for private review.
 
 Inspect the history with ordinary Git commands:
 
