@@ -40,17 +40,22 @@ assert_equal (string join \n 'argc=<1>' 'arg=<--help>' | string collect) "$optio
 set -l marker "$stub_directory/injected"
 set -l semicolon_argument "; touch $marker"
 set -l metacharacter_argument "\$HOME * ? [x] | & > $marker"
+set -l command_substitution_argument "\$(touch $marker)"
 set -l expected (string join \n \
-  'argc=<4>' \
+  'argc=<6>' \
   'arg=<two words>' \
   "arg=<it's preserved>" \
   "arg=<$semicolon_argument>" \
-  "arg=<$metacharacter_argument>" | string collect)
+  "arg=<$metacharacter_argument>" \
+  "arg=<$command_substitution_argument>" \
+  'arg=<>' | string collect)
 set -l actual (run_serialized "$serializer" "$stub_directory" \
   'two words' \
   "it's preserved" \
   "$semicolon_argument" \
-  "$metacharacter_argument" | string collect)
+  "$metacharacter_argument" \
+  "$command_substitution_argument" \
+  '' | string collect)
 assert_equal "$expected" "$actual" 'remote Fish parsing preserves argument boundaries and metacharacters'
 
 if test -e "$marker"
