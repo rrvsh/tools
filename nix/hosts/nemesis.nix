@@ -80,6 +80,21 @@ in
           }
         ];
         hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
+        # Keep parallel Nix builds from exhausting memory while the 8 GiB Windows VM is running.
+        nix.settings = {
+          cores = lib.mkForce 8;
+          max-jobs = lib.mkForce 8;
+        };
+        systemd.services.nix-daemon.serviceConfig = {
+          # Reclaim build memory before the kernel starts killing the graphical session.
+          MemoryHigh = "14G";
+          MemoryMax = "18G";
+        };
+        zramSwap = {
+          enable = true;
+          memoryPercent = 50;
+          priority = 100;
+        };
         boot = {
           initrd.availableKernelModules = [
             "nvme"
