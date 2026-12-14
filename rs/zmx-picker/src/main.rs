@@ -157,6 +157,10 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             }
             _ => {}
         },
+        Mode::TargetLost => match key.code {
+            KeyCode::Enter | KeyCode::Esc => app.cancel_mode(),
+            _ => {}
+        },
         Mode::New | Mode::Rename => match key.code {
             KeyCode::Enter => return app.submit(),
             KeyCode::Esc => app.cancel_mode(),
