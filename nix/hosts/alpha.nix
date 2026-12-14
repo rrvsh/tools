@@ -3,7 +3,7 @@ let
   cfg = config.flake;
 in
 {
-  config.flake.hosts.darwin.alpha = {
+  config.flake.machines.hosts.darwin.alpha = {
     hostPlatform = "aarch64-darwin";
     primaryUser = primaryUsers.rafiq;
     profiles = [

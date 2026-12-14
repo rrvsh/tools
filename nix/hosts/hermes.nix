@@ -3,7 +3,7 @@ let
   cfg = config.flake;
 in
 {
-  config.flake.hosts.nixos.hermes = {
+  config.flake.machines.hosts.nixos.hermes = {
     hostPlatform = "x86_64-linux";
     primaryUser = primaryUsers.rafiq;
     modules = [ cfg.modules.nixos.user-config ];

@@ -8,7 +8,7 @@ let
   cfg = config.flake;
 in
 {
-  config.flake.hosts.nixos.orichalcum = {
+  config.flake.machines.hosts.nixos.orichalcum = {
     hostPlatform = "x86_64-linux";
     primaryUser = primaryUsers.rafiq;
     modules = [ cfg.modules.nixos.user-config ];

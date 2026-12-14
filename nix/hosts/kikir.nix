@@ -8,7 +8,7 @@ let
   cfg = config.flake;
 in
 {
-  config.flake.hosts.darwin.kikir = {
+  config.flake.machines.hosts.darwin.kikir = {
     hostPlatform = "aarch64-darwin";
     primaryUser = primaryUsers.rafiq;
     profiles = [
@@ -93,7 +93,7 @@ in
       )
     ];
   };
-  config.flake.hosts.nixos.kikir = {
+  config.flake.machines.guests.nixos.kikir = {
     hostPlatform = "aarch64-linux";
     primaryUser = primaryUsers.rafiq;
     profiles = [
