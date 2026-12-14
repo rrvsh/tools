@@ -570,27 +570,22 @@ fn write_cache(
         .collect();
     let transaction = connection.transaction()?;
     {
-        let mut statement = transaction.prepare(
+        let mut insert = transaction.prepare(
             "INSERT INTO sessions
              (path, size, mtime_ns, file_id, ctime_ns, prefix_hash, tail_hash, info_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(path) DO UPDATE SET
-               size = excluded.size,
-               mtime_ns = excluded.mtime_ns,
-               file_id = excluded.file_id,
-               ctime_ns = excluded.ctime_ns,
-               prefix_hash = excluded.prefix_hash,
-               tail_hash = excluded.tail_hash,
-               info_json = excluded.info_json
-             WHERE excluded.mtime_ns > sessions.mtime_ns
-                OR (excluded.mtime_ns = sessions.mtime_ns AND excluded.ctime_ns >= sessions.ctime_ns)",
+             ON CONFLICT(path) DO NOTHING",
+        )?;
+        let mut update = transaction.prepare(
+            "UPDATE sessions SET size = ?2, mtime_ns = ?3, file_id = ?4, ctime_ns = ?5,
+             prefix_hash = ?6, tail_hash = ?7, info_json = ?8 WHERE path = ?1",
         )?;
         for (candidate, info) in parsed {
             let Some(info) = info else {
                 continue;
             };
             let stored_size = i64::try_from(candidate.size).context("session file is too large")?;
-            statement.execute(params![
+            let values = params![
                 candidate.path.to_string_lossy(),
                 stored_size,
                 candidate.mtime_ns,
@@ -599,7 +594,15 @@ fn write_cache(
                 candidate.prefix_hash,
                 candidate.tail_hash,
                 serde_json::to_string(info)?,
-            ])?;
+            ];
+            // Sync can move mtime backwards. Under the SQLite write lock, only let
+            // a scan matching the file still on disk replace an existing row.
+            if insert.execute(values)? == 0
+                && fingerprint_candidate(candidate.path.clone())?
+                    .is_some_and(|current| candidate_matches(candidate, &current))
+            {
+                update.execute(values)?;
+            }
         }
     }
     {
@@ -813,6 +816,47 @@ mod tests {
         let truncated = fingerprint_candidate(path).unwrap().unwrap();
         assert!(!candidate_matches(&appended, &truncated));
 
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cache_reuses_backdated_replacement_even_after_a_stale_write() {
+        let directory = temporary_directory("backdated-replacement");
+        let path = directory.join("session.jsonl");
+        fs::write(&path, r#"{"type":"session","id":"original"}"#).unwrap();
+        let original = fingerprint_candidate(path.clone()).unwrap().unwrap();
+        let original_row = (original.clone(), parse_session(&original).unwrap());
+        let mut connection = open_cache(&directory.join("index.sqlite3")).unwrap();
+        write_cache(
+            &mut connection,
+            std::slice::from_ref(&original),
+            std::slice::from_ref(&original_row),
+        )
+        .unwrap();
+
+        let replacement = directory.join("replacement");
+        let mut file = File::create(&replacement).unwrap();
+        writeln!(file, r#"{{"type":"session","id":"replacement"}}"#).unwrap();
+        file.set_modified(UNIX_EPOCH).unwrap();
+        drop(file);
+        fs::rename(replacement, &path).unwrap();
+        let current = fingerprint_candidate(path.clone()).unwrap().unwrap();
+        assert!(current.mtime_ns < original.mtime_ns);
+        write_cache(
+            &mut connection,
+            std::slice::from_ref(&current),
+            &[(current.clone(), parse_session(&current).unwrap())],
+        )
+        .unwrap();
+
+        // A scan started before the rename can finish after the replacement was cached.
+        write_cache(&mut connection, &[original], &[original_row]).unwrap();
+        let cached = load_cache(&connection).unwrap();
+        let (candidate, info) = &cached[path.to_str().unwrap()];
+        assert!(candidate_matches(&current, candidate));
+        assert_eq!(info.id, "replacement");
+
+        drop(connection);
         fs::remove_dir_all(directory).unwrap();
     }
 
