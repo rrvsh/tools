@@ -36,7 +36,7 @@
         src = projectRoot + /apps/life-events/android;
         nativeBuildInputs = [
           androidSdk
-          pkgs.gradle
+          pkgs.gradle_9
           pkgs.jdk17
         ];
         ANDROID_HOME = "${androidSdk}/libexec/android-sdk";
@@ -96,7 +96,7 @@
         packages = [
           androidSdk
           pkgs.android-tools
-          pkgs.gradle
+          pkgs.gradle_9
           pkgs.jdk17
           pkgs.python3
           pkgs.sops
