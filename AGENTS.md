@@ -89,6 +89,10 @@ Treat each review comment as an example of a possible general rule. Address the 
 
 Add concise comments for non-obvious behavior, scoped overrides, and safety boundaries. Explain why the behavior exists rather than restating the code.
 
+### Visual interfaces
+
+Use the established Nemesis terminal chrome for first-party graphical interfaces unless another direction is approved: Cozette text, black and `#181818` surfaces, warm-white text, burnished-gold actions, square geometry, and plain text controls. Avoid pills, rounded cards, borders, shadows, gradients, and fades. Preserve accessibility and functional semantic colour.
+
 ## Nix config organization
 
 The Nix config in `nix/` is organized as hosts, profiles, and atomic modules. Hosts compose profiles and host-specific modules; profiles compose reusable capabilities; modules define one concern each.
