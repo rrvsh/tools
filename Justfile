@@ -160,6 +160,9 @@ check-rs:
 
 # uncommon tools
 
+syncthing-conflicts:
+  @cargo run --quiet --locked --offline --manifest-path rs/Cargo.toml -p syncthing-conflicts
+
 generate-age-keys:
   just _generate-age-keys-{{os()}}
 
