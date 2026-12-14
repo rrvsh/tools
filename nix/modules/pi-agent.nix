@@ -58,14 +58,23 @@ in
             (projectRoot + /patches/pi-session-index.patch)
             (projectRoot + /patches/pi-status-alignment.patch)
           ];
-          postPatch = (old.postPatch or "") + ''
-            substituteInPlace dist/modes/interactive/components/session-selector.js \
-              --replace-fail 'scope = "current";' 'scope = "all";' \
-              --replace-fail '// Start loading current sessions immediately' \
-                '// Start loading the configured scope immediately' \
-              --replace-fail 'void this.loadScope("current");' \
-                'void this.loadScope(this.scope);'
-          '';
+          postPatch =
+            (old.postPatch or "")
+            + ''
+              substituteInPlace dist/modes/interactive/components/session-selector.js \
+                --replace-fail 'scope = "current";' 'scope = "all";' \
+                --replace-fail '// Start loading current sessions immediately' \
+                  '// Start loading the configured scope immediately' \
+                --replace-fail 'void this.loadScope("current");' \
+                  'void this.loadScope(this.scope);'
+            ''
+            + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              # Pi prefers its cached fd over PATH, even when NixOS cannot load it.
+              substituteInPlace dist/utils/tools-manager.js \
+                --replace-fail 'export function getToolPath(tool) {' \
+                  'export function getToolPath(tool) {
+                  if (tool === "fd") return "${lib.getExe pkgs.fd}";'
+            '';
         });
         sessionDrainRun = pkgs.writeShellApplication {
           name = "pi-session-drain-run";
