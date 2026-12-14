@@ -14,13 +14,66 @@ in
       { lib, pkgs, ... }:
       let
         inherit (pkgs) quickshell;
+        # These values were verified against Nemesis's Philips display; avoid
+        # assigning meanings to its other undocumented vendor presets.
+        monitorPreset = pkgs.writeShellApplication {
+          name = "monitor-preset";
+          runtimeInputs = [ pkgs.ddcutil ];
+          text = ''
+            preset="''${1:-get}"
+            case "$preset" in
+              get) value="" ;;
+              standard) value=00 ;;
+              game1) value=04 ;;
+              game2) value=05 ;;
+              *) echo "unknown monitor preset: $preset" >&2; exit 2 ;;
+            esac
+
+            if [[ -n "$value" ]]; then
+              ddcutil --sn AU02529009174 --maxtries 4,10,8 setvcp dc "$value"
+            fi
+
+            output=$(ddcutil --sn AU02529009174 --maxtries 4,10,8 getvcp dc --terse)
+            case "$output" in
+              *"x00") current=standard ;;
+              *"x04") current=game1 ;;
+              *"x05") current=game2 ;;
+              *) current=unknown ;;
+            esac
+
+            if [[ "$preset" != get && "$current" != "$preset" ]]; then
+              echo "monitor preset verification failed: expected $preset, got $current" >&2
+              exit 1
+            fi
+            echo "$current"
+          '';
+        };
+        typingMinutes = pkgs.writeShellApplication {
+          name = "typing-minutes";
+          runtimeInputs = with pkgs; [
+            coreutils
+            jq
+          ];
+          text = ''
+            stats="''${XDG_DATA_HOME:-$HOME/.local/share}/keybr-tui/stats.json"
+            if [[ ! -r "$stats" ]]; then
+              echo 0
+              exit 0
+            fi
+            jq --raw-output --arg today "$(date +%F)" \
+              'if .today_date == $today then ((.today_seconds_practiced // 0) / 60 | floor) else 0 end' \
+              "$stats"
+          '';
+        };
         shellConfig = pkgs.runCommand "nemesis-shell-config" { } ''
           cp -r ${../../quickshell/nemesis-shell} "$out"
           chmod -R u+w "$out"
           substituteInPlace "$out/BarHost.qml" \
             --replace-fail "@firefox@" "${lib.getExe pkgs.firefox}" \
+            --replace-fail "@monitorPreset@" "${lib.getExe monitorPreset}" \
             --replace-fail "@mpc@" "${lib.getExe pkgs.mpc}" \
-            --replace-fail "@rebootToWindows@" "/run/current-system/sw/bin/reboot-to-windows"
+            --replace-fail "@rebootToWindows@" "/run/current-system/sw/bin/reboot-to-windows" \
+            --replace-fail "@typingMinutes@" "${lib.getExe typingMinutes}"
         '';
       in
       {

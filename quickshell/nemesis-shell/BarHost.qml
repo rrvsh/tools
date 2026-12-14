@@ -18,28 +18,55 @@ Scope {
     property bool paletteOpen: false
     property bool cursorVisible: true
     property string machineCommand: ""
+    property string monitorPreset: "unknown"
     property string musicFileName: "nothing playing"
+    property string typingMinutes: "0"
     readonly property string hostName: String(Quickshell.env("HOSTNAME") || "nemesis").split(".")[0]
     readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
     readonly property var paletteCommands: [
         {
-            label: "new ghostty window",
-            command: ["ghostty"]
+            label: "new window:",
+            text: "new window: ghostty firefox",
+            options: [
+                {
+                    label: "ghostty",
+                    command: ["ghostty"]
+                },
+                {
+                    label: "firefox",
+                    command: ["@firefox@", "--new-window", "about:blank"]
+                }
+            ]
         },
         {
-            label: "new firefox window",
-            command: ["@firefox@", "--new-window", "about:blank"]
+            label: "display:",
+            text: "display: [standard] game 1 game 2",
+            options: [
+                {
+                    label: "standard",
+                    preset: "standard"
+                },
+                {
+                    label: "game 1",
+                    preset: "game1"
+                },
+                {
+                    label: "game 2",
+                    preset: "game2"
+                }
+            ]
         },
         {
-            label: `rmpc -> ${root.musicFileName}`,
-            command: ["open-music-library"]
+            label: `${root.musicPlayer?.playbackState === MprisPlaybackState.Playing ? "now playing" : "paused"}: ${root.musicFileName}`,
+            command: ["open-music-library"],
+            togglePlayback: true
         },
         {
-            label: "typing room",
+            label: `typing room: ${root.typingMinutes} mins today`,
             command: ["open-typing-room"]
         },
         {
-            label: "reboot to windows 11",
+            label: "reboot to: windows 11",
             command: ["@rebootToWindows@"],
             destructive: true
         }
@@ -47,14 +74,23 @@ Scope {
     readonly property string longestPaletteLabel: {
         let longest = "";
         for (const entry of root.paletteCommands) {
-            if (entry.label.length > longest.length)
-                longest = entry.label;
+            const text = entry.text ?? entry.label;
+            if (text.length > longest.length)
+                longest = text;
         }
         return longest;
     }
 
     function setPaletteOpen(open) {
         paletteOpen = open;
+        if (open) {
+            if (!monitorPresetProcess.running) {
+                monitorPresetProcess.command = ["@monitorPreset@", "get"];
+                monitorPresetProcess.running = true;
+            }
+            if (!typingMinutesProcess.running)
+                typingMinutesProcess.running = true;
+        }
     }
 
     function runPaletteCommand(entry) {
@@ -64,6 +100,19 @@ Scope {
             commandResetTimer.restart();
         const command = entry.command;
         Qt.callLater(() => Quickshell.execDetached(command));
+    }
+
+    function runPaletteOption(option) {
+        if (option.preset === undefined) {
+            root.runPaletteCommand(option);
+            return;
+        }
+
+        root.machineCommand = `display: ${option.label}`;
+        root.setPaletteOpen(false);
+        commandResetTimer.restart();
+        monitorPresetProcess.command = ["@monitorPreset@", option.preset];
+        monitorPresetProcess.running = true;
     }
 
     function updateMusicFileName(value) {
@@ -85,6 +134,28 @@ Scope {
         running: true
         stdout: StdioCollector {
             onStreamFinished: root.updateMusicFileName(text)
+        }
+    }
+
+    Process {
+        id: monitorPresetProcess
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const preset = text.trim();
+                if (["standard", "game1", "game2"].includes(preset))
+                    root.monitorPreset = preset;
+            }
+        }
+    }
+
+    Process {
+        id: typingMinutesProcess
+
+        command: ["@typingMinutes@"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: root.typingMinutes = text.trim() || "0"
         }
     }
 
@@ -185,7 +256,11 @@ Scope {
         Text {
             id: currentTime
 
-            anchors.centerIn: parent
+            anchors {
+                verticalCenter: parent.verticalCenter
+                right: parent.right
+                rightMargin: 8
+            }
             text: Qt.formatDateTime(clock.date, "HH:mm")
             color: "#d8d4ca"
             font.family: "Cozette1x"
@@ -241,11 +316,9 @@ Scope {
                 MouseArea {
                     id: cursorMouse
 
-                    anchors {
-                        verticalCenter: parent.verticalCenter
-                        horizontalCenter: parent.horizontalCenter
-                    }
-                    width: parent.width + 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: -machinePromptHost.width - 8
+                    width: machinePromptHost.width + commandPalette.entryWidth - 4
                     height: chromeWindow.height
                     acceptedButtons: Qt.NoButton
                     hoverEnabled: true
@@ -318,6 +391,7 @@ Scope {
                                     left: parent.left
                                     leftMargin: 12
                                 }
+                                visible: parent.modelData.options === undefined
                                 text: parent.modelData.label
                                 color: commandMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
                                 font.family: "Cozette1x"
@@ -326,13 +400,70 @@ Scope {
                                 font.weight: Font.Normal
                             }
 
+                            Row {
+                                anchors {
+                                    verticalCenter: parent.verticalCenter
+                                    left: parent.left
+                                    leftMargin: 12
+                                }
+                                visible: parent.modelData.options !== undefined
+                                spacing: 4
+
+                                Text {
+                                    text: parent.parent.modelData.label
+                                    color: "#d8d4ca"
+                                    font.family: "Cozette1x"
+                                    renderType: Text.NativeRendering
+                                    font.pixelSize: 12
+                                    font.weight: Font.Normal
+                                }
+
+                                Repeater {
+                                    model: parent.parent.modelData.options ?? []
+
+                                    delegate: Text {
+                                        required property var modelData
+
+                                        text: modelData.preset === root.monitorPreset ? `[${modelData.label}]` : modelData.label
+                                        color: modelData.preset === root.monitorPreset ? "#b89254" : optionMouse.containsMouse ? "#d2ad68" : "#d8d4ca"
+                                        font.family: "Cozette1x"
+                                        renderType: Text.NativeRendering
+                                        font.pixelSize: 12
+                                        font.weight: Font.Normal
+
+                                        MouseArea {
+                                            id: optionMouse
+
+                                            anchors {
+                                                verticalCenter: parent.verticalCenter
+                                                horizontalCenter: parent.horizontalCenter
+                                            }
+                                            width: parent.width + 4
+                                            height: 15
+                                            enabled: parent.modelData.preset === undefined || !monitorPresetProcess.running
+                                            hoverEnabled: enabled
+                                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onClicked: root.runPaletteOption(parent.modelData)
+                                        }
+                                    }
+                                }
+                            }
+
                             MouseArea {
                                 id: commandMouse
 
                                 anchors.fill: parent
-                                hoverEnabled: true
+                                enabled: parent.modelData.options === undefined
+                                acceptedButtons: parent.modelData.togglePlayback ? Qt.LeftButton | Qt.MiddleButton : Qt.LeftButton
+                                hoverEnabled: enabled
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.runPaletteCommand(parent.modelData)
+                                onClicked: mouse => {
+                                    if (mouse.button === Qt.MiddleButton && parent.modelData.togglePlayback) {
+                                        root.musicPlayer?.togglePlaying();
+                                        return;
+                                    }
+                                    root.runPaletteCommand(parent.modelData);
+                                }
                             }
                         }
                     }

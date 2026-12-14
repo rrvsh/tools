@@ -351,15 +351,42 @@
       # notification while keeping EFI and reboot operations inside sudo.
       rebootToWindows = pkgs.writeShellApplication {
         name = "reboot-to-windows";
-        runtimeInputs = [ pkgs.libnotify ];
+        runtimeInputs = [
+          config.virtualisation.libvirtd.package
+          pkgs.coreutils
+          pkgs.libnotify
+        ];
         text = ''
           mode="''${1:---reboot}"
           error_title="Cannot reboot to Windows"
           [[ "$mode" == "--restore-linux" ]] && error_title="Cannot restore the Windows disk to Linux"
-          if ! output=$(/run/wrappers/bin/sudo ${lib.getExe rebootToWindowsRoot} "$mode" 2>&1); then
-            notify-send --urgency=critical "$error_title" "$output"
-            printf '%s\n' "$output" >&2
+          fail() {
+            notify-send --urgency=critical "$error_title" "$1"
+            printf '%s\n' "$1" >&2
             exit 1
+          }
+
+          # The VM and native Windows share a physical disk, so guest-agent
+          # shutdown must complete before the privileged disk handoff begins.
+          if [[ "$mode" == "--reboot" ]]; then
+            state=$(virsh -c qemu:///system domstate zagreus 2>/dev/null || true)
+            if [[ "$state" != "shut off" ]]; then
+              if ! output=$(virsh -c qemu:///system shutdown --mode agent zagreus 2>&1); then
+                fail "$output"
+              fi
+              for _ in $(seq 1 120); do
+                state=$(virsh -c qemu:///system domstate zagreus 2>/dev/null || true)
+                [[ "$state" == "shut off" ]] && break
+                sleep 1
+              done
+              if [[ "$state" != "shut off" ]]; then
+                fail "Timed out waiting for zagreus to shut down; current state: ''${state:-unknown}"
+              fi
+            fi
+          fi
+
+          if ! output=$(/run/wrappers/bin/sudo ${lib.getExe rebootToWindowsRoot} "$mode" 2>&1); then
+            fail "$output"
           fi
           [[ -n "$output" ]] && printf '%s\n' "$output"
         '';
