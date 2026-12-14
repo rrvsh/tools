@@ -15,7 +15,7 @@ Personal append-only event log with low-friction Android capture and a canonical
 
 The service listens on Nemesis's Tailscale address at port 8787.
 
-- `POST /v1/events` appends an idempotent event.
+- `POST /v1/events` appends an idempotent event. Android marks it sent only after `201 {"status":"created"}` or `200 {"status":"duplicate"}`. Missing or unexpected receipts leave it queued for retry with the same event ID.
 - `GET /v1/events?after=<receive-sequence>&limit=500` reads events in server receive order.
 - `GET /v1/android/latest` returns the current Android release metadata.
 - `GET /v1/android/releases/<sha256>.apk` downloads the current signed APK.
@@ -39,6 +39,18 @@ The app checks for updates when opened and through a persisted periodic job. And
 The signing key must remain available for the lifetime of the package. Its encrypted SOPS file has both configured age recipients; losing every corresponding private key would prevent future in-place updates.
 
 ## Development
+
+Run the Android event receipt tests on the JVM without a device or credentials:
+
+```sh
+nix develop .#life-events -c sh -e <<'SH'
+cd apps/life-events/android
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+javac -d "$out" app/src/main/java/sh/rrvsh/lifeevents/EventReceipt.java tests/EventReceiptTest.java
+java -cp "$out" sh.rrvsh.lifeevents.EventReceiptTest
+SH
+```
 
 Run server tests:
 

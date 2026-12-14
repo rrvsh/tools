@@ -87,6 +87,7 @@ public final class SyncJobService extends JobService {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(serverUrl + "/v1/events").openConnection();
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod("POST");
             connection.setConnectTimeout(10_000);
             connection.setReadTimeout(10_000);
@@ -98,11 +99,10 @@ public final class SyncJobService extends JobService {
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(body);
             }
-            int status = connection.getResponseCode();
-            if (status == 200 || status == 201) {
+            if (EventReceipt.confirmed(connection)) {
                 return true;
             }
-            Log.e(LOG_TAG, "Event server returned HTTP " + status);
+            Log.e(LOG_TAG, "Event not confirmed (HTTP " + connection.getResponseCode() + ")");
             return false;
         } catch (Exception error) {
             Log.e(LOG_TAG, "Could not reach event server", error);
