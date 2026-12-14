@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -41,10 +42,35 @@ def file_hash(path: Path) -> str:
     return digest.hexdigest()
 
 
+def verify_current_release(releases: Path, current: dict[str, object]) -> None:
+    sha256 = current.get("sha256")
+    if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise ValueError("invalid current release SHA-256")
+    apk = releases / f"{sha256}.apk"
+    if (
+        apk.is_symlink()
+        or not apk.is_file()
+        or apk.stat().st_size != current.get("size")
+        or file_hash(apk) != sha256
+    ):
+        raise ValueError("current release APK is missing or corrupt")
+
+
 def publish(args: argparse.Namespace) -> tuple[dict[str, object], bool]:
     output = args.output.expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Lock the stable directory, not latest.json, which is replaced during publication.
+    lock_fd = os.open(output, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        return _publish_locked(args, output)
+    finally:
+        os.close(lock_fd)
+
+
+def _publish_locked(args: argparse.Namespace, output: Path) -> tuple[dict[str, object], bool]:
     releases = output / "releases"
-    releases.mkdir(parents=True, exist_ok=True, mode=0o700)
+    releases.mkdir(exist_ok=True, mode=0o700)
     token = args.token.read_text().strip()
     password = args.keystore_password.read_text().strip()
     if not token or not password:
@@ -54,9 +80,11 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], bool]:
         f"{unsigned_sha256}\0{token}\0{args.certificate.lower()}".encode()
     ).hexdigest()
     latest_path = output / "latest.json"
+    current = None
     if latest_path.exists():
         current = json.loads(latest_path.read_text())
         if current.get("_publication_input_sha256") == publication_input:
+            verify_current_release(releases, current)
             return current, False
 
     with tempfile.TemporaryDirectory(prefix="life-events-publish-", dir=output) as temporary:
@@ -116,9 +144,9 @@ def publish(args: argparse.Namespace) -> tuple[dict[str, object], bool]:
             "_publication_input_sha256": publication_input,
         }
 
-        if latest_path.exists():
-            current = json.loads(latest_path.read_text())
+        if current is not None:
             if current.get("sha256") == sha256:
+                verify_current_release(releases, current)
                 return current, False
             if version_code < int(current["version_code"]):
                 raise ValueError("refusing to publish an Android version downgrade")
