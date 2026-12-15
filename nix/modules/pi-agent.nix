@@ -47,9 +47,6 @@ in
             .packages.${name};
         marginalia = extensionPackage inputs.pi-marginalia "nix/pi-marginalia.nix" "pi-marginalia";
         slopchop = extensionPackage inputs.pi-slopchop "nix/pi-slopchop.nix" "pi-slopchop";
-        sessionDrain =
-          extensionPackage inputs.pi-session-drain "nix/pi-session-drain.nix"
-            "pi-session-drain";
         piSessionIndex = cfg.packages.${system}.pi-session-index;
         piPackage = inputs.llm-agents.packages.${system}.pi.overrideAttrs (old: {
           # llm-agents packages Pi from its published npm tarball, so these narrow
@@ -67,108 +64,13 @@ in
                 'void this.loadScope(this.scope);'
           '';
         });
-        sessionDrainRun = pkgs.writeShellApplication {
-          name = "pi-session-drain-run";
-          runtimeInputs = [
-            piPackage
-            pkgs.curl
-            pkgs.jq
-          ];
-          text = ''
-            export PI_OFFLINE=1
-            export PI_SKIP_VERSION_CHECK=1
-            export PI_SESSION_DRAIN_MAX_SESSIONS=''${PI_SESSION_DRAIN_MAX_SESSIONS:-20}
-            export PI_SESSION_DRAIN_MAX_CHUNKS_PER_SESSION=''${PI_SESSION_DRAIN_MAX_CHUNKS_PER_SESSION:-80}
-            export PI_SESSION_DRAIN_SESSION_CONCURRENCY=''${PI_SESSION_DRAIN_SESSION_CONCURRENCY:-5}
-            export PI_SESSION_DRAIN_CHUNK_CONCURRENCY=''${PI_SESSION_DRAIN_CHUNK_CONCURRENCY:-4}
-            export PI_SESSION_DRAIN_TIMEOUT_MS=''${PI_SESSION_DRAIN_TIMEOUT_MS:-7200000}
-            export PI_SESSION_DRAIN_MIN_CODEX_REMAINING_PERCENT=''${PI_SESSION_DRAIN_MIN_CODEX_REMAINING_PERCENT:-50}
-
-            decision=skip
-            decide() {
-              decision="$1"
-              echo "Codex usage gate: $2"
-              echo "Decision: $decision"
-            }
-
-            threshold_raw="$PI_SESSION_DRAIN_MIN_CODEX_REMAINING_PERCENT"
-            threshold="$(jq -nr --arg threshold "$threshold_raw" '$threshold | tonumber? // empty')"
-            if [ -z "$threshold" ] || [ "$(jq -nr --argjson threshold "$threshold" '$threshold <= 0')" = true ]; then
-              decide allow "disabled by threshold $threshold_raw"
-            else
-              auth_path="$HOME/.pi/agent/auth.json"
-              auth="$(jq -cer '."openai-codex"' "$auth_path" 2>/dev/null || true)"
-              if [ -z "$auth" ]; then
-                decide skip "could not read Pi OpenAI Codex OAuth state"
-              elif [ "$(jq -nr --argjson auth "$auth" '$auth.type == "oauth" and ($auth.access | type == "string")')" != true ]; then
-                decide skip "Pi OpenAI Codex OAuth state is missing"
-              elif [ "$(jq -nr --argjson auth "$auth" '$auth.expires | type == "number" and . <= (now * 1000)')" = true ]; then
-                decide skip "Pi OpenAI Codex OAuth token is expired"
-              else
-                response_file="$(mktemp)"
-                trap 'rm -f "$response_file"' EXIT
-                access="$(jq -nr --argjson auth "$auth" '$auth.access')"
-                status="$(curl --silent --show-error --max-time 20 --output "$response_file" --write-out '%{http_code}' \
-                  --header 'accept: application/json' \
-                  --header "authorization: Bearer $access" \
-                  https://chatgpt.com/backend-api/wham/usage 2>/dev/null || true)"
-                if [ -z "$status" ]; then
-                  decide skip "usage request failed"
-                elif [ "$status" != 200 ]; then
-                  decide skip "usage request returned HTTP $status"
-                else
-                  used="$(jq -er '.rate_limit.primary_window.used_percent | numbers' "$response_file" 2>/dev/null || true)"
-                  if [ -z "$used" ]; then
-                    decide skip "usage response did not include primary used_percent"
-                  else
-                    remaining="$(jq -nr --argjson used "$used" '([0, 100 - $used] | max)')"
-                    message="$used% used, $remaining% remaining, threshold $threshold%"
-                    if [ "$(jq -nr --argjson remaining "$remaining" --argjson threshold "$threshold" '$remaining >= $threshold')" = true ]; then
-                      decide allow "$message"
-                    else
-                      decide skip "$message"
-                    fi
-                  fi
-                fi
-              fi
-            fi
-            [ "$decision" = allow ] || exit 0
-
-            exec pi --no-session -p '/session-drain:run'
-          '';
-        };
-        homeDirectory = config.home.homeDirectory;
       in
       {
-        home = {
-          packages = [ sessionDrainRun ];
-          file = {
-            ".pi/agent/mcp.json".source = config.xdg.configFile."mcp/mcp.json".source;
-            # Note: this does not show up in the loaded context files, but it is appended to the system prompt.
-            ".pi/agent/APPEND_SYSTEM.md".source =
-              config.lib.file.mkOutOfStoreSymlink "${homeDirectory}/Agents/MEMORY.md";
-          };
-        };
-        systemd.user.services.pi-session-drain = {
-          Unit.Description = "Drain Pi sessions into agent memory";
-          Service = {
-            Type = "oneshot";
-            WorkingDirectory = homeDirectory;
-            ExecStart = "${sessionDrainRun}/bin/pi-session-drain-run";
-            TimeoutStartSec = "2h 15m";
-          };
-        };
-        systemd.user.timers.pi-session-drain = {
-          Unit.Description = "Run Pi session drain daily";
-          Timer = {
-            OnCalendar = "daily";
-            OnBootSec = "30m";
-            RandomizedDelaySec = "2h";
-            AccuracySec = "15m";
-            Persistent = false;
-            Unit = "pi-session-drain.service";
-          };
-          Install.WantedBy = [ "timers.target" ];
+        home.file = {
+          ".pi/agent/mcp.json".source = config.xdg.configFile."mcp/mcp.json".source;
+          # Note: this does not show up in the loaded context files, but it is appended to the system prompt.
+          ".pi/agent/APPEND_SYSTEM.md".source =
+            config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/Agents/MEMORY.md";
         };
         programs.mcp = {
           enable = true;
@@ -196,7 +98,6 @@ in
               "npm:pi-context-breadcrumbs@2.1.0"
               marginalia.passthru.packagePath
               slopchop.passthru.packagePath
-              sessionDrain.passthru.packagePath
             ];
             extensions = [
               (projectRoot + "/pi/extensions/persisted-model.ts")
