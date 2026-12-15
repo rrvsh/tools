@@ -160,6 +160,7 @@ fn render_row(row: &Row) -> ListItem<'static> {
             count,
         } => {
             let status = match state {
+                HostState::Connecting => "connecting".to_owned(),
                 HostState::Reachable if *local => "local".to_owned(),
                 HostState::Reachable => "online".to_owned(),
                 HostState::Unreachable(error) => format!("offline · {error}"),

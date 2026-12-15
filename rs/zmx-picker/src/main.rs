@@ -7,7 +7,6 @@ use std::{
     io::{self, stdout},
     path::PathBuf,
     sync::mpsc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -27,7 +26,7 @@ fn main() -> Result<()> {
     let mut anchor = options.anchor.clone();
     let mut status = String::new();
     loop {
-        let snapshots = backend.load();
+        let snapshots = backend.placeholders();
         let mut app = App::new(snapshots, backend.local_host().to_owned(), anchor.clone());
         app.status = std::mem::take(&mut status);
         let outcome = run_tui(&mut app, backend.clone())?;
@@ -79,30 +78,31 @@ fn main() -> Result<()> {
 fn run_tui(app: &mut App, backend: Backend) -> Result<Outcome> {
     let mut guard = TerminalGuard::enter()?;
     let (preview_tx, preview_rx) = mpsc::channel::<PreviewMessage>();
-    let (snapshot_tx, snapshot_rx) = mpsc::channel();
-    let mut next_refresh = Instant::now() + Duration::from_secs(2);
-    let mut refreshing = false;
+    let mut snapshots = backend.load();
+    let mut next_refresh = None;
+    let mut follow_anchor = true;
     app.request_preview(backend.clone(), preview_tx.clone(), 200);
     loop {
         while let Ok(message) = preview_rx.try_recv() {
             app.accept_preview(message);
         }
-        if let Ok(snapshots) = snapshot_rx.try_recv() {
-            let before = app.selected_row_key();
-            app.replace_snapshots(snapshots);
-            if before != app.selected_row_key() {
-                app.request_preview(backend.clone(), preview_tx.clone(), 200);
-            }
-            refreshing = false;
-            next_refresh = Instant::now() + Duration::from_secs(2);
+        if next_refresh.is_some_and(|deadline| Instant::now() >= deadline) {
+            snapshots = backend.load();
+            next_refresh = None;
         }
-        if !refreshing && Instant::now() >= next_refresh {
-            refreshing = true;
-            let backend = backend.clone();
-            let sender = snapshot_tx.clone();
-            thread::spawn(move || {
-                let _ = sender.send(backend.load());
-            });
+        let before = app.selected_row_key();
+        while next_refresh.is_none() {
+            match snapshots.try_recv() {
+                Ok(snapshot) => app.update_host(snapshot, follow_anchor),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    next_refresh = Some(Instant::now() + Duration::from_secs(2));
+                    follow_anchor = false;
+                }
+            }
+        }
+        if before != app.selected_row_key() {
+            app.request_preview(backend.clone(), preview_tx.clone(), 200);
         }
         guard.terminal.draw(|frame| ui::draw(frame, app))?;
         if !event::poll(Duration::from_millis(50))? {
@@ -114,6 +114,9 @@ fn run_tui(app: &mut App, backend: Backend) -> Result<Outcome> {
         let before = app.selected_row_key();
         if let Some(outcome) = handle_key(app, key) {
             return Ok(outcome);
+        }
+        if before != app.selected_row_key() || app.mode != Mode::Normal {
+            follow_anchor = false;
         }
         if before != app.selected_row_key() {
             app.request_preview(backend.clone(), preview_tx.clone(), 200);
