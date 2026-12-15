@@ -875,7 +875,6 @@
       "original": {
         "owner": "mindroom-ai",
         "repo": "mindroom",
-        "rev": "2dee521a9e7e83c91f59c58879e04d15b9e235ba",
         "type": "github"
       }
     },
@@ -1290,7 +1289,6 @@
       "original": {
         "owner": "pyproject-nix",
         "repo": "build-system-pkgs",
-        "rev": "bdbc5f8dd2ad6136bb2ccecb14f6ec343965b194",
         "type": "github"
       }
     },
@@ -1332,7 +1330,6 @@
       "original": {
         "owner": "pyproject-nix",
         "repo": "pyproject.nix",
-        "rev": "d43f0e74444c1f266c640fc49ce6ce6fb69d33c3",
         "type": "github"
       }
     },
@@ -1607,7 +1604,6 @@
       "original": {
         "owner": "pyproject-nix",
         "repo": "uv2nix",
-        "rev": "c361746c7d630d98b972378290547c8d35542a7a",
         "type": "github"
       }
     },

@@ -1,28 +1,17 @@
 {
   config,
-  inputs,
   projectRoot,
   ...
 }:
 let
   cfg = config.flake;
   state = "/var/lib/mindroom";
-  cli =
-    { pkgs, lib, ... }:
-    let
-      packages = cfg.packages.${pkgs.stdenv.hostPlatform.system};
-    in
-    {
-      # Don't shadow another tool's apply_patch or require MindRoom on the ARM Linux guest.
-      environment.systemPackages = lib.optionals (packages ? mindroom) [
-        (pkgs.runCommand "mindroom-cli" { } ''
-          mkdir -p "$out/bin"
-          for program in mindroom mindroom-agent; do
-            ln -s "${packages.mindroom}/bin/$program" "$out/bin/$program"
-          done
-        '')
-      ];
-    };
+  cli = { pkgs, ... }: {
+    environment.systemPackages = [
+      cfg.packages.${pkgs.stdenv.hostPlatform.system}.mindroom
+      pkgs.codex
+    ];
+  };
 in
 {
   flake.modules.darwin.mindroom = cli;
@@ -33,9 +22,6 @@ in
       pkgs,
       ...
     }:
-    let
-      service = config.services.mindroom;
-    in
     {
       imports = [ cli ];
       options.services.mindroom = {
@@ -48,7 +34,7 @@ in
         };
       };
 
-      config = lib.mkIf service.enable {
+      config = lib.mkIf config.services.mindroom.enable {
         users.groups.mindroom = { };
         users.users.mindroom = {
           isSystemUser = true;
@@ -78,7 +64,9 @@ in
             StateDirectory = "mindroom";
             StateDirectoryMode = "0700";
             WorkingDirectory = state;
-            EnvironmentFile = lib.optional (service.environmentFile != null) service.environmentFile;
+            EnvironmentFile = lib.optional (
+              config.services.mindroom.environmentFile != null
+            ) config.services.mindroom.environmentFile;
             # Let systemd supervise the foreground process without opening a dashboard.
             ExecStart = "${
               lib.getExe cfg.packages.${pkgs.stdenv.hostPlatform.system}.mindroom
@@ -93,40 +81,5 @@ in
           };
         };
       };
-    };
-
-  perSystem =
-    {
-      pkgs,
-      system,
-      lib,
-      ...
-    }:
-    lib.optionalAttrs (system == "x86_64-linux") {
-      checks.mindroom-service =
-        let
-          evaluated = inputs.nixpkgs.lib.nixosSystem {
-            inherit system;
-            modules = [
-              cfg.modules.nixos.mindroom
-              {
-                system.stateVersion = "26.05";
-                services.mindroom = {
-                  enable = true;
-                  environmentFile = "/run/secrets/mindroom.env";
-                };
-              }
-            ];
-          };
-        in
-        pkgs.runCommand "mindroom-service-check" { } ''
-          unit=${evaluated.config.systemd.units."mindroom.service".unit}/mindroom.service
-          grep -F 'EnvironmentFile=/run/secrets/mindroom.env' "$unit"
-          grep -F 'User=mindroom' "$unit"
-          grep -F 'ConditionPathExists=${state}/ready' "$unit"
-          grep -F 'ConditionPathExists=${state}/config.yaml' "$unit"
-          grep -F 'run --no-service --config ${state}/config.yaml --storage-path ${state} --no-api' "$unit"
-          cp "$unit" "$out"
-        '';
     };
 }

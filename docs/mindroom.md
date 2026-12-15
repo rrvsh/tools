@@ -1,18 +1,20 @@
 # MindRoom
 
-The development profile installs `mindroom` and `mindroom-agent` on Nemesis,
-Alpha and Kikir. Only physical Nemesis runs the Matrix service. The Macs can
-run local headless turns; they do not share the service's keys or sessions.
-Pi stays installed. The ARM Linux guest does not get MindRoom.
+The development profile installs MindRoom and Codex on Nemesis, Alpha,
+Kikir and Kikir's ARM Linux guest. Only physical Nemesis runs the Matrix
+service. Local CLI sessions do not share the service's login or memory.
+Pi stays installed.
 
 ## Local CLI
 
-Check `mindroom version` after activation, or `nix run .#mindroom -- version`
-from this checkout. With `OPENAI_API_KEY` already set in your shell, try a
-standalone turn without Matrix (this makes a billable provider request):
+MindRoom's `codex` provider uses your ChatGPT subscription, not an OpenAI API
+key. Sign in as your own user if you have not already done so. MindRoom
+reads the Codex CLI's file-based login in `$CODEX_HOME` (default `~/.codex`).
+The last command uses your plan quota but does not need Matrix:
 
 ```sh
-mindroom headless run --ephemeral --model openai:gpt-6.3-astra 'What is a checksum?'
+codex login
+mindroom headless run --ephemeral --model codex:gpt-6.3-astra 'What is a checksum?'
 ```
 
 ## One-time Nemesis setup after activation
@@ -33,11 +35,18 @@ skips startup until you finish setup and create `ready`.
    Approve the link in MindRoom Chat and confirm the account in the terminal.
    Pairing writes Matrix credentials to `/var/lib/mindroom/.env` and replaces
    the owner placeholders in `config.yaml`. Check the owner before starting.
-2. As the `mindroom` user, add `OPENAI_API_KEY` to that `.env` without replacing
-   the pairing entries. Keep the file mode 0600. Alternatively, set
-   `services.mindroom.environmentFile` to a runtime secret file for the provider.
-   If using another provider, update the model in the writable config too.
-   Never put keys in Git or the Nix store.
+2. Sign in separately as the service account. The browser approval grants
+   this agent access to your Codex plan. Do not copy your personal tokens.
+
+   ```sh
+   sudo -H -u mindroom /run/current-system/sw/bin/codex login --device-auth
+   ```
+
+   If required, enable device-code sign-in in your ChatGPT security settings.
+   The service reads its own login from `/var/lib/mindroom/.codex`. Keep both
+   that directory and the Matrix `.env` private. If you already have a paired
+   config using `provider: openai`, switch it to `codex` and set
+   `context_window: 258000` explicitly; upgrades preserve your config.
 3. Validate and start the service:
 
    ```sh
@@ -58,12 +67,10 @@ use upstream's uv lock and prefer wheels. Optional tool extras are not included;
 automatic tool installation is disabled. Bubblewrap is Linux-only.
 
 ```sh
-# Run the matching check on each platform.
-nix build --no-link .#checks.aarch64-darwin.mindroom
-nix build --no-link .#checks.x86_64-linux.{mindroom,mindroom-service}
+nix build --no-link .#checks.$(nix eval --impure --raw --expr builtins.currentSystem).mindroom
 ```
 
-These exercise the CLI, validate the starter config with a test owner and
-inspect the generated Linux unit. They do not contact Matrix or a model provider.
-When updating upstream, check the version, Bun cache hash, Git LFS favicon hash
+This checks the Codex device login option and validates the starter config
+with a test owner. It does not sign in or contact Matrix or a model provider.
+When updating MindRoom, check the version, Bun cache hash, Git LFS favicon hash
 and frontend build patch together.

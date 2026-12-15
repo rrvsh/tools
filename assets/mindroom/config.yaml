@@ -1,8 +1,9 @@
 # mindroom connect replaces the owner placeholder in this writable copy.
 models:
   default:
-    provider: openai
+    provider: codex
     id: gpt-6.3-astra
+    context_window: 258000
 router:
   model: default
 administrators:
