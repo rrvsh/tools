@@ -1,9 +1,9 @@
 {
   config.flake.modules = {
-    darwin.utm = {
+    darwin.virtualization-host = {
       homebrew.casks = [ "utm" ];
     };
-    nixos.utm =
+    nixos.desktop-guest =
       {
         config,
         lib,

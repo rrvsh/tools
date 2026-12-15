@@ -18,7 +18,7 @@ in
     modules = [
       cfg.modules.darwin.user-primary
       cfg.modules.darwin.aerospace
-      cfg.modules.darwin.utm
+      cfg.modules.darwin.virtualization-host
       (
         { pkgs, ... }:
         {
@@ -102,7 +102,7 @@ in
     ];
     modules = [
       cfg.modules.nixos.user-config
-      cfg.modules.nixos.utm
+      cfg.modules.nixos.desktop-guest
     ];
   };
 }
