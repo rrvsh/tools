@@ -1,0 +1,22 @@
+--- a/hatch_build.py
++++ b/hatch_build.py
+@@ -98,16 +98,15 @@
+         retries=_BUN_INSTALL_MAX_ATTEMPTS,
+         retry_delay_seconds=_BUN_INSTALL_RETRY_DELAY_SECONDS,
+     )
+-    _run_command([bun, "run", "tsc"], cwd=frontend_dir)
++    _run_command([bun, "node_modules/@typescript/native/bin/tsc"], cwd=frontend_dir)
+     _run_command(
+-        [bun, "run", "vite", "build", "--outDir", str(output_dir)],
++        [bun, "node_modules/vite/bin/vite.js", "build", "--outDir", str(output_dir)],
+         cwd=frontend_dir,
+     )
+     _run_command(
+         [
+             bun,
+-            "run",
+-            "vite",
++            "node_modules/vite/bin/vite.js",
+             "build",
+             "--config",
+             "vite.connections.config.ts",
