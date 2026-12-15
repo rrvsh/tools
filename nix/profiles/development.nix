@@ -6,6 +6,7 @@ in
   config.flake.modules = {
     darwin.profile-development = {
       imports = with cfg.modules.darwin; [
+        mindroom
         browse
         google-drive
         passwordless-sudo
@@ -41,6 +42,7 @@ in
     };
     nixos.profile-development = {
       imports = with cfg.modules.nixos; [
+        mindroom
         browse
         google-drive
         passwordless-sudo

@@ -1,9 +1,31 @@
-{ config, inputs, ... }:
+{
+  config,
+  inputs,
+  projectRoot,
+  ...
+}:
 let
   cfg = config.flake;
   state = "/var/lib/mindroom";
+  cli =
+    { pkgs, lib, ... }:
+    let
+      packages = cfg.packages.${pkgs.stdenv.hostPlatform.system};
+    in
+    {
+      # Don't shadow another tool's apply_patch or require MindRoom on the ARM Linux guest.
+      environment.systemPackages = lib.optionals (packages ? mindroom) [
+        (pkgs.runCommand "mindroom-cli" { } ''
+          mkdir -p "$out/bin"
+          for program in mindroom mindroom-agent; do
+            ln -s "${packages.mindroom}/bin/$program" "$out/bin/$program"
+          done
+        '')
+      ];
+    };
 in
 {
+  flake.modules.darwin.mindroom = cli;
   flake.modules.nixos.mindroom =
     {
       config,
@@ -15,6 +37,7 @@ in
       service = config.services.mindroom;
     in
     {
+      imports = [ cli ];
       options.services.mindroom = {
         enable = lib.mkEnableOption "MindRoom";
         environmentFile = lib.mkOption {
@@ -32,13 +55,22 @@ in
           group = "mindroom";
           home = state;
         };
+        # The service account needs a private directory for first-run pairing before startup.
+        systemd.tmpfiles.rules = [
+          "d ${state} 0700 mindroom mindroom -"
+          # Pairing writes the owner's Matrix ID into the file. Never overwrite that copy.
+          "C ${state}/config.yaml 0600 mindroom mindroom - ${projectRoot + /assets/mindroom/config.yaml}"
+        ];
         systemd.services.mindroom = {
           description = "MindRoom agent runtime";
           wantedBy = [ "multi-user.target" ];
           wants = [ "network-online.target" ];
           after = [ "network-online.target" ];
-          # Without a provisioned configuration the CLI starts interactive setup.
-          unitConfig.ConditionPathExists = "${state}/config.yaml";
+          # Don't start midway through interactive setup or before owner approval.
+          unitConfig.ConditionPathExists = [
+            "${state}/config.yaml"
+            "${state}/ready"
+          ];
           environment.HOME = state;
           serviceConfig = {
             User = "mindroom";
@@ -91,6 +123,8 @@ in
           unit=${evaluated.config.systemd.units."mindroom.service".unit}/mindroom.service
           grep -F 'EnvironmentFile=/run/secrets/mindroom.env' "$unit"
           grep -F 'User=mindroom' "$unit"
+          grep -F 'ConditionPathExists=${state}/ready' "$unit"
+          grep -F 'ConditionPathExists=${state}/config.yaml' "$unit"
           grep -F 'run --no-service --config ${state}/config.yaml --storage-path ${state} --no-api' "$unit"
           cp "$unit" "$out"
         '';

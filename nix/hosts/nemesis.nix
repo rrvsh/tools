@@ -75,6 +75,8 @@ in
       }:
       {
         imports = [ (modulesPath + "/installer/scan/not-detected.nix") ];
+        # Only the physical host owns the long-running Matrix session.
+        services.mindroom.enable = true;
         home-manager.sharedModules = [
           {
             # The drain service's jq isn't on the PATH inherited by Pi's shell tools.

@@ -4,10 +4,16 @@
   lib,
   ...
 }:
+let
+  platforms = [
+    "x86_64-linux"
+    "aarch64-darwin"
+  ];
+in
 {
   perSystem =
     { pkgs, system, ... }:
-    lib.optionalAttrs (system == "x86_64-linux") (
+    lib.optionalAttrs (builtins.elem system platforms) (
       let
         inherit (inputs)
           mindroom
@@ -129,7 +135,7 @@
                 homepage = "https://github.com/mindroom-ai/mindroom";
                 license = lib.licenses.asl20;
                 mainProgram = "mindroom";
-                platforms = [ system ];
+                inherit platforms;
               };
             }
             ''
@@ -137,11 +143,13 @@
               for program in mindroom mindroom-agent apply_patch; do
                 makeWrapper "${mindroomEnv}/bin/$program" "$out/bin/$program" \
                   --prefix PATH : ${
-                    lib.makeBinPath [
-                      pkgs.bubblewrap
-                      pkgs.coreutils
-                      pkgs.ffmpeg-headless
-                    ]
+                    lib.makeBinPath (
+                      [
+                        pkgs.coreutils
+                        pkgs.ffmpeg-headless
+                      ]
+                      ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
+                    )
                   } \
                   --set MINDROOM_NO_AUTO_INSTALL_TOOLS 1 \
                   --set UV_NO_SYNC 1 \
@@ -168,7 +176,14 @@
               grep -F '${version}' "$out"
               mindroom run --help >/dev/null
               mindroom --help >/dev/null
-              mindroom headless --help >/dev/null
+              mindroom headless run --help >/dev/null
+              mindroom connect --help >/dev/null
+              mindroom config init --provider openai --path "$HOME/config.yaml"
+              test -s "$HOME/config.yaml"
+              # Simulate the owner substitution done by interactive Matrix pairing.
+              substitute ${projectRoot + /assets/mindroom/config.yaml} "$HOME/paired.yaml" \
+                --replace-fail __MINDROOM_OWNER_USER_ID_FROM_PAIRING__ '"@test:example.org"'
+              mindroom config validate --path "$HOME/paired.yaml"
               mindroom config init --provider openai --print >/dev/null
             '';
 

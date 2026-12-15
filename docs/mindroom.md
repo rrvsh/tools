@@ -1,45 +1,69 @@
 # MindRoom
 
-On x86_64 Linux, try the CLI without installing a service:
+The development profile installs `mindroom` and `mindroom-agent` on Nemesis,
+Alpha and Kikir. Only physical Nemesis runs the Matrix service. The Macs can
+run local headless turns; they do not share the service's keys or sessions.
+Pi stays installed. The ARM Linux guest does not get MindRoom.
+
+## Local CLI
+
+Check `mindroom version` after activation, or `nix run .#mindroom -- version`
+from this checkout. With `OPENAI_API_KEY` already set in your shell, try a
+standalone turn without Matrix (this makes a billable provider request):
 
 ```sh
-nix run .#mindroom -- version
-nix run .#mindroom -- config init --provider openai --print
+mindroom headless run --ephemeral --model openai:gpt-6.3-astra 'What is a checksum?'
 ```
 
-The package builds the MindRoom wheel and both web frontends from the pinned
-source. Python dependencies use upstream's uv lock and prefer wheels. Optional
-tool extras are not included. Automatic tool installation is disabled.
+## One-time Nemesis setup after activation
 
-## Optional NixOS service
+The system creates `/var/lib/mindroom` (0700) and seeds a writable `config.yaml`
+only if missing. The starter agent has one invite-only room, owner-only access,
+no configured tools and no shell access. The dashboard/API is off. The service
+skips startup until you finish setup and create `ready`.
 
-No host enables this by default. Import `cfg.modules.nixos.mindroom` in the
-host's module list and set the following in its NixOS configuration:
+1. Pair the service account with hosted MindRoom Chat. From a directory the
+   service account can read, run:
 
-```nix
-services.mindroom = {
-  enable = true;
-  environmentFile = "/run/secrets/mindroom.env";
-};
-```
+   ```sh
+   cd /tmp
+   sudo -H -u mindroom /run/current-system/sw/bin/mindroom connect --path /var/lib/mindroom/config.yaml
+   ```
 
-Provision the environment file separately with provider and Matrix credentials.
-Keep secrets out of Git and the Nix store. After activation, install a completed
-Matrix configuration at `/var/lib/mindroom/config.yaml` (directory mode 0700,
-file mode 0600, both owned by mindroom:mindroom). Start `mindroom.service`
-after provisioning. The unit skips startup if the file is absent and does not
-perform interactive setup for you.
+   Approve the link in MindRoom Chat and confirm the account in the terminal.
+   Pairing writes Matrix credentials to `/var/lib/mindroom/.env` and replaces
+   the owner placeholders in `config.yaml`. Check the owner before starting.
+2. As the `mindroom` user, add `OPENAI_API_KEY` to that `.env` without replacing
+   the pairing entries. Keep the file mode 0600. Alternatively, set
+   `services.mindroom.environmentFile` to a runtime secret file for the provider.
+   If using another provider, update the model in the writable config too.
+   Never put keys in Git or the Nix store.
+3. Validate and start the service:
 
-The service runs without the dashboard/API and cannot access user homes.
-It still has network access. Review Matrix access rules and tool permissions
-before connecting it to a room.
+   ```sh
+   sudo -H -u mindroom /run/current-system/sw/bin/mindroom config validate --path /var/lib/mindroom/config.yaml
+   sudo -u mindroom touch /var/lib/mindroom/ready
+   sudo systemctl start mindroom
+   systemctl status mindroom
+   ```
 
-## Checks
+Send a message in the personal room to verify delivery. To pause across
+reboots, remove `ready` and stop `mindroom.service`. Keep the state directory
+private. Future activations do not overwrite the paired config.
+
+## Packaging and checks
+
+The wheel and both web frontends build from pinned source. Python dependencies
+use upstream's uv lock and prefer wheels. Optional tool extras are not included;
+automatic tool installation is disabled. Bubblewrap is Linux-only.
 
 ```sh
+# Run the matching check on each platform.
+nix build --no-link .#checks.aarch64-darwin.mindroom
 nix build --no-link .#checks.x86_64-linux.{mindroom,mindroom-service}
 ```
 
-These exercise the CLI and inspect the generated systemd unit. They do not
-connect to Matrix or a provider. When updating upstream, check the version,
-Bun cache hash, Git LFS favicon hash and frontend build patch together.
+These exercise the CLI, validate the starter config with a test owner and
+inspect the generated Linux unit. They do not contact Matrix or a model provider.
+When updating upstream, check the version, Bun cache hash, Git LFS favicon hash
+and frontend build patch together.

@@ -1,0 +1,39 @@
+# mindroom connect replaces the owner placeholder in this writable copy.
+models:
+  default:
+    provider: openai
+    id: gpt-6.3-astra
+router:
+  model: default
+administrators:
+  - __MINDROOM_OWNER_USER_ID_FROM_PAIRING__
+room_defaults:
+  join_policy: invite
+  listed: false
+  invite_users:
+    - __MINDROOM_OWNER_USER_ID_FROM_PAIRING__
+  admins:
+    - __MINDROOM_OWNER_USER_ID_FROM_PAIRING__
+rooms:
+  personal:
+    description: Private assistant
+agents:
+  mind:
+    display_name: Mind
+    role: Personal assistant
+    model: default
+    rooms: [personal]
+    accept_invites: false
+    access:
+      current_room_members: false
+      members_of_rooms: []
+      users:
+        - __MINDROOM_OWNER_USER_ID_FROM_PAIRING__
+    include_default_tools: false
+    tools: []
+    memory_backend: file
+defaults:
+  tools: []
+  allow_shell_without_worker: false
+authorization:
+  config_command_enabled: false
