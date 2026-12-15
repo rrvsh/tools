@@ -350,7 +350,7 @@ impl App {
         self.rows.clear();
         // Sort the view, not the snapshots: connection results can arrive out of order.
         let mut hosts = self.snapshots.iter().collect::<Vec<_>>();
-        hosts.sort_by_key(|host| matches!(host.state, HostState::Unreachable(_)));
+        hosts.sort_by_key(|host| !matches!(host.state, HostState::Reachable));
         for host in hosts {
             let host_matches = host.name.to_lowercase().contains(&query);
             let sessions = host

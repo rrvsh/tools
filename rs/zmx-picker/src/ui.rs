@@ -119,20 +119,21 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
     let area = block.inner(columns[0]);
     frame.render_widget(block, columns[0]);
     let split = app.rows.partition_point(|row| {
-        !matches!(
+        matches!(
             row,
-            Row::Host {
-                state: HostState::Unreachable(_),
-                ..
-            }
+            Row::Session(_)
+                | Row::Host {
+                    state: HostState::Reachable,
+                    ..
+                }
         )
     });
-    let (online, offline) = app.rows.split_at(split);
+    let (online, unavailable) = app.rows.split_at(split);
     // Fall back to one scrolling list if both panes and the divider cannot fit.
-    if offline.is_empty() || area.height < 3 {
+    if unavailable.is_empty() || area.height < 3 {
         draw_list(frame, area, &app.rows, Some(app.selected));
     } else {
-        let height = u16::try_from(offline.len())
+        let height = u16::try_from(unavailable.len())
             .unwrap_or(u16::MAX)
             .min(area.height - 2);
         let [top, bottom] =
@@ -148,7 +149,7 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
             .border_style(Style::default().fg(MUTED));
         let inner = divider.inner(bottom);
         frame.render_widget(divider, bottom);
-        draw_list(frame, inner, offline, app.selected.checked_sub(split));
+        draw_list(frame, inner, unavailable, app.selected.checked_sub(split));
     }
     let preview = Layout::default()
         .direction(Direction::Vertical)
@@ -319,7 +320,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offline_hosts_follow_navigation_order_and_stay_at_the_bottom() {
+    fn only_reachable_hosts_move_up_from_the_bottom_pane() {
         use crate::backend::HostSnapshot;
         use ratatui::{Terminal, backend::TestBackend};
 
@@ -332,16 +333,9 @@ mod tests {
         let snapshots = vec![
             host("alpha", HostState::Connecting),
             host("kikir", HostState::Reachable),
-            host("beta", HostState::Unreachable("timeout".into())),
+            host("beta", HostState::Connecting),
         ];
         let mut app = App::new(snapshots, "kikir".into(), None);
-        assert_eq!(app.selected_host(), "alpha");
-        app.update_host(
-            host("alpha", HostState::Unreachable("timeout".into())),
-            false,
-        );
-        assert_eq!(app.selected_host(), "alpha");
-        app.move_selection(-1);
         assert_eq!(app.selected_host(), "kikir");
         app.move_selection(1);
         assert_eq!(app.selected_host(), "alpha");
@@ -358,12 +352,31 @@ mod tests {
         assert_eq!(buffer[(1, 8)].symbol(), "A");
         assert_eq!(buffer[(1, 9)].symbol(), "B");
 
+        app.update_host(
+            host("alpha", HostState::Unreachable("timeout".into())),
+            false,
+        );
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 8)].symbol(), "▌");
+        assert_eq!(app.selected_host(), "alpha");
+
+        app.update_host(host("beta", HostState::Reachable), false);
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 2)].symbol(), "B");
+        assert_eq!(buffer[(0, 9)].symbol(), "▌");
+        assert_eq!(app.selected_host(), "alpha");
+
         app.begin_filter();
         app.insert('k');
         terminal
             .draw(|frame| draw_body(frame, &app, frame.area()))
             .unwrap();
-        assert_eq!(terminal.backend().buffer()[(0, 7)].symbol(), " ");
+        assert_eq!(terminal.backend().buffer()[(0, 8)].symbol(), " ");
     }
 
     #[test]
