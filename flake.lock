@@ -289,24 +289,6 @@
         "type": "github"
       }
     },
-    "flake-parts_7": {
-      "inputs": {
-        "nixpkgs-lib": "nixpkgs-lib_3"
-      },
-      "locked": {
-        "lastModified": 1796169493,
-        "narHash": "sha256-Ljl9I/IJyDOIfWQtXod8f81JnDgc4HoveQrobekrtX4=",
-        "owner": "hercules-ci",
-        "repo": "flake-parts",
-        "rev": "63bf28d1422cb81de4e64a29cb4c7b92ca5d97fc",
-        "type": "github"
-      },
-      "original": {
-        "owner": "hercules-ci",
-        "repo": "flake-parts",
-        "type": "github"
-      }
-    },
     "flake-utils": {
       "inputs": {
         "systems": "systems_2"
@@ -1048,21 +1030,6 @@
         "type": "github"
       }
     },
-    "nixpkgs-lib_3": {
-      "locked": {
-        "lastModified": 1795928076,
-        "narHash": "sha256-2/n+aJ69nHqhMh3//zNOzohEu5bI29vtIhtXQ6Cns3M=",
-        "owner": "nix-community",
-        "repo": "nixpkgs.lib",
-        "rev": "052e13f3a0d2defdd6ac5024c21fc127d1da09ee",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-community",
-        "repo": "nixpkgs.lib",
-        "type": "github"
-      }
-    },
     "nixpkgs_2": {
       "locked": {
         "lastModified": 1796840808,
@@ -1211,31 +1178,9 @@
         "type": "github"
       }
     },
-    "pi-session-drain": {
-      "inputs": {
-        "flake-parts": "flake-parts_6",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1797248971,
-        "narHash": "sha256-aSerVGBkvoDiVQ2oNuyf5SCZMRHhCxAdnP1BGkmmRM4=",
-        "owner": "rrvsh",
-        "repo": "pi-session-drain",
-        "rev": "535796f95b2922a530a0edcf22ef99127a507c8b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "rrvsh",
-        "ref": "prime",
-        "repo": "pi-session-drain",
-        "type": "github"
-      }
-    },
     "pi-slopchop": {
       "inputs": {
-        "flake-parts": "flake-parts_7",
+        "flake-parts": "flake-parts_6",
         "nixpkgs": [
           "nixpkgs"
         ]
@@ -1347,7 +1292,6 @@
         "nixpkgs": "nixpkgs_9",
         "nixpkgs-firefox-darwin": "nixpkgs-firefox-darwin",
         "pi-marginalia": "pi-marginalia",
-        "pi-session-drain": "pi-session-drain",
         "pi-slopchop": "pi-slopchop",
         "sops-nix": "sops-nix",
         "tuigreet": "tuigreet",
