@@ -75,7 +75,7 @@ in
               ''
             else
               ''
-                exec ${lib.getExe cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched} \
+                exec ${lib.getExe config.programs.ghostty.package} \
                   --title=typing-room \
                   --window-decoration=none \
                   --confirm-close-surface=false \

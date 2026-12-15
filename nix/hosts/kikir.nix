@@ -23,9 +23,25 @@ in
         { pkgs, ... }:
         {
           users.users.rafiq.uid = lib.mkForce 502;
+          # UTM forwards the guest's SSH port on the Mac's loopback interface only.
+          programs.ssh.extraConfig = ''
+            Host kikir-vm
+              HostName 127.0.0.1
+              Port 2223
+              HostKeyAlias kikir-vm
+            Host *
+          '';
           home-manager.sharedModules = [
             {
+              # Release shared shortcuts while UTM has focus; restore them on return to macOS.
+              programs.aerospace.settings = {
+                on-focus-changed = [
+                  "test %{app-bundle-id} = com.utmapp.UTM && mode guest || mode main"
+                ];
+                mode.guest.binding.alt-ctrl-esc = "mode main";
+              };
               home = {
+                sessionVariables.ZMX_PICKER_HOSTS = "alpha,kikir-vm,nemesis";
                 file.".testcontainers.properties".text =
                   "docker.host=unix:///Users/rafiq/.colima/default/docker.sock\n";
                 sessionVariables.TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock";
@@ -93,7 +109,7 @@ in
       )
     ];
   };
-  config.flake.machines.guests.nixos.kikir = {
+  config.flake.machines.guests.nixos.kikir-vm = {
     hostPlatform = "aarch64-linux";
     primaryUser = primaryUsers.rafiq;
     profiles = [
@@ -103,6 +119,31 @@ in
     modules = [
       cfg.modules.nixos.user-config
       cfg.modules.nixos.desktop-guest
+      cfg.modules.nixos.music-player
+      {
+        home-manager.sharedModules = [
+          ({ lib, ... }: {
+            # A fresh VM has no synced music folders yet. MPD needs its root at startup.
+            home.activation.createMusicDirectory = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              run mkdir -p "$HOME/Music"
+            '';
+            # Don't force software rendering on graphical apps launched from the terminal.
+            programs.fish.shellInit = ''
+              if set -q GHOSTTY_RESOURCES_DIR
+                set -e LIBGL_ALWAYS_SOFTWARE
+              end
+            '';
+            # The virtual GPU rejected Ghostty's EGL context. Keep software GL local to Ghostty.
+            programs.ghostty.package = lib.mkForce (
+              cfg.packages.aarch64-linux.ghostty-patched.overrideAttrs (old: {
+                preFixup = (old.preFixup or "") + ''
+                  gappsWrapperArgs+=(--set LIBGL_ALWAYS_SOFTWARE 1)
+                '';
+              })
+            );
+          })
+        ];
+      }
     ];
   };
 }
