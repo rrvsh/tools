@@ -122,7 +122,7 @@ in
       cfg.modules.nixos.music-player
       {
         home-manager.sharedModules = [
-          ({ lib, ... }: {
+          ({ lib, pkgs, ... }: {
             # A fresh VM has no synced music folders yet. MPD needs its root at startup.
             home.activation.createMusicDirectory = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               run mkdir -p "$HOME/Music"
@@ -133,13 +133,29 @@ in
                 set -e LIBGL_ALWAYS_SOFTWARE
               end
             '';
-            # The virtual GPU rejected Ghostty's EGL context. Keep software GL local to Ghostty.
+            # The virtual GPU rejects Ghostty's EGL context. Wrap the shared build rather than recompiling it.
             programs.ghostty.package = lib.mkForce (
-              cfg.packages.aarch64-linux.ghostty-patched.overrideAttrs (old: {
-                preFixup = (old.preFixup or "") + ''
-                  gappsWrapperArgs+=(--set LIBGL_ALWAYS_SOFTWARE 1)
+              let
+                ghostty = cfg.packages.aarch64-linux.ghostty-patched;
+              in
+              pkgs.symlinkJoin {
+                name = "ghostty-software-gl-${ghostty.version}";
+                paths = [ ghostty ];
+                inherit (ghostty) meta version;
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                postBuild = ''
+                  rm "$out/bin/ghostty"
+                  makeWrapper ${ghostty}/bin/ghostty "$out/bin/ghostty" --set LIBGL_ALWAYS_SOFTWARE 1
+
+                  # Desktop activation uses absolute paths, bypassing the wrapper on PATH.
+                  for service in share/dbus-1/services/com.mitchellh.ghostty.service \
+                                 share/systemd/user/app-com.mitchellh.ghostty.service; do
+                    rm "$out/$service"
+                    substitute "${ghostty}/$service" "$out/$service" \
+                      --replace-fail '${ghostty}/bin/ghostty' "$out/bin/ghostty"
+                  done
                 '';
-              })
+              }
             );
           })
         ];
