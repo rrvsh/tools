@@ -348,7 +348,10 @@ impl App {
     fn rebuild_rows(&mut self) {
         let query = self.filter.to_lowercase();
         self.rows.clear();
-        for host in &self.snapshots {
+        // Sort the view, not the snapshots: connection results can arrive out of order.
+        let mut hosts = self.snapshots.iter().collect::<Vec<_>>();
+        hosts.sort_by_key(|host| !matches!(host.state, HostState::Reachable));
+        for host in hosts {
             let host_matches = host.name.to_lowercase().contains(&query);
             let sessions = host
                 .sessions

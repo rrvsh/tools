@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph},
 };
 
 use crate::{
@@ -115,17 +115,42 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(43), Constraint::Percentage(57)])
         .split(area);
-    let items = app.rows.iter().map(render_row).collect::<Vec<_>>();
-    let list = List::new(items)
-        .block(Block::default().title(" Sessions ").borders(Borders::RIGHT))
-        .highlight_style(
-            Style::default()
-                .bg(Color::Rgb(41, 46, 66))
-                .add_modifier(Modifier::BOLD),
+    let block = Block::default().title(" Sessions ").borders(Borders::RIGHT);
+    let area = block.inner(columns[0]);
+    frame.render_widget(block, columns[0]);
+    let split = app.rows.partition_point(|row| {
+        matches!(
+            row,
+            Row::Session(_)
+                | Row::Host {
+                    state: HostState::Reachable,
+                    ..
+                }
         )
-        .highlight_symbol("▌");
-    let mut state = ListState::default().with_selected(Some(app.selected));
-    frame.render_stateful_widget(list, columns[0], &mut state);
+    });
+    let (online, unavailable) = app.rows.split_at(split);
+    // Fall back to one scrolling list if both panes and the divider cannot fit.
+    if unavailable.is_empty() || area.height < 3 {
+        draw_list(frame, area, &app.rows, Some(app.selected));
+    } else {
+        let height = u16::try_from(unavailable.len())
+            .unwrap_or(u16::MAX)
+            .min(area.height - 2);
+        let [top, bottom] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(height + 1)]).areas(area);
+        draw_list(
+            frame,
+            top,
+            online,
+            (app.selected < split).then_some(app.selected),
+        );
+        let divider = Block::default()
+            .borders(Borders::TOP)
+            .border_style(Style::default().fg(MUTED));
+        let inner = divider.inner(bottom);
+        frame.render_widget(divider, bottom);
+        draw_list(frame, inner, unavailable, app.selected.checked_sub(split));
+    }
     let preview = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(0)])
@@ -143,6 +168,19 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
         Paragraph::new(visible_tail(&app.preview, usize::from(preview[1].height))),
         preview[1],
     );
+}
+
+fn draw_list(frame: &mut Frame, area: Rect, rows: &[Row], selected: Option<usize>) {
+    let list = List::new(rows.iter().map(render_row))
+        .highlight_spacing(HighlightSpacing::Always)
+        .highlight_style(
+            Style::default()
+                .bg(Color::Rgb(41, 46, 66))
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▌");
+    let mut state = ListState::default().with_selected(selected);
+    frame.render_stateful_widget(list, area, &mut state);
 }
 
 fn visible_tail(content: &str, lines: usize) -> String {
@@ -280,6 +318,66 @@ fn centered(width_percent: u16, height: u16, area: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_reachable_hosts_move_up_from_the_bottom_pane() {
+        use crate::backend::HostSnapshot;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let host = |name: &str, state| HostSnapshot {
+            name: name.to_owned(),
+            local: false,
+            state,
+            sessions: Vec::new(),
+        };
+        let snapshots = vec![
+            host("alpha", HostState::Connecting),
+            host("kikir", HostState::Reachable),
+            host("beta", HostState::Connecting),
+        ];
+        let mut app = App::new(snapshots, "kikir".into(), None);
+        assert_eq!(app.selected_host(), "kikir");
+        app.move_selection(1);
+        assert_eq!(app.selected_host(), "alpha");
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 1)].symbol(), "K");
+        assert_eq!(buffer[(0, 7)].symbol(), "─");
+        assert_eq!(buffer[(0, 7)].fg, MUTED);
+        assert_eq!(buffer[(0, 8)].symbol(), "▌");
+        assert_eq!(buffer[(1, 8)].symbol(), "A");
+        assert_eq!(buffer[(1, 9)].symbol(), "B");
+
+        app.update_host(
+            host("alpha", HostState::Unreachable("timeout".into())),
+            false,
+        );
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 8)].symbol(), "▌");
+        assert_eq!(app.selected_host(), "alpha");
+
+        app.update_host(host("beta", HostState::Reachable), false);
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 2)].symbol(), "B");
+        assert_eq!(buffer[(0, 9)].symbol(), "▌");
+        assert_eq!(app.selected_host(), "alpha");
+
+        app.begin_filter();
+        app.insert('k');
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 8)].symbol(), " ");
+    }
 
     #[test]
     fn active_subagents_take_marker_priority() {
