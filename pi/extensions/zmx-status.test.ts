@@ -53,7 +53,7 @@ test("publishes and clears canonical ZMX labels", async () => {
     return {};
   };
 
-  await publishZmxStatus("work-api", "working", 1234, 5678, 2, 3, runner);
+  await publishZmxStatus("work-api", "working", 1234, 5678, 2, 3, true, runner);
   await clearZmxStatus("work-api", runner);
 
   assert.deepEqual(invocations, [
@@ -66,11 +66,12 @@ test("publishes and clears canonical ZMX labels", async () => {
         "pi_heartbeat=5678",
         "pi_subagents=2",
         "pi_bg_tasks=3",
+        "pi_compacting=1",
       ],
       prefix: "",
     },
     {
-      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks="],
+      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting="],
       prefix: "",
     },
   ]);
@@ -219,6 +220,44 @@ test("refreshes registry snapshots across settlement, silent stops and missed no
     running = 2;
     await invoke(handlers, "session_start");
     assert.deepEqual(updates.at(-1), ["waiting", 1, 2]);
+  } finally {
+    await invoke(handlers, "session_shutdown");
+    if (originalSession === undefined) delete process.env.ZMX_SESSION;
+    else process.env.ZMX_SESSION = originalSession;
+  }
+});
+
+test("compaction preserves the underlying state and clears on every terminal event", async () => {
+  const originalSession = process.env.ZMX_SESSION;
+  process.env.ZMX_SESSION = "work-api";
+  const updates: [ZmxPiState, boolean][] = [];
+  const { handlers } = register(
+    createZmxStatusExtension({
+      isSubagentChild: false,
+      readActiveSubagents: async () => 0,
+      publish: async (_, state, _pid, _heartbeat, _agents, _tasks, compacting) => {
+        updates.push([state, compacting]);
+      },
+      clear: async () => {},
+    }),
+  );
+  try {
+    await invoke(handlers, "session_start");
+    await invoke(handlers, "session_before_compact", { reason: "manual" });
+    assert.deepEqual(updates.at(-1), ["waiting", true]);
+    await invoke(handlers, "session_compact");
+    assert.deepEqual(updates.at(-1), ["waiting", false]);
+    await invoke(handlers, "agent_start");
+    for (const aborted of [true, false]) {
+      await invoke(handlers, "session_before_compact", { reason: "overflow" });
+      assert.deepEqual(updates.at(-1), ["working", true]);
+      await invoke(handlers, "session_compact_failed", { aborted });
+      assert.deepEqual(updates.at(-1), ["working", false]);
+    }
+    await invoke(handlers, "session_before_compact", { reason: "threshold" });
+    await invoke(handlers, "session_shutdown");
+    await invoke(handlers, "session_start");
+    assert.deepEqual(updates.at(-1), ["waiting", false]);
   } finally {
     await invoke(handlers, "session_shutdown");
     if (originalSession === undefined) delete process.env.ZMX_SESSION;

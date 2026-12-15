@@ -38,6 +38,7 @@ type Dependencies = {
     heartbeat: number,
     activeSubagents: number,
     activeBackgroundTasks: number,
+    compacting: boolean,
   ) => Promise<void>;
   clear?: (session: string) => Promise<void>;
   readActiveSubagents?: (events: EventBus) => Promise<number>;
@@ -74,6 +75,7 @@ export const publishZmxStatus = async (
   heartbeat: number,
   activeSubagents: number,
   activeBackgroundTasks: number,
+  compacting: boolean,
   runner: ZmxRunner = runZmx,
 ): Promise<void> => {
   await runner(
@@ -85,6 +87,7 @@ export const publishZmxStatus = async (
       `pi_heartbeat=${heartbeat}`,
       `pi_subagents=${activeSubagents}`,
       `pi_bg_tasks=${activeBackgroundTasks}`,
+      `pi_compacting=${Number(compacting)}`,
     ],
     zmxOptions(),
   );
@@ -92,7 +95,7 @@ export const publishZmxStatus = async (
 
 export const clearZmxStatus = async (session: string, runner: ZmxRunner = runZmx): Promise<void> => {
   await runner(
-    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks="],
+    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting="],
     zmxOptions(),
   );
 };
@@ -166,6 +169,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     let running = false;
     let activeSubagents = 0;
     let activeBackgroundTasks = 0;
+    let compacting = false;
     let timer: Timer | undefined;
     let refreshTimer: Timeout | undefined;
     let generation = 0;
@@ -193,7 +197,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       const currentSession = session;
       const heartbeat = Math.floor(now() / 1_000);
       return enqueue(() =>
-        publish(currentSession, nextState, pid, heartbeat, activeSubagents, activeBackgroundTasks),
+        publish(currentSession, nextState, pid, heartbeat, activeSubagents, activeBackgroundTasks, compacting),
       );
     };
 
@@ -237,6 +241,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       running = false;
       activeSubagents = 0;
       activeBackgroundTasks = 0;
+      compacting = false;
       await writes.catch(() => {});
       if (!previousSession) return;
       try {
@@ -276,7 +281,19 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       }
     };
 
+    // Manual compaction can start while waiting; automatic compaction can interrupt a run.
+    const finishCompaction = () => {
+      compacting = false;
+      return update(state);
+    };
+
     pi.on("session_start", start);
+    pi.on("session_before_compact", () => {
+      compacting = true;
+      return update(state);
+    });
+    pi.on("session_compact", finishCompaction);
+    pi.on("session_compact_failed", finishCompaction);
     pi.on("tool_execution_end", ({ toolName }) => {
       if (toolName === "bash" || toolName === "bg_stop") refreshBackgroundTasks();
     });

@@ -342,7 +342,10 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
                     .get(key)
                     .and_then(|value| value.parse::<usize>().ok())
             })
-            .fold(0, usize::saturating_add)
+            .fold(
+                usize::from(fields.get("pi_compacting") == Some(&"1")),
+                usize::saturating_add,
+            )
     } else {
         0
     };
@@ -447,6 +450,19 @@ mod tests {
             );
             assert_eq!(
                 parse_session("kikir", &line, 120).unwrap().active_jobs,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn compaction_counts_as_work_only_while_fresh() {
+        for (flag, now, expected) in [("1", 120, 1), ("0", 120, 0), ("bad", 120, 0), ("1", 131, 0)]
+        {
+            let line =
+                format!("name=demo\tpi_state=waiting\tpi_heartbeat=100\tpi_compacting={flag}");
+            assert_eq!(
+                parse_session("kikir", &line, now).unwrap().active_jobs,
                 expected
             );
         }
