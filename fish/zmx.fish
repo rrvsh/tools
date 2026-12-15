@@ -32,7 +32,7 @@ function __zmx_attach
     ZMX_MURDER_TOKEN="$token" \
     ZMX_TRACK_ENV="$__zmx_tracked_envs" \
     ZMX_SESSION_PREFIX= \
-    zmx attach "$session"
+    zmx attach "$session" $argv[2..]
   set -l attach_status $status
   set -l sessions (env ZMX_SESSION_PREFIX= zmx list --short 2>/dev/null)
 
@@ -479,9 +479,14 @@ function __zmx-picker-attach-selected
   set -l current_host $argv[2]
   set -l host $argv[3]
   set -l session $argv[4]
+  set -l startup
+  if test "$argv[5]" = pi
+    # ZMX only runs the command when creating a session. Keep Fish after Pi exits.
+    set startup fish -ilC pi
+  end
   set -g __zmx_selected_session "$host/$session"
   if test "$host" = "$current_host"
-    __zmx_attach "$session"
+    __zmx_attach "$session" $startup
     return $status
   end
 
@@ -514,7 +519,7 @@ function __zmx-picker-attach-selected
       ZMX_MURDER_TOKEN='$token' \\
       ZMX_TRACK_ENV='$__zmx_tracked_envs' \\
       ZMX_SESSION_PREFIX= \\
-      zmx attach \"\$session\"
+      zmx attach \"\$session\" $startup
     set attach_status \$status
     set sessions (env ZMX_SESSION_PREFIX= zmx list --short 2>/dev/null)
 
@@ -567,7 +572,7 @@ function __zmx-select-tui
     return 130
   end
 
-  __zmx-picker-attach-selected "$anchor" "$current_host" "$selected[1]" "$selected[2]"
+  __zmx-picker-attach-selected "$anchor" "$current_host" "$selected[1]" "$selected[2]" $selected[3]
 end
 
 function zmx-select

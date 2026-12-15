@@ -31,12 +31,19 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_body(frame, app, layout[1]);
     draw_footer(frame, app, layout[2]);
     match app.mode {
-        Mode::New => draw_input_modal(frame, "New session", "example: api-review", &app.input),
+        Mode::New => draw_input_modal(
+            frame,
+            "New session",
+            "example: api-review",
+            &app.input,
+            Some(" ↵ Create   Ctrl-P Create + Pi "),
+        ),
         Mode::Rename => draw_input_modal(
             frame,
             "Rename session",
             "example: billing-review",
             &app.input,
+            None,
         ),
         Mode::ConfirmKill => {
             let name = app
@@ -246,7 +253,8 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let help = match app.mode {
         Mode::Filter => "type to filter  ↵ keep  esc clear/back",
         Mode::Normal => "↵ open  n new  r rename  x close  / filter  R refresh  esc return  q quit",
-        Mode::New | Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",
+        Mode::New => "↵ create  ctrl-p create + Pi  ctrl-u clear  esc cancel",
+        Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",
         Mode::ConfirmKill => "y close session  n/esc cancel",
         Mode::TargetLost => "↵/esc dismiss",
     };
@@ -261,9 +269,22 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
 }
 
-fn draw_input_modal(frame: &mut Frame, title: &str, placeholder: &str, input: &str) {
+fn draw_input_modal(
+    frame: &mut Frame,
+    title: &str,
+    placeholder: &str,
+    input: &str,
+    actions: Option<&str>,
+) {
     let area = centered(64, 7, frame.area());
     frame.render_widget(Clear, area);
+    let mut block = Block::default()
+        .title(format!(" {title} "))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(ACCENT));
+    if let Some(actions) = actions {
+        block = block.title_bottom(actions);
+    }
     let value = if input.is_empty() { placeholder } else { input };
     frame.render_widget(
         Paragraph::new(value)
@@ -272,12 +293,7 @@ fn draw_input_modal(frame: &mut Frame, title: &str, placeholder: &str, input: &s
             } else {
                 Color::White
             }))
-            .block(
-                Block::default()
-                    .title(format!(" {title} "))
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(ACCENT)),
-            ),
+            .block(block),
         area,
     );
 }

@@ -31,27 +31,15 @@ fn main() -> Result<()> {
         app.status = std::mem::take(&mut status);
         let outcome = run_tui(&mut app, backend.clone())?;
         match outcome {
-            Outcome::Attach(key) => {
+            Outcome::Open { key, launch_pi } => {
                 if let Some(path) = &options.result_file {
-                    write_result(path, &key)?;
+                    let action = if launch_pi { "pi\n" } else { "" };
+                    fs::write(path, format!("{}\n{}\n{action}", key.host, key.name))
+                        .with_context(|| format!("could not write {}", path.display()))?;
                     return Ok(());
                 }
                 anchor = Some(key.clone());
-                if let Err(error) = backend.attach(&key) {
-                    status = error.to_string();
-                }
-            }
-            Outcome::Create { host, name } => {
-                let key = SessionKey {
-                    host: host.clone(),
-                    name: name.clone(),
-                };
-                if let Some(path) = &options.result_file {
-                    write_result(path, &key)?;
-                    return Ok(());
-                }
-                anchor = Some(key);
-                if let Err(error) = backend.create(&host, &name) {
+                if let Err(error) = backend.attach(&key, launch_pi) {
                     status = error.to_string();
                 }
             }
@@ -165,6 +153,11 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             _ => {}
         },
         Mode::New | Mode::Rename => match key.code {
+            KeyCode::Char('p')
+                if app.mode == Mode::New && key.modifiers == KeyModifiers::CONTROL =>
+            {
+                return app.submit_new(true);
+            }
             KeyCode::Enter => return app.submit(),
             KeyCode::Esc => app.cancel_mode(),
             KeyCode::Backspace => app.backspace(),
@@ -229,11 +222,6 @@ impl Options {
     }
 }
 
-fn write_result(path: &PathBuf, key: &SessionKey) -> Result<()> {
-    fs::write(path, format!("{}\n{}\n", key.host, key.name))
-        .with_context(|| format!("could not write {}", path.display()))
-}
-
 fn parse_key(value: &str, default_host: &str) -> Option<SessionKey> {
     if value.is_empty() {
         return None;
@@ -273,6 +261,19 @@ impl Drop for TerminalGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_p_only_launches_pi_for_a_valid_new_session() {
+        let mut app = App::new(vec![], "local".into(), None);
+        let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        app.begin_new();
+        assert!(handle_key(&mut app, ctrl_p).is_none());
+        app.input = " demo ".into();
+        assert!(matches!(handle_key(&mut app, ctrl_p),
+            Some(Outcome::Open { key, launch_pi: true }) if key.host == "local" && key.name == "demo"));
+        app.mode = Mode::Rename;
+        assert!(handle_key(&mut app, ctrl_p).is_none());
+    }
 
     #[test]
     fn parses_qualified_and_local_anchors() {

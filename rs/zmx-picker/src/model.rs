@@ -40,8 +40,7 @@ pub enum Mode {
 
 #[derive(Clone, Debug)]
 pub enum Outcome {
-    Attach(SessionKey),
-    Create { host: String, name: String },
+    Open { key: SessionKey, launch_pi: bool },
     Rename { key: SessionKey, title: String },
     Kill(SessionKey),
     Refresh,
@@ -187,6 +186,21 @@ impl App {
         }
     }
 
+    pub fn submit_new(&mut self, launch_pi: bool) -> Option<Outcome> {
+        let name = self.input.trim();
+        if name.is_empty() {
+            self.status = "Session name cannot be empty.".to_owned();
+            return None;
+        }
+        Some(Outcome::Open {
+            key: SessionKey {
+                host: self.selected_host(),
+                name: name.to_owned(),
+            },
+            launch_pi,
+        })
+    }
+
     pub fn submit(&mut self) -> Option<Outcome> {
         match self.mode {
             Mode::Filter => {
@@ -195,17 +209,7 @@ impl App {
                 self.mode = Mode::Normal;
                 None
             }
-            Mode::New => {
-                let name = self.input.trim();
-                if name.is_empty() {
-                    self.status = "Session name cannot be empty.".to_owned();
-                    return None;
-                }
-                Some(Outcome::Create {
-                    host: self.selected_host(),
-                    name: name.to_owned(),
-                })
-            }
+            Mode::New => self.submit_new(false),
             Mode::Rename => {
                 let key = self.selected_key()?;
                 Some(Outcome::Rename {
@@ -219,7 +223,10 @@ impl App {
                     self.begin_new();
                     None
                 }
-                RowKey::Session(key) => Some(Outcome::Attach(key)),
+                RowKey::Session(key) => Some(Outcome::Open {
+                    key,
+                    launch_pi: false,
+                }),
             },
         }
     }
@@ -232,7 +239,12 @@ impl App {
     }
 
     pub fn escape(&self) -> Outcome {
-        self.anchor.clone().map_or(Outcome::Quit, Outcome::Attach)
+        self.anchor
+            .clone()
+            .map_or(Outcome::Quit, |key| Outcome::Open {
+                key,
+                launch_pi: false,
+            })
     }
 
     pub fn request_preview(
@@ -529,7 +541,7 @@ mod tests {
         app.insert('x');
         assert!(matches!(
             app.submit(),
-            Some(Outcome::Create { host, name }) if host == "alpha" && name == "x"
+            Some(Outcome::Open { key, launch_pi: false }) if key.host == "alpha" && key.name == "x"
         ));
     }
 
@@ -610,7 +622,7 @@ mod tests {
         app.replace_snapshots(snapshots);
         assert!(matches!(
             app.submit(),
-            Some(Outcome::Create { host, name }) if host == "kikir" && name == "x"
+            Some(Outcome::Open { key, launch_pi: false }) if key.host == "kikir" && key.name == "x"
         ));
     }
 

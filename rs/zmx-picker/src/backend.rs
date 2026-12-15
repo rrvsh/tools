@@ -119,16 +119,22 @@ impl Backend {
         Ok(rows[start..].join("\n"))
     }
 
-    pub fn attach(&self, key: &SessionKey) -> Result<()> {
+    pub fn attach(&self, key: &SessionKey, launch_pi: bool) -> Result<()> {
+        let mut args = vec!["attach", key.name.as_str()];
+        if launch_pi {
+            // Fish runs Pi after login configuration and stays interactive when Pi exits.
+            args.extend(["fish", "-ilC", "pi"]);
+        }
         let status = if key.host == self.local_host {
             Command::new("env")
-                .args(["ZMX_SESSION_PREFIX=", "zmx", "attach", &key.name])
+                .args(["ZMX_SESSION_PREFIX=", "zmx"])
+                .args(&args)
                 .status()
         } else {
             Command::new("ssh")
                 .args(ssh_options(true))
                 .arg(&key.host)
-                .arg(remote_zmx(&["attach", &key.name]))
+                .arg(remote_zmx(&args))
                 .status()
         }
         .with_context(|| format!("could not attach to {}/{}", key.host, key.name))?;
@@ -136,13 +142,6 @@ impl Backend {
             bail!("attach exited with {status}");
         }
         Ok(())
-    }
-
-    pub fn create(&self, host: &str, name: &str) -> Result<()> {
-        self.attach(&SessionKey {
-            host: host.to_owned(),
-            name: name.to_owned(),
-        })
     }
 
     pub fn rename(&self, key: &SessionKey, title: &str) -> Result<()> {
