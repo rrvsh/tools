@@ -78,6 +78,7 @@ in
           '';
         };
         programs = {
+          quickshell.palette.openMusicLibrary = lib.getExe openMusicLibrary;
           rmpc = {
             enable = true;
             config = ''

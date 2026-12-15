@@ -395,6 +395,7 @@
     {
       home-manager.sharedModules = [
         {
+          programs.quickshell.palette.rebootToWindows = "/run/current-system/sw/bin/reboot-to-windows";
           wayland.windowManager.hyprland.settings.bind = lib.mkAfter [
             {
               _args = [
