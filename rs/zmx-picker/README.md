@@ -28,6 +28,7 @@ It shows:
 | --- | --- |
 | `Enter` | Open the selected session |
 | `n` | Create a session on the selected host |
+| `Ctrl-P` | In New session, create and launch Pi. Exit Pi to return to Fish. |
 | `r` | Rename the selected session |
 | `x` | Close the selected session |
 | `/` | Filter sessions |

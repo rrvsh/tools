@@ -76,7 +76,7 @@ assert_equal (printf 'test\t\t\ttest: unreachable') "$unreachable_status" 'unrea
 set -l zmx_log "$stub_directory/zmx.log"
 set -l current_host (hostname -s)
 printf '#!/bin/sh\nprintf "args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\ncase "$1" in\n  attach) exit 0 ;;\n  list) printf "source\\ntarget\\n" ;;\nesac\n' >"$stub_directory/zmx"
-printf '#!/bin/sh\nprintf "picker args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = --result-file ]; then\n    shift\n    printf "%%s\\ntarget\\n" "$ZMX_TEST_HOST" >"$1"\n    exit 0\n  fi\n  shift\ndone\nexit 2\n' >"$stub_directory/zmx-picker"
+printf '#!/bin/sh\nprintf "picker args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = --result-file ]; then\n    shift\n    printf "%%s\\ntarget\\n%%s\\n" "$ZMX_TEST_HOST" "$ZMX_TEST_ACTION" >"$1"\n    exit 0\n  fi\n  shift\ndone\nexit 2\n' >"$stub_directory/zmx-picker"
 printf '#!/bin/sh\nexit 1\n' >"$stub_directory/ssh"
 command chmod +x "$stub_directory/zmx" "$stub_directory/zmx-picker" "$stub_directory/ssh"
 set -lx ZMX_TEST_LOG "$zmx_log"
@@ -93,6 +93,11 @@ set -l selected_attach (string match 'args=attach target' (string split \n -- (s
 assert_equal 'args=attach target' "$selected_attach" 'picker attaches to the selected session'
 set -l source_kill (string match 'args=kill source' (string split \n -- (string collect <"$zmx_log")))
 assert_equal 0 (count $source_kill) 'switching sessions does not clean up the previous session'
+
+set -lx ZMX_TEST_ACTION pi
+zmx-select "$current_host/source"
+set -l pi_attach (string match 'args=attach target fish *' (string split \n -- (string collect <"$zmx_log")))
+assert_equal 'args=attach target fish -ilC pi' "$pi_attach" 'Ctrl-P starts Pi in interactive Fish'
 
 printf '#!/bin/sh\nprintf "picker args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\nexit 130\n' >"$stub_directory/zmx-picker"
 printf '' >"$zmx_log"
