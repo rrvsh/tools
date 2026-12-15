@@ -1,0 +1,19 @@
+[indicator]
+parent = { fg = "#d5a34c", bg = "#181818" }
+current = { fg = "#181818", bg = "#d5a34c", bold = true }
+padding = { open = " ", close = " " }
+
+[filetype]
+rules = [
+  { mime = "**/audio/*", fg = "#eee8dd" },
+  { url = "*/", fg = "#d5a34c" },
+]
+
+[icon]
+dirs = []
+files = []
+exts = []
+conds = [
+  { if = "dir", text = "/" },
+  { if = "any", text = "-" },
+]

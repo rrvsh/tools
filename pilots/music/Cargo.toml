@@ -1,0 +1,10 @@
+[package]
+name = "music"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+gst = { package = "gstreamer", version = "0.24" }
+libmpv2 = { version = "7", default-features = false }
+serde_json = "1"
