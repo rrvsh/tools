@@ -288,11 +288,39 @@ impl App {
         (hosts, sessions)
     }
 
-    pub fn replace_snapshots(&mut self, snapshots: Vec<HostSnapshot>) {
+    pub fn update_host(&mut self, snapshot: HostSnapshot, follow_anchor: bool) {
+        let Some(host) = self
+            .snapshots
+            .iter()
+            .position(|host| host.name == snapshot.name)
+        else {
+            return;
+        };
+        // Prefer the first available session until the original session arrives.
+        let restore = follow_anchor
+            && (self.selected_session().is_none()
+                || snapshot
+                    .sessions
+                    .iter()
+                    .any(|s| Some(&s.key) == self.anchor.as_ref()));
+        self.snapshots[host] = snapshot;
+        self.refresh_rows(restore);
+    }
+
+    #[cfg(test)]
+    fn replace_snapshots(&mut self, snapshots: Vec<HostSnapshot>) {
+        self.snapshots = snapshots;
+        self.refresh_rows(false);
+    }
+
+    fn refresh_rows(&mut self, restore: bool) {
         let selected = self.selected_row_key();
         let create_host = (self.mode == Mode::New).then(|| self.selected_host());
-        self.snapshots = snapshots;
         self.rebuild_rows();
+        if restore {
+            self.restore_selection();
+            return;
+        }
         if let Some(index) = self.rows.iter().position(|row| Some(row.key()) == selected) {
             self.selected = index;
             return;
@@ -408,6 +436,36 @@ mod tests {
             "kikir".to_owned(),
             None,
         )
+    }
+
+    #[test]
+    fn late_anchor_only_takes_focus_before_navigation() {
+        for navigate in [false, true] {
+            let local = app().snapshots.remove(0);
+            let remote = other_host();
+            let anchor = remote.sessions[0].key.clone();
+            // The second host in display order responds first.
+            let pending = [&remote, &local]
+                .into_iter()
+                .map(|host| HostSnapshot {
+                    state: HostState::Connecting,
+                    sessions: Vec::new(),
+                    ..host.clone()
+                })
+                .collect();
+            let mut app = App::new(pending, local.name.clone(), Some(anchor.clone()));
+            app.update_host(local, true);
+            assert_eq!(app.selected_key().unwrap().name, "one");
+            if navigate {
+                app.move_selection(1);
+            }
+            let selected = app.selected_key().unwrap();
+            app.update_host(remote, !navigate);
+            assert_eq!(
+                app.selected_key(),
+                Some(if navigate { selected } else { anchor })
+            );
+        }
     }
 
     #[test]

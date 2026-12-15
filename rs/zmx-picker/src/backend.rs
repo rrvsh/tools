@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     io::{self, Read},
     process::{Command, Output, Stdio},
+    sync::mpsc,
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -32,6 +33,7 @@ pub struct Session {
 
 #[derive(Clone, Debug)]
 pub enum HostState {
+    Connecting,
     Reachable,
     Unreachable(String),
 }
@@ -79,20 +81,29 @@ impl Backend {
         &self.local_host
     }
 
-    pub fn load(&self) -> Vec<HostSnapshot> {
-        let handles = self
-            .hosts
+    pub fn placeholders(&self) -> Vec<HostSnapshot> {
+        self.hosts
             .iter()
-            .cloned()
-            .map(|host| {
-                let local = host == self.local_host;
-                thread::spawn(move || load_host(host, local))
+            .map(|host| HostSnapshot {
+                name: host.clone(),
+                local: host == &self.local_host,
+                state: HostState::Connecting,
+                sessions: Vec::new(),
             })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .filter_map(|handle| handle.join().ok())
             .collect()
+    }
+
+    pub fn load(&self) -> mpsc::Receiver<HostSnapshot> {
+        let (tx, rx) = mpsc::channel();
+        for host in &self.hosts {
+            let local = host == &self.local_host;
+            let host = host.clone();
+            let tx = tx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(load_host(host, local));
+            });
+        }
+        rx
     }
 
     pub fn preview(&self, key: &SessionKey, lines: usize) -> Result<String> {
