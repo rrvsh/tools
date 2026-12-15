@@ -36,18 +36,12 @@ in
           inputs.hypr-dynamic-cursors.packages.${pkgs.stdenv.hostPlatform.system}.hypr-dynamic-cursors
         ];
         settings = {
-          monitor = [
-            {
-              output = "HDMI-A-1";
-              mode = "3840x2160@160";
-              position = "auto";
-              scale = 2;
-            }
+          monitor = lib.mkDefault [
             {
               output = "";
               mode = "preferred";
               position = "auto";
-              scale = 2;
+              scale = 1;
             }
           ];
           config = {

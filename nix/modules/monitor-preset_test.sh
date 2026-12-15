@@ -4,7 +4,7 @@ set -euo pipefail
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-module=${1:-$(dirname "$0")/quickshell.nix}
+module=${1:-$(dirname "$0")/nemesis-display.nix}
 app=$(sed -n '/monitorPreset = pkgs.writeShellApplication {/,/^ *};$/p' "$module")
 # Evaluate only the helper text. Never put ddcutil or real devices in the fixture.
 mkdir "$tmp/bin"

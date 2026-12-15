@@ -22,10 +22,12 @@ Scope {
     property string monitorPreset: "unknown"
     property string musicFileName: "nothing playing"
     property string typingMinutes: "0"
-    readonly property string hostName: String(Quickshell.env("HOSTNAME") || "nemesis").split(".")[0]
+    readonly property string hostName: String(Quickshell.env("HOSTNAME") || "local").split(".")[0]
     readonly property var hyprlandMonitor: Hyprland.monitorFor(root.modelData)
     readonly property bool fullscreen: root.hyprlandMonitor?.activeWorkspace?.hasFullscreen ?? false
-    readonly property var musicPlayer: Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null
+    readonly property var paletteActions: "@palette@"
+    readonly property var monitorPresets: root.paletteActions.display?.presets ?? []
+    readonly property var musicPlayer: root.paletteActions.mpc ? Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null : null
     readonly property var paletteCommands: [
         {
             label: "new window:",
@@ -42,26 +44,15 @@ Scope {
             ]
         },
         {
+            available: root.monitorPresets.length > 0,
             label: "display:",
-            text: "display: [standard] game 1 game 2",
-            options: [
-                {
-                    label: "standard",
-                    preset: "standard"
-                },
-                {
-                    label: "game 1",
-                    preset: "game1"
-                },
-                {
-                    label: "game 2",
-                    preset: "game2"
-                }
-            ]
+            text: `display: [${root.monitorPresets.map(option => option.label).join(" ")}]`,
+            options: root.monitorPresets
         },
         {
+            available: !!root.paletteActions.openMusicLibrary,
             label: `${root.musicPlayer?.playbackState === MprisPlaybackState.Playing ? "now playing" : "paused"}: ${root.musicFileName}`,
-            command: ["open-music-library"],
+            command: [root.paletteActions.openMusicLibrary],
             togglePlayback: true
         },
         {
@@ -69,11 +60,12 @@ Scope {
             command: ["open-typing-room"]
         },
         {
+            available: !!root.paletteActions.rebootToWindows,
             label: "reboot to: windows 11",
-            command: ["@rebootToWindows@"],
+            command: [root.paletteActions.rebootToWindows],
             destructive: true
         }
-    ]
+    ].filter(entry => entry.available !== false)
     readonly property string longestPaletteLabel: {
         let longest = "";
         for (const entry of root.paletteCommands) {
@@ -92,8 +84,8 @@ Scope {
     function setPaletteOpen(open) {
         paletteOpen = open;
         if (open) {
-            if (!monitorPresetProcess.running) {
-                monitorPresetProcess.command = ["@monitorPreset@", "get"];
+            if (root.paletteActions.display && !monitorPresetProcess.running) {
+                monitorPresetProcess.command = [root.paletteActions.display.command, "get"];
                 monitorPresetProcess.running = true;
             }
             if (!typingMinutesProcess.running)
@@ -119,7 +111,7 @@ Scope {
         root.machineCommand = `display: ${option.label}`;
         root.setPaletteOpen(false);
         commandResetTimer.restart();
-        monitorPresetProcess.command = ["@monitorPreset@", option.preset];
+        monitorPresetProcess.command = [root.paletteActions.display.command, option.preset];
         monitorPresetProcess.running = true;
     }
 
@@ -138,8 +130,8 @@ Scope {
     Process {
         id: musicFileProcess
 
-        command: ["@mpc@", "--format", "%file%", "current"]
-        running: true
+        command: root.paletteActions.mpc ? [root.paletteActions.mpc, "--format", "%file%", "current"] : []
+        running: !!root.paletteActions.mpc
         stdout: StdioCollector {
             onStreamFinished: root.updateMusicFileName(text)
         }
@@ -151,7 +143,7 @@ Scope {
         stdout: StdioCollector {
             onStreamFinished: {
                 const preset = text.trim();
-                if (["standard", "game1", "game2"].includes(preset))
+                if (root.monitorPresets.some(option => option.preset === preset))
                     root.monitorPreset = preset;
             }
         }
