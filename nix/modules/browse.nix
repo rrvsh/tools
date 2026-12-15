@@ -26,14 +26,48 @@ in
         ...
       }:
       let
-        browse =
-          inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.opencode-browse.overrideAttrs
-            (old: {
-              patches = (old.patches or [ ]) ++ [
+        agentFirefox = hostName == "kikir";
+        upstream = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.opencode-browse;
+        patched = upstream.overrideAttrs (
+          old:
+          {
+            patches =
+              (old.patches or [ ])
+              ++ [
                 ../packages/patches/browse-macos-hide-after-handoff.patch
                 ../packages/patches/browse-hyprland-handoff.patch
-              ];
-            });
+              ]
+              ++ lib.optional agentFirefox ../packages/patches/browse-agent-firefox.patch;
+          }
+          // lib.optionalAttrs agentFirefox {
+            postPatch = (old.postPatch or "") + ''
+              cp ${../packages/browse-firefox.rs} rust/crates/browse-relay/src/managed_firefox.rs
+            '';
+          }
+        );
+        browse =
+          if agentFirefox then
+            pkgs.writeShellScriptBin "browse" ''
+              if [[ ''${1-} == chrome ]]; then
+                shift
+                exec ${lib.getExe patched} "$@"
+              fi
+              # Browse prefers paired extensions even over a connected BiDi driver. Keep the
+              # CLI, MCP and SSH on one private relay outside the extension's fallback ports.
+              umask 077
+              export OPENCODE_BROWSER_HOME=${lib.escapeShellArg config.home.homeDirectory}/.local/share/browse-agents
+              if [[ -L $OPENCODE_BROWSER_HOME ]]; then
+                echo "Refusing a symlinked Browse agent home" >&2
+                exit 1
+              fi
+              export OPENCODE_BROWSER_PORT=20018
+              export OPENCODE_BROWSER_AGENT_FIREFOX=${pkgs.firefox-bin}/Applications/Firefox.app/Contents/MacOS/firefox
+              export OPENCODE_BROWSER_FIREFOX_DISCOVERY=0
+              unset OPENCODE_BROWSER_BIDI_URL OPENCODE_BROWSER_MACOS_HANDOFF_APP
+              exec ${lib.getExe patched} "$@"
+            ''
+          else
+            patched;
         remoteBrowseServers = builtins.listToAttrs (
           map (remoteHost: {
             name = "${remoteHost}-browse";
@@ -55,7 +89,7 @@ in
                 "/etc/profiles/per-user/${config.home.username}/bin/browse"
                 "mcp"
               ];
-              description = "Control the browser paired with ${remoteHost} over SSH";
+              description = "Use ${remoteHost}'s default Browse browser over SSH";
               exposure = "direct";
               timeout = 900;
             };
@@ -104,8 +138,14 @@ in
               browse = {
                 command = lib.getExe browse;
                 args = [ "mcp" ];
-                env.OPENCODE_BROWSER_HYPRLAND_HANDOFF_WORKSPACE = "browse";
-                description = "Control the browser paired with the local host, including human handoffs";
+                env = lib.optionalAttrs (!agentFirefox) {
+                  OPENCODE_BROWSER_HYPRLAND_HANDOFF_WORKSPACE = "browse";
+                };
+                description =
+                  if agentFirefox then
+                    "Use dedicated headless Firefox on Kikir. Only on request: browse human <numeric-tab-id>"
+                  else
+                    "Control the browser paired with the local host, including human handoffs";
                 exposure = "direct";
                 timeout = 900;
               };

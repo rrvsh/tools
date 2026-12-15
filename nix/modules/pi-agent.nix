@@ -141,13 +141,22 @@ in
             2. Use `web_search` or `fetch_content`.
             3. Use Browse.
 
-            The bare `browse` server controls the browser paired with the local host. A server named
-            `<hostname>-browse` controls that remote host's browser over SSH. Use the local browser by
-            default. Browser downloads, recordings, uploads, cookies, and handoffs belong to the selected host.
+            Use the local `browse` server by default. `<hostname>-browse` controls that host over SSH.
+            Downloads, recordings, uploads, cookies, and handoffs belong to the selected host.
 
-            On macOS, always start Browse's paired Chrome without a visible window using
-            `open -gj -a "Google Chrome" --args --no-startup-window`. Run it on the browser host,
-            over SSH when remote. Never omit `--no-startup-window`.
+            On Kikir, Browse starts dedicated headless Firefox automatically. Never attach a browser,
+            reuse a personal profile, or launch Chrome as a workaround. Only if explicitly requested,
+            use `browse chrome` with the already paired Chrome and select its browser ID explicitly.
+
+            For human input on Kikir, ask first. Only on explicit request run `browse human <numeric-tab-id>`
+            on Kikir (over SSH if remote) for your tab, not the normal in-page handoff. Finish your own
+            recordings and close only your other tabs. If busy, coordinate; never interrupt another agent.
+            This pauses managed Firefox automation and restarts the dedicated profile visibly on a blank
+            page. Only for a known safe public origin matching the tab, you may append that origin alone
+            (e.g. `https://example.com`); never pass a full URL or secrets. Persistent logins can survive,
+            but tabs, unsaved state and temporary logins may not. Start challenges and OTP flows headed
+            from the outset if possible; otherwise explain they may need restarting. Ask the user to quit
+            only that Firefox instance when done. Then open a new Browse tab, verify login and resume.
 
             Never control graphical applications with OS-wide keyboard or pointer injection,
             including `CGEvent`, AppleScript `System Events`, `cliclick`, or `pyautogui`. It can
