@@ -37,6 +37,7 @@ type Dependencies = {
     pid: number,
     heartbeat: number,
     activeSubagents: number,
+    activeBackgroundTasks: number,
   ) => Promise<void>;
   clear?: (session: string) => Promise<void>;
   readActiveSubagents?: (events: EventBus) => Promise<number>;
@@ -72,6 +73,7 @@ export const publishZmxStatus = async (
   pid: number,
   heartbeat: number,
   activeSubagents: number,
+  activeBackgroundTasks: number,
   runner: ZmxRunner = runZmx,
 ): Promise<void> => {
   await runner(
@@ -82,6 +84,7 @@ export const publishZmxStatus = async (
       `pi_pid=${pid}`,
       `pi_heartbeat=${heartbeat}`,
       `pi_subagents=${activeSubagents}`,
+      `pi_bg_tasks=${activeBackgroundTasks}`,
     ],
     zmxOptions(),
   );
@@ -89,7 +92,7 @@ export const publishZmxStatus = async (
 
 export const clearZmxStatus = async (session: string, runner: ZmxRunner = runZmx): Promise<void> => {
   await runner(
-    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents="],
+    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks="],
     zmxOptions(),
   );
 };
@@ -162,11 +165,12 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     let state: ZmxPiState = "waiting";
     let running = false;
     let activeSubagents = 0;
+    let activeBackgroundTasks = 0;
     let timer: Timer | undefined;
     let refreshTimer: Timeout | undefined;
     let generation = 0;
     let subagentRefreshGeneration = 0;
-    let subagentUnsubscribers: Array<() => void> = [];
+    let unsubscribers: Array<() => void> = [];
     let writes = Promise.resolve();
 
     const enqueue = (action: () => Promise<void>, currentGeneration = generation) => {
@@ -188,7 +192,13 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       if (!session) return Promise.resolve();
       const currentSession = session;
       const heartbeat = Math.floor(now() / 1_000);
-      return enqueue(() => publish(currentSession, nextState, pid, heartbeat, activeSubagents));
+      return enqueue(() =>
+        publish(currentSession, nextState, pid, heartbeat, activeSubagents, activeBackgroundTasks),
+      );
+    };
+
+    const refreshBackgroundTasks = () => {
+      if (session) pi.events.emit("bg-tasks:status-request", {});
     };
 
     const refreshSubagents = async () => {
@@ -220,12 +230,13 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       if (refreshTimer) cancelTimeout(refreshTimer);
       timer = undefined;
       refreshTimer = undefined;
-      for (const unsubscribe of subagentUnsubscribers) unsubscribe();
-      subagentUnsubscribers = [];
+      for (const unsubscribe of unsubscribers) unsubscribe();
+      unsubscribers = [];
       const previousSession = session;
       session = undefined;
       running = false;
       activeSubagents = 0;
+      activeBackgroundTasks = 0;
       await writes.catch(() => {});
       if (!previousSession) return;
       try {
@@ -241,12 +252,23 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       if (!session) return;
       state = "waiting";
       const currentGeneration = generation;
-      subagentUnsubscribers = subagentChangeEvents.map((event) =>
+      unsubscribers = subagentChangeEvents.map((event) =>
         (pi.events as EventBus).on(event, scheduleSubagentRefresh),
       );
+      unsubscribers.push(pi.events.on("bg-tasks:status", (data) => {
+        const count = (data as { running?: unknown } | undefined)?.running;
+        if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return;
+        if (count === activeBackgroundTasks) return;
+        activeBackgroundTasks = count;
+        void update(state);
+      }));
+      refreshBackgroundTasks();
       await update(state);
       void refreshSubagents();
-      timer = schedule(() => void update(state), heartbeatIntervalMs);
+      timer = schedule(() => {
+        refreshBackgroundTasks();
+        void update(state);
+      }, heartbeatIntervalMs);
       timer.unref?.();
       if (currentGeneration !== generation && timer) {
         cancel(timer);
@@ -255,6 +277,14 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     };
 
     pi.on("session_start", start);
+    pi.on("tool_execution_end", ({ toolName }) => {
+      if (toolName === "bash" || toolName === "bg_stop") refreshBackgroundTasks();
+    });
+    pi.on("message_end", ({ message }) => {
+      if (message.role === "custom" && message.customType === "bg-task-notification") {
+        refreshBackgroundTasks();
+      }
+    });
     pi.on("agent_start", () => {
       running = true;
       return update("working");
@@ -263,6 +293,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     pi.on("ui_prompt_end", () => update(running ? "working" : "waiting"));
     pi.on("agent_settled", () => {
       running = false;
+      refreshBackgroundTasks();
       return update("waiting");
     });
     pi.on("session_shutdown", stop);

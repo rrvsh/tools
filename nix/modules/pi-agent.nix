@@ -93,6 +93,11 @@ in
             # Warm eligible caches during active runs without paid refreshes while Pi is idle.
             cacheWarming = "streaming";
             packages = [
+              # Install the upstream modules, but only register our registry-aware entrypoint.
+              {
+                source = "npm:pi-bg-tasks@0.1.4";
+                extensions = [ ];
+              }
               "npm:pi-subagents@0.90.0"
               "npm:pi-web-access@0.48.0"
               "npm:pi-context-breadcrumbs@2.1.0"
@@ -108,6 +113,11 @@ in
               (projectRoot + "/pi/extensions/system-prompt-viewer.ts")
               (projectRoot + "/pi/extensions/codex-usage.ts")
               (projectRoot + "/pi/extensions/zmx-title.ts")
+              # Ignore the previous manually installed bootstrap without deleting it.
+              "-extensions/pi-bg-tasks/index.ts"
+              (pkgs.replaceVars (projectRoot + "/pi/extensions/bg-tasks.ts") {
+                bgTasks = "${config.home.homeDirectory}/.pi/agent/npm/node_modules/pi-bg-tasks/extensions/bg-tasks";
+              })
               (projectRoot + "/pi/extensions/zmx-status.ts")
               # The auto-discovered bootstrap registers the same reload_runtime tool.
               "-extensions/night-reload.ts"

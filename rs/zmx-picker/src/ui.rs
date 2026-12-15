@@ -219,7 +219,7 @@ fn render_row(row: &Row) -> ListItem<'static> {
             ]))
         }
         Row::Session(session) => {
-            let (marker, color) = session_marker(session.state, session.active_subagents);
+            let (marker, color) = session_marker(session.state, session.active_jobs);
             let clients = if session.clients > 0 {
                 format!("  {} attached", session.clients)
             } else {
@@ -238,8 +238,8 @@ fn render_row(row: &Row) -> ListItem<'static> {
     }
 }
 
-fn session_marker(state: AgentState, active_subagents: usize) -> (&'static str, Color) {
-    if active_subagents > 0 {
+fn session_marker(state: AgentState, active_jobs: usize) -> (&'static str, Color) {
+    if active_jobs > 0 {
         return ("◆", ACCENT);
     }
     match state {
@@ -396,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn active_subagents_take_marker_priority() {
+    fn active_jobs_take_marker_priority() {
         assert_eq!(session_marker(AgentState::Waiting, 1), ("◆", ACCENT));
         assert_eq!(session_marker(AgentState::Working, 2), ("◆", ACCENT));
         assert_eq!(session_marker(AgentState::Waiting, 0), ("!", WAITING));

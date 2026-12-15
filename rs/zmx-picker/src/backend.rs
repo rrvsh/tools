@@ -28,7 +28,7 @@ pub struct Session {
     pub title: String,
     pub clients: usize,
     pub state: AgentState,
-    pub active_subagents: usize,
+    pub active_jobs: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -334,11 +334,15 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
     } else {
         AgentState::Idle
     };
-    let active_subagents = if fresh {
-        fields
-            .get("pi_subagents")
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(0)
+    let active_jobs = if fresh {
+        ["pi_subagents", "pi_bg_tasks"]
+            .iter()
+            .filter_map(|key| {
+                fields
+                    .get(key)
+                    .and_then(|value| value.parse::<usize>().ok())
+            })
+            .fold(0, usize::saturating_add)
     } else {
         0
     };
@@ -350,7 +354,7 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         title,
         clients,
         state,
-        active_subagents,
+        active_jobs,
     })
 }
 
@@ -419,7 +423,7 @@ mod tests {
         assert_eq!(session.title, "review");
         assert_eq!(session.clients, 2);
         assert_eq!(session.state, AgentState::Waiting);
-        assert_eq!(session.active_subagents, 2);
+        assert_eq!(session.active_jobs, 2);
     }
 
     #[test]
@@ -436,15 +440,28 @@ mod tests {
     }
 
     #[test]
+    fn counts_background_tasks_independently_of_subagents() {
+        for (subagents, expected) in [("0", 1), ("invalid", 1), ("2", 3)] {
+            let line = format!(
+                "name=demo\tpi_state=waiting\tpi_heartbeat=100\tpi_bg_tasks=1\tpi_subagents={subagents}"
+            );
+            assert_eq!(
+                parse_session("kikir", &line, 120).unwrap().active_jobs,
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn expires_stale_agent_state() {
         let session = parse_session(
             "kikir",
-            "name=demo\tpi_state=working\tpi_heartbeat=100",
+            "name=demo\tpi_state=working\tpi_heartbeat=100\tpi_bg_tasks=1",
             131,
         )
         .unwrap();
         assert_eq!(session.state, AgentState::Idle);
-        assert_eq!(session.active_subagents, 0);
+        assert_eq!(session.active_jobs, 0);
     }
 
     #[test]

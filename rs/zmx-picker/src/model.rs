@@ -433,7 +433,7 @@ mod tests {
             title: title.to_owned(),
             clients: 0,
             state,
-            active_subagents: 0,
+            active_jobs: 0,
         }
     }
 
