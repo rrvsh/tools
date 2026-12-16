@@ -41,12 +41,9 @@
             services.hypridle.enable = lib.mkForce false;
           }
         ];
-        # The Pi extension flakes build natively on ARM but have not added aarch64-linux to their metadata yet.
-        nixpkgs.config.allowUnsupportedSystem = true;
         services = {
           getty.autologinUser = primaryUser.name;
           greetd.enable = lib.mkForce false;
-          openssh.enable = true;
           qemuGuest.enable = true;
           spice-vdagentd.enable = true;
           tuigreet.enable = lib.mkForce false;

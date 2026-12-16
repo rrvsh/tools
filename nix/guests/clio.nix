@@ -1,0 +1,65 @@
+{
+  config,
+  primaryUsers,
+  ...
+}:
+let
+  cfg = config.flake;
+in
+{
+  config.flake.machines.guests.nixos.clio = {
+    hostPlatform = "aarch64-linux";
+    primaryUser = primaryUsers.rafiq;
+    profiles = [
+      "graphical"
+      "development"
+    ];
+    modules = [
+      cfg.modules.nixos.user-primary
+      cfg.modules.nixos.desktop-guest
+      cfg.modules.nixos.music-player
+      {
+        # pi-marginalia builds on ARM Linux but its platform metadata excludes it.
+        nixpkgs.config.allowUnsupportedSystem = true;
+        home-manager.sharedModules = [
+          ({ lib, pkgs, ... }: {
+            # A fresh VM has no synced music folders yet. MPD needs its root at startup.
+            home.activation.createMusicDirectory = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              run mkdir -p "$HOME/Music"
+            '';
+            # Don't force software rendering on graphical apps launched from the terminal.
+            programs.fish.shellInit = ''
+              if set -q GHOSTTY_RESOURCES_DIR
+                set -e LIBGL_ALWAYS_SOFTWARE
+              end
+            '';
+            # The virtual GPU rejects Ghostty's EGL context. Wrap the shared build rather than recompiling it.
+            programs.ghostty.package = lib.mkForce (
+              let
+                ghostty = cfg.packages.aarch64-linux.ghostty-patched;
+              in
+              pkgs.symlinkJoin {
+                name = "ghostty-software-gl-${ghostty.version}";
+                paths = [ ghostty ];
+                inherit (ghostty) meta version;
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                postBuild = ''
+                  rm "$out/bin/ghostty"
+                  makeWrapper ${ghostty}/bin/ghostty "$out/bin/ghostty" --set LIBGL_ALWAYS_SOFTWARE 1
+
+                  # Desktop activation uses absolute paths, bypassing the wrapper on PATH.
+                  for service in share/dbus-1/services/com.mitchellh.ghostty.service \
+                                 share/systemd/user/app-com.mitchellh.ghostty.service; do
+                    rm "$out/$service"
+                    substitute "${ghostty}/$service" "$out/$service" \
+                      --replace-fail '${ghostty}/bin/ghostty' "$out/bin/ghostty"
+                  done
+                '';
+              }
+            );
+          })
+        ];
+      }
+    ];
+  };
+}
