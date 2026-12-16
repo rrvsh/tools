@@ -15,7 +15,7 @@ jobs:
   linux:
     name: Linux ${{ matrix.target }}
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/prime' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +24,12 @@ jobs:
           - .#packages.x86_64-linux.site-deploy
           - .#nixosConfigurations.hermes.config.system.build.toplevel
           - .#nixosConfigurations.nemesis.config.system.build.toplevel
+        include:
+          - target: .#nixosConfigurations.kikir-vm.config.system.build.toplevel
+            runner: ubuntu-24.04-arm
+            # Use the guest's agent package cache instead of the x86 CUDA cache.
+            cache: https://cache.numtide.com
+            key: niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
     steps:
       - name: Checkout repository
         timeout-minutes: 5
@@ -37,8 +43,8 @@ jobs:
         with:
           extra_nix_config: |
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
-            extra-substituters = https://cache.nixos-cuda.org
-            extra-trusted-public-keys = cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=
+            extra-substituters = ${{ matrix.cache || 'https://cache.nixos-cuda.org' }}
+            extra-trusted-public-keys = ${{ matrix.key || 'cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=' }}
 
       - name: Use Cachix
         uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0

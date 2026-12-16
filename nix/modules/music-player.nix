@@ -19,9 +19,7 @@ in
         openMusicLibrary = pkgs.writeShellApplication {
           name = "open-music-library";
           text = ''
-            exec ${
-              lib.getExe cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched
-            } --title=nemesis-rmpc --window-decoration=none --confirm-close-surface=false -e ${lib.getExe pkgs.rmpc}
+            exec ${lib.getExe config.programs.ghostty.package} --title=nemesis-rmpc --window-decoration=none --confirm-close-surface=false -e ${lib.getExe pkgs.rmpc}
           '';
         };
         playNow = pkgs.writeShellApplication {
