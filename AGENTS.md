@@ -99,6 +99,8 @@ The Nix config in `nix/` is organized as hosts, profiles, and atomic modules. Ho
 
 Nix flake inputs and source files must be tracked by git to be evaluated; remember to `git add` new files before evaluation/checks.
 
+Keep input revisions in `flake.lock`, not in `flake.nix` URLs. Support all configured systems unless there is a concrete platform blocker.
+
 Before adding a custom Nix package, search nixpkgs and established packaging repositories such as `numtide/llm-agents.nix`. Prefer an existing maintained package when one is available.
 
 ### Environment variables
