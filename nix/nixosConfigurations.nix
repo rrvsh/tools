@@ -17,6 +17,8 @@ let
     systemBuilder = inputs.nixpkgs.lib.nixosSystem;
     platformModules = cfg.modules.nixos;
     includeExtraConfig = true;
+    # Persistent desktops are neither physical machines nor disposable test VMs.
+    systemKind = "guest";
   }) cfg.machines.guests.nixos;
   vmSystems = lib.mapAttrs' (
     name: value:
@@ -81,12 +83,5 @@ in
     hosts.nixos = toolsLib.machines.systemOptions;
     guests.nixos = toolsLib.machines.systemOptions;
   };
-  config.flake.nixosConfigurations =
-    hostSystems
-    // guestSystems
-    // vmSystems
-    // {
-      # Preserve the original pilot build target while the VM has a distinct hostname.
-      kikir = guestSystems.kikir-vm;
-    };
+  config.flake.nixosConfigurations = hostSystems // guestSystems // vmSystems;
 }
