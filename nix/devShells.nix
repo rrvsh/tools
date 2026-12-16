@@ -21,6 +21,8 @@
         clippy
         rustc
         rustfmt
+        pkg-config
+        gst_all_1.gstreamer
       ];
       luaTools = with pkgs; [
         stylua
