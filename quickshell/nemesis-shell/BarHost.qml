@@ -51,9 +51,9 @@ Scope {
         },
         {
             available: !!root.paletteActions.openMusicLibrary,
-            label: `${root.musicPlayer?.playbackState === MprisPlaybackState.Playing ? "now playing" : "paused"}: ${root.musicFileName}`,
+            label: !root.paletteActions.mpc ? "music" : `${root.musicPlayer?.playbackState === MprisPlaybackState.Playing ? "now playing" : "paused"}: ${root.musicFileName}`,
             command: [root.paletteActions.openMusicLibrary],
-            togglePlayback: true
+            togglePlayback: !!root.paletteActions.mpc
         },
         {
             label: `typing room: ${root.typingMinutes} mins today`,
