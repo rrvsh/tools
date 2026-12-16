@@ -22,7 +22,7 @@ The media key targets are `music toggle`, `music pause` and `music stop`.
 For example, run `nix run .#music -- toggle` from the checkout.
 The standalone commands do not change desktop bindings or install a service.
 Stop the foreground daemon with Ctrl+C. Its socket lives in `$XDG_RUNTIME_DIR/music`
-(or `$TMPDIR/music` on macOS when `XDG_RUNTIME_DIR` is unset). On Nemesis with
+on Linux and `~/.local/state/music` on macOS. With
 the [desktop integration](../../docs/music/player.md), use the running service instead.
 
 Run the integration test on Linux with both packages, Python 3, tmux, FFmpeg,

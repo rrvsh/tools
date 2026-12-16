@@ -1,6 +1,6 @@
 # Music system
 
-The current music system has one narrow job: MusicGrabber acquires playable local files into a visible inbox, and Yazi opens local audio in the background player on Nemesis.
+The current music system has one narrow job: MusicGrabber acquires playable local files into a visible inbox, and Yazi opens local audio in the background player on graphical machines.
 
 The system does not yet organise the inbox, generate portable playlists, create stems or synchronize DJ-application analysis.
 
@@ -12,7 +12,7 @@ The system does not yet organise the inbox, generate portable playlists, create 
 | MusicGrabber | Finds recordings, downloads them, writes portable metadata and places them in its inbox |
 | slskd | Soulseek transport used by MusicGrabber |
 | Yazi | Browse local files and press Enter to play |
-| music | Single-track GStreamer playback through PipeWire on Nemesis |
+| music | Single-track GStreamer playback through PipeWire or CoreAudio |
 | Quickshell | Opens Yazi in the music directory |
 | Syncthing | Replicates `DJ` and `Mine` between Alpha and Nemesis |
 
@@ -104,7 +104,7 @@ The audio and `.lrc` file are separate files. If an audio file is moved manually
 
 ## Playback
 
-On Nemesis, Ctrl+Alt+3 opens Yazi in `~/Music`. Press Enter on an audio file
+On Hyprland and AeroSpace, Ctrl+Alt+3 opens Yazi in `~/Music`. Press Enter on an audio file
 to play it. The player reads files directly, including files outside the music
 directory. It does not index the library or advance to another file.
 

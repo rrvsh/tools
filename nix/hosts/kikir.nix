@@ -119,11 +119,10 @@ in
     modules = [
       cfg.modules.nixos.user-config
       cfg.modules.nixos.desktop-guest
-      cfg.modules.nixos.music-player
       {
         home-manager.sharedModules = [
           ({ lib, pkgs, ... }: {
-            # A fresh VM has no synced music folders yet. MPD needs its root at startup.
+            # Give the music launcher a directory before the first sync.
             home.activation.createMusicDirectory = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               run mkdir -p "$HOME/Music"
             '';

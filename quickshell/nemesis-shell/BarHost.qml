@@ -1,14 +1,12 @@
 pragma ComponentBehavior: Bound
 
 // PanelWindow is creatable at runtime despite the Quickshell 0.3.0 qmltypes annotation.
-// Mpris.players exposes values at runtime, but UntypedObjectModel omits it from qmltypes.
-// qmllint disable uncreatable-type missing-property
+// qmllint disable uncreatable-type
 
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
-import Quickshell.Services.Mpris
 import Quickshell.Wayland
 
 Scope {
@@ -20,14 +18,12 @@ Scope {
     property bool cursorVisible: true
     property string machineCommand: ""
     property string monitorPreset: "unknown"
-    property string musicFileName: "nothing playing"
     property string typingMinutes: "0"
     readonly property string hostName: String(Quickshell.env("HOSTNAME") || "local").split(".")[0]
     readonly property var hyprlandMonitor: Hyprland.monitorFor(root.modelData)
     readonly property bool fullscreen: root.hyprlandMonitor?.activeWorkspace?.hasFullscreen ?? false
     readonly property var paletteActions: "@palette@"
     readonly property var monitorPresets: root.paletteActions.display?.presets ?? []
-    readonly property var musicPlayer: root.paletteActions.mpc ? Mpris.players.values.find(player => player.dbusName === "org.mpris.MediaPlayer2.mpd") ?? null : null
     readonly property var paletteCommands: [
         {
             label: "new window:",
@@ -51,9 +47,8 @@ Scope {
         },
         {
             available: !!root.paletteActions.openMusicLibrary,
-            label: !root.paletteActions.mpc ? "music" : `${root.musicPlayer?.playbackState === MprisPlaybackState.Playing ? "now playing" : "paused"}: ${root.musicFileName}`,
-            command: [root.paletteActions.openMusicLibrary],
-            togglePlayback: !!root.paletteActions.mpc
+            label: "music",
+            command: [root.paletteActions.openMusicLibrary]
         },
         {
             label: `typing room: ${root.typingMinutes} mins today`,
@@ -115,26 +110,10 @@ Scope {
         monitorPresetProcess.running = true;
     }
 
-    function updateMusicFileName(value) {
-        const path = String(value).trim();
-        const segments = path.split("/");
-        root.musicFileName = segments[segments.length - 1] || "nothing playing";
-    }
-
     SystemClock {
         id: clock
 
         precision: SystemClock.Minutes
-    }
-
-    Process {
-        id: musicFileProcess
-
-        command: root.paletteActions.mpc ? [root.paletteActions.mpc, "--format", "%file%", "current"] : []
-        running: !!root.paletteActions.mpc
-        stdout: StdioCollector {
-            onStreamFinished: root.updateMusicFileName(text)
-        }
     }
 
     Process {
@@ -156,14 +135,6 @@ Scope {
         running: true
         stdout: StdioCollector {
             onStreamFinished: root.typingMinutes = text.trim() || "0"
-        }
-    }
-
-    Connections {
-        target: root.musicPlayer
-
-        function onMetadataChanged() {
-            musicFileProcess.running = true;
         }
     }
 
@@ -461,16 +432,9 @@ Scope {
 
                                 anchors.fill: parent
                                 enabled: commandRow.entry.options === undefined
-                                acceptedButtons: commandRow.entry.togglePlayback ? Qt.LeftButton | Qt.MiddleButton : Qt.LeftButton
                                 hoverEnabled: enabled
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: mouse => {
-                                    if (mouse.button === Qt.MiddleButton && commandRow.entry.togglePlayback) {
-                                        root.musicPlayer?.togglePlaying();
-                                        return;
-                                    }
-                                    root.runPaletteCommand(commandRow.entry);
-                                }
+                                onClicked: root.runPaletteCommand(commandRow.entry)
                             }
                         }
                     }

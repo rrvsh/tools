@@ -55,14 +55,14 @@ fn main() -> Result<()> {
     let command = args
         .next()
         .context("expected daemon, play PATH, toggle, pause or stop")?;
-    let dir = env::var_os("XDG_RUNTIME_DIR")
-        .or_else(|| {
-            cfg!(target_os = "macos")
-                .then(|| env::var_os("TMPDIR"))
-                .flatten()
-        })
-        .context("missing user runtime directory")?;
-    let dir = Path::new(&dir).join("music");
+    // launchd and terminal shells may have different temporary directories.
+    let dir = if cfg!(target_os = "macos") {
+        std::path::PathBuf::from(env::var_os("HOME").context("missing HOME")?)
+            .join(".local/state/music")
+    } else {
+        std::path::PathBuf::from(env::var_os("XDG_RUNTIME_DIR").context("missing XDG_RUNTIME_DIR")?)
+            .join("music")
+    };
     let socket = dir.join("control");
     if command != "daemon" {
         let mut request = command.as_bytes().to_vec();

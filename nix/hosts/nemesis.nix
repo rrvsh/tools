@@ -61,7 +61,6 @@ in
       cfg.modules.nixos.prismlauncher
       cfg.modules.nixos.slskd
       cfg.modules.nixos.musicgrabber
-      cfg.modules.nixos.yazi-music
       cfg.modules.nixos.gtnh-server
       cfg.modules.nixos.gtnh-backups
       cfg.modules.nixos.life-events

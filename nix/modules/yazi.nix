@@ -2,6 +2,8 @@
 let
   cfg = config.flake;
   osModule = {
+    # Graphical and development profiles both need Yazi; import its settings once.
+    key = "tools-yazi";
     home-manager.sharedModules = [ cfg.modules.homeManager.yazi ];
   };
 in
@@ -32,7 +34,7 @@ in
           text = ''
             exec ${lib.getExe python} ${./yazi-file-manager.py} \
               --ghostty ${lib.getExe config.programs.ghostty.package} \
-              --yazi ${lib.getExe yaziPackage} \
+              --yazi ${lib.getExe config.programs.yazi.finalPackage} \
               "$@"
           '';
         };

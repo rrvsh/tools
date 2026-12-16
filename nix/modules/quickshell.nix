@@ -24,7 +24,6 @@ in
         # The palette is a QML expression; parentheses distinguish an object from a binding block.
         paletteConfig = builtins.toJSON {
           inherit (palette) display openMusicLibrary rebootToWindows;
-          mpc = if config.services.mpd.enable then lib.getExe pkgs.mpc else null;
         };
         typingMinutes = pkgs.writeShellApplication {
           name = "typing-minutes";
