@@ -92,7 +92,7 @@
             # Let MusicGrabber inspect the complete DJ library for duplicate and
             # health checks, while confining everything it acquires to its own inbox.
             # A later organiser can move files elsewhere within DJ without crossing
-            # the library root used by MusicGrabber, MPD and Syncthing.
+            # the library root used by MusicGrabber and Syncthing.
             MUSIC_DIR = "${config.users.users.${primaryUser.name}.home}/Music/DJ";
 
             # Keep every MusicGrabber acquisition under a distinct handoff directory.
