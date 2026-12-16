@@ -4,11 +4,9 @@ Each development machine runs its own agent under your login. The room is
 invite-only. **The paired account can run shell commands as you**, without a
 worker sandbox. Only approve your own account on a machine you want to use.
 
-After activation, run once per machine. Skip `codex login` if already signed
-in. The starter uses your Codex subscription, not an OpenAI API key.
+After activation, connect Tailscale and pair each machine once:
 
 ```sh
-codex login
 cd ~/.mindroom
 chmod 700 .
 # Start fresh only. If config.yaml already exists, review it instead.
@@ -30,6 +28,15 @@ systemctl --user status mindroom
 launchctl kickstart gui/(id -u)/org.nix-community.home.mindroom
 launchctl print gui/(id -u)/org.nix-community.home.mindroom
 ```
+
+Open `http://<tailscale-ip>:8765` using the address from `tailscale ip -4`.
+The service retries if no Tailscale IPv4 address is available. It does not
+listen on localhost or the LAN. Tailnet policy must allow TCP 8765.
+
+Sign in with the dashboard key MindRoom generates in `~/.mindroom/.env`.
+Never set `MINDROOM_API_KEY` to an empty value: that disables authentication.
+Under **Credentials → Shared Model Connections → Connect Codex**, sign in
+with ChatGPT. No Codex CLI or OpenAI API key is required.
 
 Open the machine's room in MindRoom Chat. Start a new thread for each task.
 To disable automatic startup, remove `~/.mindroom/ready` and log out. On

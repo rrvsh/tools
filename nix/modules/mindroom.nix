@@ -1,14 +1,19 @@
 { config, ... }:
 let
   cfg = config.flake;
+  port = 8765;
 in
 {
   config.flake.modules = {
     darwin.mindroom.home-manager.sharedModules = [ cfg.modules.homeManager.mindroom ];
-    nixos.mindroom.home-manager.sharedModules = [ cfg.modules.homeManager.mindroom ];
+    nixos.mindroom = {
+      home-manager.sharedModules = [ cfg.modules.homeManager.mindroom ];
+      networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ port ];
+    };
     homeManager.mindroom =
       {
         hostName,
+        osConfig,
         lib,
         pkgs,
         ...
@@ -23,15 +28,16 @@ in
           cd "$HOME/.mindroom"
           # Never initiate interactive setup or start an unpaired agent at login.
           [[ -f ready && -f config.yaml && -f .env ]] || exit 0
-          export PATH="$HOME/.nix-profile/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH"
-          exec ${lib.getExe mindroom} run --no-service --no-api --config "$PWD/config.yaml"
+          # launchd lacks the login PATH; systemd already inherits the user environment.
+          ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''export PATH="${osConfig.environment.systemPath}"''}
+          # Never fall back to MindRoom's wildcard default while Tailscale is starting.
+          ip=$(${lib.getExe pkgs.tailscale} ip -4)
+          [[ "$ip" == 100.* ]] || exit 1
+          exec ${lib.getExe mindroom} run --no-service --api-host "$ip" --api-port ${toString port} --config "$PWD/config.yaml"
         '';
       in
       {
-        home.packages = [
-          mindroom
-          pkgs.codex
-        ];
+        home.packages = [ mindroom ];
         # Pairing edits config.yaml in place, so only manage a starter through Nix.
         home.file.".mindroom/starter.yaml".source = (pkgs.formats.yaml { }).generate "mindroom.yaml" {
           models.default = {

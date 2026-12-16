@@ -158,10 +158,7 @@
       checks.mindroom =
         pkgs.runCommand "mindroom-smoke"
           {
-            nativeBuildInputs = [
-              mindroomPackage
-              pkgs.codex
-            ];
+            nativeBuildInputs = [ mindroomPackage ];
           }
           ''
             export HOME="$TMPDIR/home"
@@ -170,7 +167,6 @@
             export XDG_DATA_HOME="$TMPDIR/data"
             mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
 
-            codex login --help | grep -F -- '--device-auth'
             mindroom version > "$out"
             grep -F '${version}' "$out"
             mindroom run --help >/dev/null
