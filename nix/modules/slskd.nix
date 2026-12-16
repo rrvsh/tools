@@ -60,10 +60,23 @@ in
                 export SLSKD_SLSK_PASSWORD="$(<${config.sops.secrets."slskd/soulseek-password".path})"
                 export SLSKD_USERNAME="$(<${config.sops.secrets."slskd/web-username".path})"
                 export SLSKD_PASSWORD="$(<${config.sops.secrets."slskd/web-password".path})"
+                # slskd binds every listed address at startup. Keep localhost working
+                # if Tailscale is late; relaunch slskd to pick up the tunnel later.
+                web_ips=127.0.0.1,::1
+                if tail_ips="$(${pkgs.coreutils}/bin/timeout 5 ${config.services.tailscale.package}/bin/tailscale ip)" &&
+                  assigned="$(/sbin/ifconfig -a | TAIL_IPS="$tail_ips" /usr/bin/awk '
+                    BEGIN { split(ENVIRON["TAIL_IPS"], addresses, "\n"); for (i in addresses) tail[addresses[i]] = 1 }
+                    /^[^[:space:]]/ { tunnel = $1 ~ /^utun[0-9]+:$/ }
+                    tunnel && ($1 == "inet" || $1 == "inet6") && ($2 in tail) { printf ",%s", $2 }
+                  ')"; then
+                  web_ips+="$assigned"
+                fi
                 cd ${package}/libexec/slskd
                 exec ${package}/libexec/slskd/slskd \
                   --app-dir ${pkgs.lib.escapeShellArg stateDir} \
-                  --config ${settings}
+                  --config ${settings} \
+                  --http-ip-address "$web_ips" \
+                  --https-ip-address "$web_ips"
               ''}"
             ];
             RunAtLoad = true;
