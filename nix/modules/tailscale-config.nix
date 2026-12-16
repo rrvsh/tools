@@ -8,7 +8,7 @@
     {
       services.tailscale = {
         enable = true;
-        # Enroll desktop guests interactively without sharing the fleet enrollment key.
+        # The provisioning host supplies a one-use key over SSH; guests keep only node state.
         authKeyFile = lib.mkIf (systemKind != "guest") config.sops.secrets."tailscale/authkey".path;
       };
       sops.secrets."tailscale/authkey" = lib.mkIf (systemKind != "guest") {

@@ -85,6 +85,7 @@
               age
               bacon
               nh
+              sops
               ssh-to-age
             ]);
           shellHook = rustShellHook + qmlShellHook;
