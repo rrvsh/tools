@@ -23,6 +23,11 @@ in
         nixpkgs.config.allowUnsupportedSystem = true;
         home-manager.sharedModules = [
           ({ lib, pkgs, ... }: {
+            # TTY autologin starts ActivityWatch before Hyprland imports WAYLAND_DISPLAY.
+            systemd.user.services.activitywatch-watcher-aw-watcher-window-wayland = {
+              Install.WantedBy = lib.mkForce [ "hyprland-session.target" ];
+              Unit.PartOf = [ "hyprland-session.target" ];
+            };
             # A fresh VM has no synced music folders yet. MPD needs its root at startup.
             home.activation.createMusicDirectory = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               run mkdir -p "$HOME/Music"
