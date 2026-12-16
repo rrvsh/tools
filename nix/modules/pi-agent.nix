@@ -7,9 +7,15 @@
 let
   cfg = config.flake;
   osModule =
-    { primaryUser, ... }:
     {
-      sops.secrets."pi/venice-api-key" = {
+      lib,
+      primaryUser,
+      systemKind,
+      ...
+    }:
+    {
+      # Desktop guests have independent identities, not access to the fleet API key.
+      sops.secrets."pi/venice-api-key" = lib.mkIf (systemKind != "guest") {
         sopsFile = projectRoot + "/sops/pi.yaml";
         owner = primaryUser.name;
         mode = "0400";

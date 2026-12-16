@@ -117,7 +117,7 @@ in
       "development"
     ];
     modules = [
-      cfg.modules.nixos.user-config
+      cfg.modules.nixos.user-primary
       cfg.modules.nixos.desktop-guest
       cfg.modules.nixos.music-player
       {
