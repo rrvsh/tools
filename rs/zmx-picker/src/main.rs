@@ -57,6 +57,29 @@ fn main() -> Result<()> {
                     anchor = None;
                 }
             }
+            Outcome::Manage {
+                key,
+                token,
+                action,
+                target,
+            } => {
+                let mut guard = TerminalGuard::enter()?;
+                app.mode = Mode::Normal;
+                app.status = format!("{action}: {} …", key.name);
+                guard.terminal.draw(|frame| ui::draw(frame, &app))?;
+                if let Err(error) = backend.manage(&key, &token, action, target.as_deref()) {
+                    status = error.to_string();
+                } else if action == "title" {
+                    anchor = Some(key);
+                } else if let Some(host) = target {
+                    anchor = Some(SessionKey {
+                        host,
+                        name: key.name,
+                    });
+                } else if anchor.as_ref() == Some(&key) {
+                    anchor = None;
+                }
+            }
             Outcome::Refresh => {}
             Outcome::Quit => return Ok(()),
         }
@@ -124,6 +147,8 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             KeyCode::Char('n') => app.begin_new(),
             KeyCode::Char('r') => app.begin_rename(),
             KeyCode::Char('x') => app.begin_kill(),
+            KeyCode::Char('m') => app.begin_manage(Mode::Move),
+            KeyCode::Char('s') => app.begin_manage(Mode::Suspend),
             KeyCode::Char('/') => app.begin_filter(),
             KeyCode::Char('R') => return Some(Outcome::Refresh),
             KeyCode::Esc => return Some(app.escape()),
@@ -171,6 +196,23 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             {
                 app.insert(character);
             }
+            _ => {}
+        },
+        Mode::Move => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => {
+                app.destination = (app.destination + 1) % app.destinations.len()
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.destination =
+                    (app.destination + app.destinations.len() - 1) % app.destinations.len()
+            }
+            KeyCode::Enter => return app.submit(),
+            KeyCode::Esc => app.cancel_mode(),
+            _ => {}
+        },
+        Mode::Suspend => match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => return app.submit(),
+            KeyCode::Char('n') | KeyCode::Esc => app.cancel_mode(),
             _ => {}
         },
         Mode::ConfirmKill => match key.code {

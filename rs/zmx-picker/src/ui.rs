@@ -45,14 +45,43 @@ pub fn draw(frame: &mut Frame, app: &App) {
             &app.input,
             None,
         ),
+        Mode::Move => {
+            let session = app.selected_session().expect("move selection");
+            let verb = if session.state == AgentState::Saved {
+                "Resume"
+            } else {
+                "Move"
+            };
+            let area = centered(60, app.destinations.len() as u16 + 4, frame.area());
+            frame.render_widget(Clear, area);
+            let items = app.destinations.iter().map(|h| ListItem::new(h.as_str()));
+            frame.render_stateful_widget(
+                List::new(items)
+                    .block(
+                        Block::default()
+                            .title(format!(" {verb} {} on ", session.title))
+                            .borders(Borders::ALL)
+                            .border_style(Style::default().fg(ACCENT)),
+                    )
+                    .highlight_symbol(" › ")
+                    .highlight_style(Style::default().fg(ACCENT)),
+                area,
+                &mut ListState::default().with_selected(Some(app.destination)),
+            );
+        }
+        Mode::Suspend => draw_alert_modal(
+            frame,
+            "Suspend thread",
+            "Stop this session and keep its checkpoint?\n\nRunning processes will not be restored.",
+        ),
         Mode::ConfirmKill => {
             let name = app
                 .selected_session()
                 .map_or("this session", |session| &session.title);
             draw_alert_modal(
                 frame,
-                "Confirm close",
-                &format!("Close {name}?\n\nThis terminates the session and its processes."),
+                "Delete thread",
+                &format!("Delete {name}?\n\nStops the session and removes its checkpoint."),
             );
         }
         Mode::TargetLost => draw_alert_modal(
@@ -125,16 +154,19 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
     let block = Block::default().title(" Sessions ").borders(Borders::RIGHT);
     let area = block.inner(columns[0]);
     frame.render_widget(block, columns[0]);
-    let split = app.rows.partition_point(|row| {
-        matches!(
-            row,
-            Row::Session(_)
-                | Row::Host {
-                    state: HostState::Reachable,
+    let split = app
+        .rows
+        .iter()
+        .position(|row| {
+            matches!(
+                row,
+                Row::Host {
+                    state: HostState::Connecting | HostState::Unreachable(_),
                     ..
                 }
-        )
-    });
+            )
+        })
+        .unwrap_or(app.rows.len());
     let (online, unavailable) = app.rows.split_at(split);
     // Fall back to one scrolling list if both panes and the divider cannot fit.
     if unavailable.is_empty() || area.height < 3 {
@@ -220,7 +252,9 @@ fn render_row(row: &Row) -> ListItem<'static> {
         }
         Row::Session(session) => {
             let (marker, color) = session_marker(session.state, session.active_jobs);
-            let clients = if session.clients > 0 {
+            let clients = if session.state.unavailable() {
+                format!("  {}", crate::model::state_label(session.state))
+            } else if session.clients > 0 {
                 format!("  {} attached", session.clients)
             } else {
                 String::new()
@@ -246,16 +280,23 @@ fn session_marker(state: AgentState, active_jobs: usize) -> (&'static str, Color
         AgentState::Waiting => ("!", WAITING),
         AgentState::Working => ("●", WORKING),
         AgentState::Idle => ("·", MUTED),
+        AgentState::Saved => ("○", ACCENT),
+        AgentState::Offline => ("○", MUTED),
+        AgentState::Pending => ("!", DANGER),
     }
 }
 
 fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let help = match app.mode {
         Mode::Filter => "type to filter  ↵ keep  esc clear/back",
-        Mode::Normal => "↵ open  n new  r rename  x close  / filter  R refresh  esc return  q quit",
+        Mode::Normal => {
+            "↵ open  n new  m move  s suspend  r rename  x delete  / filter  R refresh  esc return  q quit"
+        }
         Mode::New => "↵ create  ctrl-p create + Pi  ctrl-u clear  esc cancel",
         Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",
-        Mode::ConfirmKill => "y close session  n/esc cancel",
+        Mode::Move => "↑↓ host  ↵ transfer thread and Pi history  esc cancel",
+        Mode::Suspend => "y suspend  n/esc cancel",
+        Mode::ConfirmKill => "y delete thread  n/esc cancel",
         Mode::TargetLost => "↵/esc dismiss",
     };
     let line = if app.status.is_empty() {

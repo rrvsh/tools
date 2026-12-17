@@ -77,6 +77,7 @@ export const publishZmxStatus = async (
   activeBackgroundTasks: number,
   compacting: boolean,
   runner: ZmxRunner = runZmx,
+  prompting = false,
 ): Promise<void> => {
   await runner(
     [
@@ -88,6 +89,7 @@ export const publishZmxStatus = async (
       `pi_subagents=${activeSubagents}`,
       `pi_bg_tasks=${activeBackgroundTasks}`,
       `pi_compacting=${Number(compacting)}`,
+      `pi_prompt=${Number(prompting)}`,
     ],
     zmxOptions(),
   );
@@ -95,7 +97,7 @@ export const publishZmxStatus = async (
 
 export const clearZmxStatus = async (session: string, runner: ZmxRunner = runZmx): Promise<void> => {
   await runner(
-    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting="],
+    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting=", "pi_prompt="],
     zmxOptions(),
   );
 };
@@ -151,7 +153,6 @@ export const readActiveSubagents = (
   });
 
 export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
-  const publish = dependencies.publish ?? publishZmxStatus;
   const clear = dependencies.clear ?? clearZmxStatus;
   const readSubagents = dependencies.readActiveSubagents ?? readActiveSubagents;
   const now = dependencies.now ?? (() => Date.now());
@@ -170,6 +171,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     let activeSubagents = 0;
     let activeBackgroundTasks = 0;
     let compacting = false;
+    let prompting = false;
     let timer: Timer | undefined;
     let refreshTimer: Timeout | undefined;
     let generation = 0;
@@ -196,9 +198,11 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       if (!session) return Promise.resolve();
       const currentSession = session;
       const heartbeat = Math.floor(now() / 1_000);
-      return enqueue(() =>
-        publish(currentSession, nextState, pid, heartbeat, activeSubagents, activeBackgroundTasks, compacting),
-      );
+      const args = [currentSession, nextState, pid, heartbeat, activeSubagents, activeBackgroundTasks, compacting] as const;
+      const open = prompting;
+      return enqueue(() => dependencies.publish
+        ? dependencies.publish(...args)
+        : publishZmxStatus(...args, runZmx, open));
     };
 
     const refreshBackgroundTasks = () => {
@@ -242,6 +246,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       activeSubagents = 0;
       activeBackgroundTasks = 0;
       compacting = false;
+      prompting = false;
       await writes.catch(() => {});
       if (!previousSession) return;
       try {
@@ -287,7 +292,17 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       return update(state);
     };
 
-    pi.on("session_start", start);
+    // --fork points to the parent. Only the active session manager knows the new file.
+    pi.on("session_start", async (_event, ctx) => {
+      await start();
+      if (!session || !ctx?.sessionManager) return;
+      await enqueue(async () => {
+        await new Promise<void>((resolve) => {
+          execFile("zmx-thread", ["track", ctx.sessionManager.getSessionFile() ?? "", String(pid)],
+            zmxOptions(), () => resolve());
+        });
+      });
+    });
     pi.on("session_before_compact", () => {
       compacting = true;
       return update(state);
@@ -306,8 +321,13 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       running = true;
       return update("working");
     });
-    pi.on("ui_prompt_start", () => update("waiting"));
-    pi.on("ui_prompt_end", () => update(running ? "working" : "waiting"));
+    // A permission question looks like waiting in the picker, but is not safe to move.
+    const prompt = (open: boolean) => {
+      prompting = open;
+      return update(!open && running ? "working" : "waiting");
+    };
+    pi.on("ui_prompt_start", () => prompt(true));
+    pi.on("ui_prompt_end", () => prompt(false));
     pi.on("agent_settled", () => {
       running = false;
       refreshBackgroundTasks();

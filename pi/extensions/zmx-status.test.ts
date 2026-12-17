@@ -67,11 +67,12 @@ test("publishes and clears canonical ZMX labels", async () => {
         "pi_subagents=2",
         "pi_bg_tasks=3",
         "pi_compacting=1",
+        "pi_prompt=0",
       ],
       prefix: "",
     },
     {
-      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting="],
+      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting=", "pi_prompt="],
       prefix: "",
     },
   ]);

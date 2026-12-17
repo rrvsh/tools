@@ -20,6 +20,15 @@ pub enum AgentState {
     Waiting,
     Working,
     Idle,
+    Saved,
+    Offline,
+    Pending,
+}
+
+impl AgentState {
+    pub fn unavailable(self) -> bool {
+        matches!(self, Self::Saved | Self::Offline | Self::Pending)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -29,6 +38,7 @@ pub struct Session {
     pub clients: usize,
     pub state: AgentState,
     pub active_jobs: usize,
+    pub checkpoint: String,
 }
 
 #[derive(Clone, Debug)]
@@ -153,6 +163,40 @@ impl Backend {
         Ok(())
     }
 
+    pub fn manage(
+        &self,
+        key: &SessionKey,
+        token: &str,
+        action: &str,
+        target: Option<&str>,
+    ) -> Result<()> {
+        let mut args = vec![action, &key.name, token];
+        args.extend(target);
+        let mut command = if key.host == self.local_host {
+            let mut cmd = Command::new("zmx-thread");
+            cmd.args(args);
+            cmd
+        } else {
+            let mut cmd = Command::new("ssh");
+            let quoted = args
+                .iter()
+                .map(|s| shell_quote(s))
+                .collect::<Vec<_>>()
+                .join(" ");
+            cmd.args(ssh_options(false))
+                .arg(&key.host)
+                .arg(format!("zmx-thread {quoted}"));
+            cmd
+        };
+        command.stdin(Stdio::null());
+        let output = output_with_timeout(command, Duration::from_secs(65))?
+            .context("Timed out; inspect both hosts")?;
+        if !output.status.success() {
+            bail!("{}", concise_error(&output));
+        }
+        Ok(())
+    }
+
     pub fn kill(&self, key: &SessionKey) -> Result<()> {
         let output = self.run(key, &["kill", &key.name])?;
         if !output.status.success() {
@@ -249,16 +293,25 @@ fn join_pipe(reader: JoinHandle<io::Result<Vec<u8>>>, stream: &'static str) -> R
 
 fn load_host(host: String, local: bool) -> HostSnapshot {
     let output = if local {
-        Command::new("env")
-            .args(["ZMX_SESSION_PREFIX=", "zmx", "list"])
+        Command::new("zmx-thread")
+            .arg("list")
             .stderr(Stdio::piped())
             .output()
     } else {
         Command::new("ssh")
             .args(ssh_options(false))
             .arg(&host)
-            .arg("env ZMX_SESSION_PREFIX= zmx list")
+            .arg("sh -c 'if command -v zmx-thread >/dev/null; then zmx-thread list; else env ZMX_SESSION_PREFIX= zmx list; fi'")
             .output()
+    };
+    let cached = || {
+        Command::new("zmx-thread")
+            .args(["list", &host])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| parse_sessions(&host, &String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default()
     };
     match output {
         Ok(output) if output.status.success() => HostSnapshot {
@@ -268,16 +321,16 @@ fn load_host(host: String, local: bool) -> HostSnapshot {
             state: HostState::Reachable,
         },
         Ok(output) => HostSnapshot {
+            sessions: cached(),
             name: host,
             local,
             state: HostState::Unreachable(concise_error(&output)),
-            sessions: Vec::new(),
         },
         Err(error) => HostSnapshot {
+            sessions: cached(),
             name: host,
             local,
             state: HostState::Unreachable(error.to_string()),
-            sessions: Vec::new(),
         },
     }
 }
@@ -356,7 +409,17 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         },
         title,
         clients,
-        state,
+        checkpoint: fields
+            .get("checkpoint")
+            .copied()
+            .unwrap_or_default()
+            .to_owned(),
+        state: match fields.get("saved").copied() {
+            Some("saved") => AgentState::Saved,
+            Some("offline") => AgentState::Offline,
+            Some("pending") => AgentState::Pending,
+            _ => state,
+        },
         active_jobs,
     })
 }
@@ -366,6 +429,7 @@ fn state_rank(state: AgentState) -> u8 {
         AgentState::Waiting => 0,
         AgentState::Working => 1,
         AgentState::Idle => 2,
+        AgentState::Saved | AgentState::Offline | AgentState::Pending => 3,
     }
 }
 
