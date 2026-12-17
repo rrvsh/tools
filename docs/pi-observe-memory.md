@@ -59,7 +59,7 @@ The extension does not prune, categorize, summarize, delete, or limit the index.
 
 ## Git history
 
-Every successful `observe` call creates one commit containing the entry and `MEMORY.md`. The first call initializes the repository and creates the first commit without a separate bootstrap commit.
+Every successful `observe` call commits the topic and updates the local index. Standalone repositories also track `MEMORY.md` and initialize on first use. In bundle mode the index is generated, never committed.
 
 Generated messages use these forms:
 
@@ -80,7 +80,7 @@ If the tool reports an **uncertain outcome**, the commit may already exist. Do n
 2. Ask the user to run `git status --short --untracked-files=normal` privately in the configured memory directory (`PI_MEMORY_DIR` or the default above), wait for other writers to finish and resolve their own edits. Do not stage, commit, stash, discard changes or remove locks on their behalf.
 3. Once the user confirms the repository is clean, retry the original `observe` call in that session. If an entry now exists, check the intended change rather than forcing `replace`. Only report success after a confirmed commit.
 
-Pi runs `observe` sequentially. Git's index lock excludes cooperating local index writers, not Syncthing or writers on another host. Let sync settle and use one writer at a time. The extension checks the staged topic and index, then verifies the commit's parent, tree and both indexes before publishing. These checks cannot make file synchronization atomic. Use only trusted hooks that do not change staging.
+Pi runs `observe` sequentially. The extension checks staged content and verifies the commit's parent, tree and Git indexes before publishing. In bundle mode, the extension and worker also share a local transaction lock. Use only trusted hooks that do not change staging. Never sync a live checkout.
 
 On a confirmed commit failure, the extension discards its temporary staging and only rolls back files still containing the bytes it wrote. If Git may have updated HEAD or the index changed unexpectedly, it leaves the files and any remaining lock for private review.
 
@@ -91,6 +91,40 @@ git -C ~/Agents/pi-memory log --stat
 git -C ~/Agents/pi-memory status
 git -C ~/Agents/pi-memory show <commit>
 ```
+
+## Sharing memory across machines
+
+The development profile excludes `/pi-memory` from the Agents Syncthing folder. Each computer owns a local branch named after its host and one full Git bundle at `~/Agents/pi-memory-sync/<host>.bundle`. All three computers must be trusted: bundles include **all reachable history**, not just current topics. Do not share this folder with additional devices or publish bundles.
+
+The systemd user service / launchd agent watches local branch changes and bundle arrivals, with a one-minute fallback. Local observations are visible on the next Pi request. Remote visibility depends on Syncthing delivery and a successful reconciliation. The worker runs independently of Pi and only handles the default path, not custom `PI_MEMORY_DIR` repositories.
+
+Each pass exports local commits by atomic rename before importing peers. A peer's tip is kept under `refs/remotes/peers/<host>`. The worker previews merges with `git merge-tree`, validates the result, fast-forwards the live checkout and regenerates `MEMORY.md` from committed frontmatter. It does not re-export an import alone, preventing endless merge exchanges. Branch tips can differ even when all topics agree. The next local commit includes the integrated history.
+
+### Coordinated cutover
+
+Activation changes the ignore rules but **does not migrate or repair memory**. A worker without `.git/pi-memory-host` waits. Until cutover, changes on an upgraded host stay local.
+
+1. Stop all Pi writers and pause Agents sync everywhere. Back up each whole directory outside Syncthing, including Git metadata, untracked files and conflict copies. Keep the backups until all hosts are verified.
+2. Reconcile all histories and loose files in a separate private checkout. Inspect conflict refs, reflogs and displaced topics; compare the index against every topic. Resolve conflicts deliberately. Do not bootstrap from one machine's HEAD alone.
+3. In that clean seed, remove **only** the index from tracking with `git rm --cached -- MEMORY.md` and commit once. Use the same seed commit on every machine. The resulting tree should contain only regular UTF-8 Markdown topics with observe frontmatter. Keep the seed private.
+4. Activate the updated profile on all computers. Verify `/pi-memory` in each Agents ignore file and confirm Syncthing has loaded it before replacing the old checkouts or resuming sync. Keep the exchange directory empty on first rollout. Do not delete existing bundles during a reinstall.
+5. Put a fresh clone of the seed at `~/Agents/pi-memory` on each host. In the clone, with `host` set to the exact configured computer name, run:
+
+   ```sh
+   git branch -m "$host"
+   printf '\\n/MEMORY.md\\n' >> .git/info/exclude
+   git status --short
+   # Only after verifying the checkout is clean and on the expected branch:
+   printf '%s\\n' "$host" > .git/pi-memory-host
+   ```
+
+6. Verify the generated index, clean Git status and one valid bundle per computer. Resume Agents sync and start fresh Pi processes. Test a new observation in each direction and compare topic trees, not branch hashes. For rollback, stop workers and writers first; preserve post-cutover commits and bundles. Do not re-enable checkout sync.
+
+### Troubleshooting
+
+A dirty checkout stops local reconciliation. A bad bundle, history rewind or merge conflict blocks that peer, not the live checkout. Inspect worker logs, `git status`, `git branch -r` and `git log --graph --all` privately. To resolve a conflict, stop the worker and writers, merge the relevant `peers/<host>` branch manually, preserve session IDs, commit the resolution and restart. Later commits from the blocked peer wait for resolution. Never remove `.git/pi-memory.lock` without confirming the writer is gone and reviewing the checkout and Git index lock first.
+
+Run isolated tests with `nix develop -c node --experimental-strip-types --test pi/extensions/{observe-memory,memory-sync}.test.ts`.
 
 ## Prompt behaviour
 

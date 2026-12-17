@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, link, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -147,7 +147,7 @@ const slugify = (name: string): string =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-const parseSessions = (content: string): string[] => {
+export const parseSessions = (content: string): string[] => {
   const frontmatterEnd = content.indexOf("\n---\n", 4);
   const frontmatter = frontmatterEnd >= 0 ? content.slice(4, frontmatterEnd) : "";
   const match = frontmatter.match(/^  sessions: (\[[^\n]*\])$/m);
@@ -175,16 +175,76 @@ const parseSessions = (content: string): string[] => {
   return sessions;
 };
 
+export const indexItemFor = (relativePath: string, name: string, description: string) => {
+  const linkPath = relativePath
+    .split("/")
+    .map((part) =>
+      encodeURIComponent(part).replace(
+        /[!'()*]/g,
+        (character) => `%${character.charCodeAt(0).toString(16)}`,
+      ),
+    )
+    .join("/");
+  const safeName = name.replace(/([\\[\]])/g, "\\$1");
+  const safeDescription = description.replace(/([\\`*_[\]<>])/g, "\\$1");
+  const indexItem = `- [${safeName}](${linkPath}) — ${safeDescription}`;
+  return { indexItem, linkPath };
+};
+
+// The sync worker also takes this lock across checkout and index generation.
+// Never steal a lock: a crashed writer may have left a transaction unfinished.
+export const withMemoryLock = async <T>(root: string, run: () => Promise<T>): Promise<T> => {
+  const lock = join(root, ".git", "pi-memory.lock");
+  // A short checkout or a simultaneous observation shouldn't force a manual retry.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await mkdir(lock, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 20) throw new Error(BUSY_MEMORY);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await run();
+  } finally {
+    await rmdir(lock);
+  }
+};
+
+export const observeMemory = async (
+  memoryDirectory: string,
+  input: ObservationInput,
+  sessionId: string,
+): Promise<ObservationResult> => {
+  const root = resolve(memoryDirectory);
+  const marker = await readGitIndex(join(root, ".git", "pi-memory-host"));
+  if (!marker) return commitObservation(root, input, sessionId, false);
+  return withMemoryLock(root, async () => {
+    const branch = (await git(root, ["symbolic-ref", "--short", "HEAD"])).trim();
+    if (branch !== marker.toString().trim()) throw new Error(BUSY_MEMORY);
+    await git(root, ["--no-literal-pathspecs", "check-ignore", "-q", "--", "MEMORY.md"]);
+    if (input.path?.trim().split(/[\\/]/).some((part) => /[\x00-\x1f]/.test(part) || (part.startsWith(".") && part !== "."))) {
+      throw new Error("Memory folders must not be hidden or contain control characters");
+    }
+    if (slugify(input.name) === "memory" && resolve(root, input.path?.trim() || ".") === root) {
+      throw new Error("Reserved memory index path");
+    }
+    return commitObservation(root, input, sessionId, true);
+  });
+};
+
 /**
  * Apply one observation as a file-and-index Git transaction.
  *
  * The function starts from a clean dedicated repository. If Git cannot commit,
  * it restores its own edits without resetting anyone else's staging.
  */
-export const observeMemory = async (
+const commitObservation = async (
   memoryDirectory: string,
   input: ObservationInput,
   sessionId: string,
+  localIndex: boolean,
 ): Promise<ObservationResult> => {
   const name = input.name.trim();
   const description = input.description.trim();
@@ -266,18 +326,7 @@ export const observeMemory = async (
 
   const body = content.endsWith("\n") ? content : `${content}\n`;
   const entry = `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\nmetadata:\n  type: ${JSON.stringify(input.metadata.type)}\n  sessions: ${JSON.stringify(sessions)}\n---\n\n${body}`;
-  const linkPath = relativePath
-    .split("/")
-    .map((part) =>
-      encodeURIComponent(part).replace(
-        /[!'()*]/g,
-        (character) => `%${character.charCodeAt(0).toString(16)}`,
-      ),
-    )
-    .join("/");
-  const safeName = name.replace(/([\\[\]])/g, "\\$1");
-  const safeDescription = description.replace(/([\\`*_[\]<>])/g, "\\$1");
-  const indexItem = `- [${safeName}](${linkPath}) — ${safeDescription}`;
+  const { indexItem, linkPath } = indexItemFor(relativePath, name, description);
   const indexLines = (previousIndex ?? `${INDEX_HEADING}\n`).replace(/\n+$/, "").split("\n");
   const existingIndex = indexLines.findIndex((line) => line.includes(`](${linkPath})`));
   if (existingIndex >= 0) {
@@ -329,11 +378,13 @@ export const observeMemory = async (
       await updateFile(file.path, file.before, file.after);
       written.push(file);
     }
-    const paths = files.map((file) => file.relativePath);
+    const tracked = localIndex ? files.slice(0, 1) : files;
+    const paths = tracked.map((file) => file.relativePath);
     await git(root, ["add", "--", ...paths], lockedIndex);
     await requireCleanMemory(root, lockedIndex, paths);
     // A non-Git editor can still change either file while we stage it.
-    for (const file of files) {
+    if (localIndex && (await readFile(indexPath, "utf8")) !== index) throw new Error(BUSY_MEMORY);
+    for (const file of tracked) {
       const blob = await git(
         root,
         ["cat-file", "blob", `:${file.relativePath}`],
