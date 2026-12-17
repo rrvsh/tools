@@ -1,5 +1,9 @@
 # common tools
 
+# Local macOS inventory. No installs, cleanup or activation.
+audit:
+  /Library/Developer/CommandLineTools/usr/bin/python3 scripts/audit-darwin.py
+
 watch-site:
   bacon run -- --manifest-path rs/Cargo.toml --package site
 
