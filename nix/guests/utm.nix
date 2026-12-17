@@ -88,15 +88,31 @@ in
             fileSystems."/boot".device = lib.mkForce "/dev/disk/by-label/ESP";
             # Install the fallback EFI loader without depending on the builder's NVRAM.
             boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
-            system.build.utmImage = import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
-              inherit config lib pkgs;
-              baseName = "juno";
-              partitionTableType = "efi";
-              bootSize = "1G";
-              diskSize = 65536;
-              format = "qcow2-compressed";
-              copyChannel = false;
-            };
+            system.build.utmImage =
+              lib.overrideDerivation
+                (import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
+                  inherit config lib pkgs;
+                  baseName = "juno";
+                  partitionTableType = "efi";
+                  bootSize = "1G";
+                  diskSize = 65536;
+                  format = "qcow2-compressed";
+                  copyChannel = false;
+                })
+                (old: {
+                  # LKL's cptofs spins without writing on Alpha's ARM builder. Populate
+                  # ext4 at format time instead, with root ownership inside the image.
+                  preVM =
+                    let
+                      parts = lib.splitString "mkfs.ext4 -b 4096" old.preVM;
+                    in
+                    assert builtins.length parts == 2 && lib.hasInfix "cptofs -p -P 2" (builtins.elemAt parts 1);
+                    builtins.head parts
+                    + ''
+                      ${pkgs.fakeroot}/bin/fakeroot mkfs.ext4 -d "$root" -b 4096 -F -L nixos "$diskImage" \
+                        -E offset=$(sectorsToBytes "$START") "$(sectorsToKilobytes "$SECTORS")K"
+                    '';
+                });
           }
         )
       ];

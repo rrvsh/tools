@@ -74,7 +74,10 @@ try:
     data.mkdir()
     disk = data / "juno.qcow2"
     shutil.copyfile(args.image, disk)
-    shutil.copyfile(args.variables, data / "efi_vars.fd")
+    # UTM 5 ships writable pflash as QCOW2, not the raw nixpkgs template.
+    subprocess.run([
+        "qemu-img", "convert", "-f", "raw", "-O", "qcow2", args.variables, data / "efi_vars.fd"
+    ], check=True)
     subprocess.run(["qemu-img", "check", "-f", "qcow2", str(disk.resolve())], check=True)
     # Publish the config last, once UTM has a valid writable disk and private EFI state.
     with (args.bundle / "config.plist").open("xb") as stream:
