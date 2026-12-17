@@ -50,23 +50,16 @@ in
           acceptTerms = true;
           defaults.email = "rafiq@rrv.sh";
         };
-        services = {
-          # Enrol manually rather than sharing the development machines' auth key.
-          tailscale = {
-            enable = true;
-            extraSetFlags = [ "--accept-dns=false" ];
-          };
-          nginx = {
-            enable = true;
-            recommendedGzipSettings = true;
-            recommendedOptimisation = true;
-            recommendedProxySettings = true;
-            recommendedTlsSettings = true;
-            virtualHosts."rrv.sh" = {
-              enableACME = true;
-              forceSSL = true;
-              locations."/".proxyPass = "http://127.0.0.1:8080";
-            };
+        services.nginx = {
+          enable = true;
+          recommendedGzipSettings = true;
+          recommendedOptimisation = true;
+          recommendedProxySettings = true;
+          recommendedTlsSettings = true;
+          virtualHosts."rrv.sh" = {
+            enableACME = true;
+            forceSSL = true;
+            locations."/".proxyPass = "http://127.0.0.1:8080";
           };
         };
         users = {
