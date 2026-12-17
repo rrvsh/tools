@@ -25,7 +25,7 @@ jobs:
           - .#nixosConfigurations.hermes.config.system.build.toplevel
           - .#nixosConfigurations.nemesis.config.system.build.toplevel
         include:
-          - target: .#nixosConfigurations.kikir-vm.config.system.build.toplevel
+          - target: .#nixosConfigurations.clio.config.system.build.toplevel
             runner: ubuntu-24.04-arm
             # Use the guest's agent package cache instead of the x86 CUDA cache.
             cache: https://cache.numtide.com

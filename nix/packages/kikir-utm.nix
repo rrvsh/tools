@@ -1,5 +1,5 @@
 {
-  # Update the existing pilot, not a new VM: identity, storage and EFI belong to UTM.
+  # Update the existing VM, not a new VM: identity, storage and EFI belong to UTM.
   config.perSystem =
     {
       pkgs,

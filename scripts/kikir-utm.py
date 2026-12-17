@@ -1,4 +1,4 @@
-"""Preview or apply Kikir hardware settings to a powered-off UTM 5 pilot."""
+"""Preview or apply Kikir hardware settings to the powered-off UTM 5 guest."""
 
 import argparse
 import json
@@ -20,7 +20,7 @@ vm = plistlib.loads(original)
 if (vm["ConfigurationVersion"], vm["Backend"], vm["System"]["Architecture"], vm["Information"]["UUID"]) != (
     4, "QEMU", "aarch64", "F82EFB92-79A1-4611-BBE0-6FFF72141CEB"
 ):
-    parser.error("not the Kikir QEMU pilot")
+    parser.error("not the Kikir QEMU guest")
 if len(vm["Drive"]) != 1 or len(vm["Display"]) != 1 or len(vm["Network"]) != 1:
     parser.error("unexpected device layout")
 image = vm["Drive"][0]["ImageName"]

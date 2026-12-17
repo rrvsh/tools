@@ -188,6 +188,11 @@ _generate-age-keys-macos:
   printf "age pubkey: %s\n" \
       $(age-keygen -y "$HOME/Library/Application Support/sops/age/keys.txt")
 
+# Run on Kikir. The legacy SSH alias works until the Mac switches.
+[positional-arguments]
+enroll-clio alias="clio":
+  node scripts/enroll-clio.mjs "$1"
+
 generate-ssh-pubkey:
   ssh-keygen -f $HOME/.ssh/id_ed25519 -y > $HOME/.ssh/id_ed25519.pub
 
