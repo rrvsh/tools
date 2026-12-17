@@ -21,17 +21,22 @@ disk, machine identity and SSH host keys. Never clone Clio or share a writable h
    Allow space for the build, import and growth. With the builder elsewhere,
    budget at least 84 GiB free on the Mac before import (full disk plus 20 GiB
    host reserve), more for snapshots or other concurrent writers.
-   Copy `result-juno/juno.qcow2` to a fresh, private staging directory on the Mac
-   and make the copy writable (`chmod 600`). Never run from the Nix store.
-3. Once Alpha's change is separately activated, create a UTM 5 **QEMU** VM named
-   **Juno**, ARM64 virt, hardware virtualization, UEFI, no install ISO. Import the
-   writable copy as the only VirtIO disk. Confirm the VM owns its disk before
-   moving any staging files. Use 8 vCPUs and 12288 MiB to start; increase to
-   16384 MiB only after checking host pressure during real builds.
-   Use one virtio-gpu-gl-pci display, dynamic resolution on, Retina/native
-   resolution off, SPICE clipboard if wanted, USB 3 and Intel HDA. No shared
-   folders. Use emulated networking with a fresh MAC and one TCP forward:
-   **127.0.0.1:2223 → guest port 22**. Never leave the host address blank.
+3. On Alpha, provision a new bundle from the standalone image. Use a local
+   directory outside all sync roots. Never run from the Nix store.
+
+   ```sh
+   mkdir -p "$HOME/VMs"
+   nix run --accept-flake-config .#juno-utm -- result-juno/juno.qcow2 "$HOME/VMs/Juno.utm"
+   ```
+
+   The provisioner checks available space, refuses existing destinations and
+   backing files, and makes independent writable disk and firmware copies.
+   After Alpha's switch, open the bundle in UTM 5 and register it in place.
+   Confirm ARM64 virt, hardware virtualization, UEFI, one VirtIO disk, 8 vCPUs
+   and 12288 MiB. Increase RAM only after measuring real builds. Check
+   virtio-gpu-gl-pci, dynamic resolution on, Retina off, USB 3, Intel HDA and
+   SPICE clipboard (disable if unwanted). No shared folders. Emulated networking
+   has one TCP forward: **127.0.0.1:2223 → guest port 22**. Never clear the host address.
 4. Boot manually. Check `hostname -s`, `findmnt /boot` (ESP), `hyprctl monitors`,
    Ghostty, audio, resize, keyboard capture and both system and user failed units.
    Generate an independent Ed25519 user key with `ssh-keygen -t ed25519` for
@@ -68,3 +73,5 @@ never by replacing its disk with a fresh image.
 
 [UTM CLI documentation](https://docs.getutm.app/scripting/scripting/).
 For review without launching UTM, run `python3 scripts/start-juno.test.py`.
+With `qemu-img` on PATH, run `nix build .#juno-utm` and
+`python3 scripts/juno-utm.test.py ./result/bin/juno-utm` for disposable disk tests.
