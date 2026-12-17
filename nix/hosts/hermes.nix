@@ -7,7 +7,10 @@ in
     hostPlatform = "x86_64-linux";
     primaryUser = primaryUsers.rafiq;
     modules = [ cfg.modules.nixos.user-config ];
-    machineModules = [ cfg.modules.nixos.vultr-vps ];
+    machineModules = with cfg.modules.nixos; [
+      vultr-vps
+      mindroom-matrix
+    ];
     extraMachineConfig =
       {
         config,
