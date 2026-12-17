@@ -1,6 +1,6 @@
 # Clio on Kikir
 
-`darwinConfigurations.kikir` is the Mac. `nixosConfigurations.clio` is the Linux desktop in `nix/guests/clio.nix`. Renaming the guest does not change the registered UTM display name, disk, UUID or SSH keys.
+`darwinConfigurations.kikir` is the Mac. `nixosConfigurations.clio` is the Linux desktop in `nix/guests/utm.nix`. Renaming the guest does not change the registered UTM display name, disk, UUID or SSH keys.
 
 ## Existing VM hardware
 

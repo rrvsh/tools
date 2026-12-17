@@ -5,9 +5,7 @@
 }:
 let
   cfg = config.flake;
-in
-{
-  config.flake.machines.guests.nixos.clio = {
+  desktop = {
     hostPlatform = "aarch64-linux";
     primaryUser = primaryUsers.rafiq;
     profiles = [
@@ -66,5 +64,42 @@ in
         ];
       }
     ];
+  };
+in
+{
+  config.flake.machines.guests.nixos = {
+    clio = desktop;
+    juno = desktop // {
+      modules = desktop.modules ++ [
+        (
+          {
+            config,
+            lib,
+            pkgs,
+            ...
+          }:
+          {
+            # UTM presents the root disk as a VirtIO block device before stage 2.
+            boot.initrd.availableKernelModules = [
+              "virtio_pci"
+              "virtio_blk"
+            ];
+            # make-disk-image labels its EFI partition ESP, unlike Clio's manual install.
+            fileSystems."/boot".device = lib.mkForce "/dev/disk/by-label/ESP";
+            # Install the fallback EFI loader without depending on the builder's NVRAM.
+            boot.loader.efi.canTouchEfiVariables = lib.mkForce false;
+            system.build.utmImage = import (pkgs.path + "/nixos/lib/make-disk-image.nix") {
+              inherit config lib pkgs;
+              baseName = "juno";
+              partitionTableType = "efi";
+              bootSize = "1G";
+              diskSize = 65536;
+              format = "qcow2-compressed";
+              copyChannel = false;
+            };
+          }
+        )
+      ];
+    };
   };
 }

@@ -46,6 +46,33 @@ in
           })
         ];
       }
+      cfg.modules.darwin.virtualization-host
+      {
+        programs.ssh.extraConfig = ''
+          Host juno
+            HostName 127.0.0.1
+            Port 2223
+            HostKeyAlias juno
+          Host *
+        '';
+        home-manager.sharedModules = [
+          {
+            home.sessionVariables.ZMX_PICKER_HOSTS = "juno,kikir,nemesis";
+            # Run once in the primary user's GUI session, never as a system daemon.
+            launchd.agents.juno = {
+              enable = true;
+              config = {
+                LimitLoadToSessionType = "Aqua";
+                RunAtLoad = true;
+                ProgramArguments = [
+                  "/bin/bash"
+                  "${../../scripts/start-juno.sh}"
+                ];
+              };
+            };
+          }
+        ];
+      }
     ];
   };
 }
