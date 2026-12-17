@@ -131,7 +131,24 @@ in
           "yaml"
           "yml"
         ];
+        memoryHosts = builtins.attrNames (removeAttrs syncthingDevices [ "perseus" ]);
+        memoryWorker = pkgs.writeShellApplication {
+          name = "pi-memory-sync";
+          runtimeInputs = [
+            pkgs.git
+            pkgs.python3
+            pkgs.nodejs_22
+          ];
+          text = ''
+            exec node --experimental-strip-types ${projectRoot + "/pi/extensions"}/memory-worker.ts ${
+              lib.escapeShellArgs ([ hostName ] ++ memoryHosts)
+            }
+          '';
+        };
         agentsIgnorePatterns = [
+          # Git checkouts are local. Only completed per-host bundles travel.
+          "/pi-memory"
+          "/pi-memory-sync/.pi-memory-*.tmp*"
           "/.session-drain/"
           "/.session-drain/**"
           "/worktrees"
@@ -206,6 +223,28 @@ in
           email = "rafiq@file.ai";
           mountName = "file.ai";
         };
+        systemd.user.services.pi-memory-sync =
+          lib.mkIf (pkgs.stdenv.hostPlatform.isLinux && builtins.elem hostName memoryHosts)
+            {
+              Unit.Description = "Reconcile Pi memory bundles";
+              Service = {
+                ExecStart = lib.getExe memoryWorker;
+                Restart = "on-failure";
+                RestartSec = 10;
+              };
+              Install.WantedBy = [ "default.target" ];
+            };
+        launchd.agents.pi-memory-sync =
+          lib.mkIf (pkgs.stdenv.hostPlatform.isDarwin && builtins.elem hostName memoryHosts)
+            {
+              enable = true;
+              config = {
+                ProgramArguments = [ (lib.getExe memoryWorker) ];
+                RunAtLoad = true;
+                KeepAlive = true;
+                ThrottleInterval = 10;
+              };
+            };
         services.syncthing.settings = {
           devices = remoteSyncthingDevices;
           options.minHomeDiskFree = syncthingMinDiskFree;
