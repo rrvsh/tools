@@ -79,6 +79,25 @@ in
             ...
           }:
           {
+            # Hyprland doesn't run the XDG autostart entry. The system daemon alone
+            # can't bridge the desktop clipboard to UTM.
+            home-manager.sharedModules = [
+              {
+                systemd.user.services.spice-desktop = {
+                  Unit = {
+                    Description = "SPICE desktop agent";
+                    PartOf = [ "hyprland-session.target" ];
+                    ConditionPathExists = "/dev/virtio-ports/com.redhat.spice.0";
+                  };
+                  Service = {
+                    ExecStart = "${pkgs.spice-vdagent}/bin/spice-vdagent -x -o 0";
+                    Restart = "on-failure";
+                    RestartSec = 3;
+                  };
+                  Install.WantedBy = [ "hyprland-session.target" ];
+                };
+              }
+            ];
             # UTM presents the root disk as a VirtIO block device before stage 2.
             boot.initrd.availableKernelModules = [
               "virtio_pci"
