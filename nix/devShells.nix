@@ -31,7 +31,11 @@
         zizmor
       ];
       fishTools = [ pkgs.fish ];
-      tsTools = [ pkgs.nodejs_24 ];
+      tsTools = [
+        pkgs.git
+        pkgs.nodejs_24
+        pkgs.python3
+      ];
       qmlTools = [
         pkgs.qt6.qtdeclarative
       ]

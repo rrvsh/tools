@@ -99,6 +99,8 @@ in
           package = piPackage;
           extraPackages = [
             pkgs.nodejs_22
+            pkgs.python3
+            pkgs.git
             piSessionIndex
           ];
           settings = {

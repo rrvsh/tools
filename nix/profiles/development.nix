@@ -136,6 +136,7 @@ in
           name = "pi-memory-sync";
           runtimeInputs = [
             pkgs.git
+            pkgs.python3
             pkgs.nodejs_22
           ];
           text = ''

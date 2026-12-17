@@ -1,8 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, link, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -191,24 +191,37 @@ export const indexItemFor = (relativePath: string, name: string, description: st
   return { indexItem, linkPath };
 };
 
-// The sync worker also takes this lock across checkout and index generation.
-// Never steal a lock: a crashed writer may have left a transaction unfinished.
+// flock belongs to the open file description on Linux and Darwin. The helper
+// inherits our descriptor; Node keeps the lock after it exits, even across awaits.
+// Never unlink the file: other waiters must continue to lock the same inode.
 export const withMemoryLock = async <T>(root: string, run: () => Promise<T>): Promise<T> => {
-  const lock = join(root, ".git", "pi-memory.lock");
-  // A short checkout or a simultaneous observation shouldn't force a manual retry.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await mkdir(lock, { mode: 0o700 });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 20) throw new Error(BUSY_MEMORY);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
+  const lock = await open(join(root, ".git", "pi-memory.flock"),
+    constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600);
   try {
+    await new Promise<void>((resolve, reject) => {
+      const helper = spawn("python3", ["-ISc",
+        "import fcntl,signal; signal.alarm(3); fcntl.flock(3, fcntl.LOCK_EX)"],
+        { stdio: ["ignore", "ignore", "ignore", lock.fd] });
+      helper.on("error", () => reject(new Error(BUSY_MEMORY)));
+      helper.on("exit", (code) => code === 0 ? resolve() : reject(new Error(BUSY_MEMORY)));
+    });
     return await run();
   } finally {
-    await rmdir(lock);
+    await lock.close();
+  }
+};
+
+// A Linux writer must not commit paths that alias each other on a Mac.
+export const validateMemoryPaths = (paths: Iterable<string>) => {
+  const names = new Map<string, string>();
+  for (const path of paths) {
+    const key = path.normalize("NFC").toLowerCase();
+    if (!path.endsWith(".md") || key === "memory.md" || /[\x00-\x1f\x7f]/.test(path) ||
+        key.split("/").some((part) => !part || part.startsWith(".")) ||
+        (names.has(key) && names.get(key) !== path)) {
+      throw new Error("Invalid or conflicting memory path");
+    }
+    names.set(key, path);
   }
 };
 
@@ -224,12 +237,6 @@ export const observeMemory = async (
     const branch = (await git(root, ["symbolic-ref", "--short", "HEAD"])).trim();
     if (branch !== marker.toString().trim()) throw new Error(BUSY_MEMORY);
     await git(root, ["--no-literal-pathspecs", "check-ignore", "-q", "--", "MEMORY.md"]);
-    if (input.path?.trim().split(/[\\/]/).some((part) => /[\x00-\x1f]/.test(part) || (part.startsWith(".") && part !== "."))) {
-      throw new Error("Memory folders must not be hidden or contain control characters");
-    }
-    if (slugify(input.name) === "memory" && resolve(root, input.path?.trim() || ".") === root) {
-      throw new Error("Reserved memory index path");
-    }
     return commitObservation(root, input, sessionId, true);
   });
 };
@@ -311,6 +318,10 @@ const commitObservation = async (
     await git(root, ["init", "--initial-branch=prime"]);
   }
   await requireCleanMemory(root);
+  if (localIndex) {
+    const tracked = (await git(root, ["ls-files", "-z"])).split("\0").filter(Boolean);
+    validateMemoryPaths([...tracked, relativePath]);
+  }
 
   const existed = await pathExists(target);
   if (existed && !input.replace) {
@@ -405,6 +416,9 @@ const commitObservation = async (
         `user.name=${GIT_AUTHOR_NAME}`,
         "-c",
         `user.email=${GIT_AUTHOR_EMAIL}`,
+        // Keep automatic repacks inside the transaction instead of racing the next fetch.
+        "-c", "maintenance.autoDetach=false",
+        "-c", "gc.autoDetach=false",
         "commit",
         "--allow-empty",
         "-m",

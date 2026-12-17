@@ -98,7 +98,11 @@ The development profile excludes `/pi-memory` from the Agents Syncthing folder. 
 
 The systemd user service / launchd agent watches local branch changes and bundle arrivals, with a one-minute fallback. Local observations are visible on the next Pi request. Remote visibility depends on Syncthing delivery and a successful reconciliation. The worker runs independently of Pi and only handles the default path, not custom `PI_MEMORY_DIR` repositories.
 
+On startup and whenever bundle bytes change, the worker verifies the pack in an empty repository before fetching new objects. On reinstall, let Syncthing restore the exchange directory **before** enabling the ownership marker. The worker integrates the owner's previous export first, including any compatible changes written offline. It can regenerate a missing bundle from the local branch and preserve a damaged, previously recognized export under `.git/pi-damaged-*.bundle` before replacing it. It refuses unknown damaged history and rewinds.
+
 Each pass exports local commits by atomic rename before importing peers. A peer's tip is kept under `refs/remotes/peers/<host>`. The worker previews merges with `git merge-tree`, validates the result, fast-forwards the live checkout and regenerates `MEMORY.md` from committed frontmatter. It does not re-export an import alone, preventing endless merge exchanges. Branch tips can differ even when all topics agree. The next local commit includes the integrated history.
+
+In bundle mode, paths must not collide after case and Unicode normalization. When two edits conflict in the session list, the worker combines session IDs and retries a three-way text merge of the topic. Overlapping prose edits still require manual review. Edit topics, not the disposable `MEMORY.md` index.
 
 ### Coordinated cutover
 
@@ -122,7 +126,7 @@ Activation changes the ignore rules but **does not migrate or repair memory**. A
 
 ### Troubleshooting
 
-A dirty checkout stops local reconciliation. A bad bundle, history rewind or merge conflict blocks that peer, not the live checkout. Inspect worker logs, `git status`, `git branch -r` and `git log --graph --all` privately. To resolve a conflict, stop the worker and writers, merge the relevant `peers/<host>` branch manually, preserve session IDs, commit the resolution and restart. Later commits from the blocked peer wait for resolution. Never remove `.git/pi-memory.lock` without confirming the writer is gone and reviewing the checkout and Git index lock first.
+A dirty checkout stops local reconciliation. A bad bundle, history rewind or merge conflict blocks that peer, not the live checkout. Inspect worker logs, `git status`, `git branch -r` and `git log --graph --all` privately. To resolve a conflict, stop the worker and writers, merge the relevant `peers/<host>` branch manually, preserve session IDs, commit the resolution and restart. Later commits from the blocked peer wait for resolution. The OS automatically releases the advisory lock when its holder exits. Leave `.git/pi-memory.flock` in place: the file itself does not mean the lock is held. After an interruption, review any dirty files or Git index lock privately. The worker never deletes Git locks or discards unfinished edits.
 
 Run isolated tests with `nix develop -c node --experimental-strip-types --test pi/extensions/{observe-memory,memory-sync}.test.ts`.
 
@@ -140,4 +144,4 @@ Topic files are not loaded automatically. The agent reads a linked file with its
 
 User-facing copy and defaults are constants at the top of `pi/extensions/observe-memory.ts`. They include the tool description, prompt guidance, default directory, index heading, and Git identity.
 
-The extension is enabled declaratively from `nix/modules/pi-agent.nix`. It requires Pi, Node's standard library, and Git; Git is already provided by the declarative Tools environment.
+The extension is enabled declaratively from `nix/modules/pi-agent.nix`. The profile supplies Node, Git (including `merge-file --object-id`), and Python 3 for the advisory lock. No third-party Python or Node modules are needed by the worker.
