@@ -34,18 +34,22 @@ disk, machine identity and SSH host keys. Never clone Clio or share a writable h
    After Alpha's switch, open the bundle in UTM 5 and register it in place.
    Confirm ARM64 virt, hardware virtualization, UEFI, one VirtIO disk, 8 vCPUs
    and 12288 MiB. Increase RAM only after measuring real builds. Check
-   virtio-gpu-gl-pci, dynamic resolution on, Retina off, USB 3, Intel HDA and
+   virtio-gpu-gl-pci, dynamic resolution on, Retina on, USB 3, Intel HDA and
    SPICE clipboard (disable if unwanted). No shared folders. Emulated networking
    has one TCP forward: **127.0.0.1:2223 → guest port 22**. Never clear the host address.
 4. Boot manually. Check `hostname -s`, `findmnt /boot` (ESP), `hyprctl monitors`,
-   Ghostty, audio, resize, keyboard capture and both system and user failed units.
+   Alacritty, audio, keyboard capture and both system and user failed units.
+   Ctrl+Alt+1 runs Alacritty via accelerated GLES. Ghostty remains available with
+   software rendering because VirGL lacks desktop OpenGL 4.3.
    Generate an independent Ed25519 user key with `ssh-keygen -t ed25519` for
    the login agent. Verify the guest's `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
    before accepting `ssh juno` on Alpha. Tailscale and Syncthing pairing are separate.
    Do not use Clio's enrollment script or copy host keys or secrets.
 5. Enter native fullscreen once. Leave UTM's camera housing area option off.
-   At the built-in display's current scaling, expect approximately 1728 × 1085 at
-   1×, not the Retina pixel dimensions. Let SPICE resize before a clean shutdown.
+   Juno pins Virtual-1 to 3456 × 2170 at 2× for Alpha's built-in display
+   (1728 × 1085 logical). The 120 Hz mode is a request, not a measured frame rate.
+   Existing bundles need Retina enabled in UTM while stopped. Do not recreate the disk.
+   Hyprland may ignore automatic size changes, especially on external displays.
    Verify another manual start restores fullscreen. [UTM saves fullscreen with
    dynamic resolution](https://github.com/utmapp/UTM/blob/v5.0.9-2/Platform/macOS/Display/VMDisplayQemuMetalWindowController.swift#L485-L507);
    if resize negotiation fails, troubleshoot it before enabling login startup.

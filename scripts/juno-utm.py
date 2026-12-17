@@ -59,7 +59,7 @@ config = {
     }],
     "Display": [{
         "Hardware": "virtio-gpu-gl-pci", "DynamicResolution": True,
-        "NativeResolution": False, "UpscalingFilter": "Nearest", "DownscalingFilter": "Linear",
+        "NativeResolution": True, "UpscalingFilter": "Nearest", "DownscalingFilter": "Linear",
     }],
     "Input": {"UsbBusSupport": "3.0", "UsbSharing": True, "MaximumUsbShare": 3},
     "Sharing": {"DirectoryShareMode": "None", "DirectoryShareReadOnly": True, "ClipboardSharing": True},

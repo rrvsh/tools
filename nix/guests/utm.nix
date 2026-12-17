@@ -79,10 +79,45 @@ in
             ...
           }:
           {
-            # Hyprland doesn't run the XDG autostart entry. The system daemon alone
-            # can't bridge the desktop clipboard to UTM.
             home-manager.sharedModules = [
               {
+                # VirGL exposes GLES 3 but not the desktop GL 4.3 Ghostty needs.
+                # Keep Ghostty available for its shortcuts without paying llvmpipe costs by default.
+                home.sessionVariables.TERMINAL = "alacritty";
+                programs.alacritty = {
+                  enable = true;
+                  settings = {
+                    font = {
+                      normal.family = "CozetteVector";
+                      size = 16.0;
+                    };
+                    window.padding = {
+                      x = 8;
+                      y = 8;
+                    };
+                    colors = {
+                      primary = {
+                        background = "#000000";
+                        foreground = "#bbbbbb";
+                      };
+                      cursor = {
+                        cursor = "#ffa560";
+                        text = "#ffffff";
+                      };
+                    };
+                  };
+                };
+                # UTM updates the EDID, but Hyprland keeps the boot mode. Match the
+                # MacBook panel below the camera housing at two pixels per point.
+                wayland.windowManager.hyprland.settings.monitor = [
+                  {
+                    output = "Virtual-1";
+                    mode = "3456x2170@120";
+                    position = "auto";
+                    scale = 2;
+                  }
+                ];
+                # Hyprland doesn't run the XDG autostart entry needed for clipboard sharing.
                 systemd.user.services.spice-desktop = {
                   Unit = {
                     Description = "SPICE desktop agent";

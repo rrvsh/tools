@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
             {"Protocol": "TCP", "HostAddress": "127.0.0.1", "HostPort": 2223, "GuestPort": 22}
         ]
         assert config["Display"][0]["DynamicResolution"]
-        assert not config["Display"][0]["NativeResolution"]
+        assert config["Display"][0]["NativeResolution"]
         assert (bundle / "Data/efi_vars.fd").stat().st_size > 0
         disk = bundle / "Data" / config["Drive"][0]["ImageName"]
         assert disk.read_bytes() == original
