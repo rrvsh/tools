@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { listenForMove } from "./zmx-move.ts";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -172,6 +173,8 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     let activeBackgroundTasks = 0;
     let compacting = false;
     let prompting = false;
+    let closeControl: (() => void) | undefined;
+    const tools = new Map<string, string>();
     let timer: Timer | undefined;
     let refreshTimer: Timeout | undefined;
     let generation = 0;
@@ -232,6 +235,9 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     };
 
     const stop = async () => {
+      closeControl?.();
+      closeControl = undefined;
+      tools.clear();
       generation += 1;
       subagentRefreshGeneration += 1;
       if (timer) cancel(timer);
@@ -296,6 +302,13 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     pi.on("session_start", async (_event, ctx) => {
       await start();
       if (!session || !ctx?.sessionManager) return;
+      try {
+        closeControl = listenForMove(pi, ctx, () => ({
+          running, compacting, background: activeBackgroundTasks, subagents: activeSubagents,
+        }), tools);
+      } catch {
+        // A missing control endpoint must not prevent local use or idle checkpoints.
+      }
       await enqueue(async () => {
         await new Promise<void>((resolve) => {
           execFile("zmx-thread", ["track", ctx.sessionManager.getSessionFile() ?? "", String(pid)],
@@ -309,7 +322,11 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     });
     pi.on("session_compact", finishCompaction);
     pi.on("session_compact_failed", finishCompaction);
-    pi.on("tool_execution_end", ({ toolName }) => {
+    pi.on("tool_execution_start", ({ toolName, toolCallId }) => {
+      tools.set(toolCallId, toolName);
+    });
+    pi.on("tool_execution_end", ({ toolName, toolCallId }) => {
+      tools.delete(toolCallId);
       if (toolName === "bash" || toolName === "bg_stop") refreshBackgroundTasks();
     });
     pi.on("message_end", ({ message }) => {
@@ -321,10 +338,10 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       running = true;
       return update("working");
     });
-    // A permission question looks like waiting in the picker, but is not safe to move.
+    // An in-flight turn still needs move confirmation while it waits for input.
     const prompt = (open: boolean) => {
       prompting = open;
-      return update(!open && running ? "working" : "waiting");
+      return update(running ? "working" : "waiting");
     };
     pi.on("ui_prompt_start", () => prompt(true));
     pi.on("ui_prompt_end", () => prompt(false));

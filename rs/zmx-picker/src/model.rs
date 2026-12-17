@@ -36,7 +36,7 @@ pub enum Mode {
     Rename,
     ConfirmKill,
     Move,
-    Suspend,
+    ConfirmMove,
     TargetLost,
 }
 
@@ -159,46 +159,38 @@ impl App {
         }
     }
 
-    pub fn begin_manage(&mut self, mode: Mode) {
+    pub fn begin_move(&mut self) {
         let Some(s) = self.selected_session() else {
             return;
         };
-        if matches!(s.state, AgentState::Offline | AgentState::Pending)
-            || (mode == Mode::Suspend && s.state == AgentState::Saved)
-        {
+        if matches!(s.state, AgentState::Offline | AgentState::Pending) {
             return;
         }
-        if s.checkpoint.is_empty()
-            || s.clients > 0
-            || s.active_jobs > 0
-            || s.state == AgentState::Working
-        {
-            self.status = "Need a detached, idle thread with a checkpoint.".into();
+        if s.checkpoint.is_empty() {
+            self.status = "Need a thread with a checkpoint.".into();
             return;
         }
-        if mode == Mode::Move {
-            let owner = s.key.host.clone();
-            self.destinations = self
-                .snapshots
-                .iter()
-                .filter(|h| {
-                    matches!(h.state, HostState::Reachable)
-                        && (h.name != s.key.host || s.state == AgentState::Saved)
-                })
-                .map(|h| h.name.clone())
-                .collect();
-            if self.destinations.is_empty() {
-                self.status = "No destination online.".into();
-                return;
-            }
-            self.destination = self
-                .destinations
-                .iter()
-                .position(|h| h == &owner)
-                .unwrap_or(0);
+        let owner = s.key.host.clone();
+        self.destinations = self
+            .snapshots
+            .iter()
+            .filter(|h| {
+                matches!(h.state, HostState::Reachable)
+                    && (h.name != s.key.host || s.state == AgentState::Saved)
+            })
+            .map(|h| h.name.clone())
+            .collect();
+        if self.destinations.is_empty() {
+            self.status = "No destination online.".into();
+            return;
         }
+        self.destination = self
+            .destinations
+            .iter()
+            .position(|h| h == &owner)
+            .unwrap_or(0);
         self.status.clear();
-        self.mode = mode;
+        self.mode = Mode::Move;
     }
 
     pub fn begin_kill(&mut self) {
@@ -299,18 +291,23 @@ impl App {
                     title: self.input.trim().to_owned(),
                 })
             }
-            Mode::Move | Mode::Suspend => {
+            Mode::Move | Mode::ConfirmMove => {
                 let session = self.selected_session()?;
+                if self.mode == Mode::Move
+                    && (session.active_jobs > 0 || session.state == AgentState::Working)
+                {
+                    self.mode = Mode::ConfirmMove;
+                    return None;
+                }
                 Some(Outcome::Manage {
                     key: session.key.clone(),
                     token: session.checkpoint.clone(),
-                    action: if self.mode == Mode::Move {
-                        "move"
+                    action: if self.mode == Mode::ConfirmMove {
+                        "interrupt-move"
                     } else {
-                        "suspend"
+                        "move"
                     },
-                    target: (self.mode == Mode::Move)
-                        .then(|| self.destinations[self.destination].clone()),
+                    target: Some(self.destinations[self.destination].clone()),
                 })
             }
             Mode::ConfirmKill | Mode::TargetLost => None,
@@ -320,7 +317,7 @@ impl App {
                     None
                 }
                 RowKey::Session(_) if self.selected_session()?.state.unavailable() => {
-                    self.begin_manage(Mode::Move);
+                    self.begin_move();
                     None
                 }
                 RowKey::Session(key) => Some(Outcome::Open {
@@ -469,7 +466,7 @@ impl App {
             self.selected = index;
             if matches!(
                 self.mode,
-                Mode::Move | Mode::Suspend | Mode::ConfirmKill | Mode::Rename
+                Mode::Move | Mode::ConfirmMove | Mode::ConfirmKill | Mode::Rename
             ) && previous
                 != self
                     .selected_session()
@@ -492,7 +489,7 @@ impl App {
         self.select_default_row();
         if matches!(
             self.mode,
-            Mode::Rename | Mode::ConfirmKill | Mode::Move | Mode::Suspend
+            Mode::Rename | Mode::ConfirmKill | Mode::Move | Mode::ConfirmMove
         ) || create_host.is_some_and(|host| host != self.selected_host())
         {
             // Stay modal so a queued Enter cannot attach to the fallback session.
@@ -581,6 +578,9 @@ mod tests {
             clients: 0,
             state,
             active_jobs: 0,
+            background: 0,
+            subagents: 0,
+            compacting: false,
             checkpoint: String::new(),
         }
     }
@@ -623,12 +623,44 @@ mod tests {
     }
 
     #[test]
+    fn attached_idle_moves_immediately_but_work_requires_confirmation() {
+        for (state, jobs, confirm) in [
+            (AgentState::Idle, 0, false),
+            (AgentState::Waiting, 0, false),
+            (AgentState::Working, 0, true),
+            (AgentState::Waiting, 2, true),
+        ] {
+            let mut app = app();
+            let s = &mut app.snapshots[0].sessions[0];
+            s.checkpoint = "stable".into();
+            s.clients = 2;
+            s.state = state;
+            s.active_jobs = jobs;
+            app.snapshots.push(other_host());
+            app.refresh_rows(false);
+            app.begin_move();
+            if confirm {
+                assert!(app.submit().is_none());
+                assert_eq!(app.mode, Mode::ConfirmMove);
+                app.cancel_mode();
+                assert_eq!(app.mode, Mode::Normal);
+                app.begin_move();
+                assert!(app.submit().is_none());
+            }
+            let Some(Outcome::Manage { action, .. }) = app.submit() else {
+                panic!("expected move")
+            };
+            assert_eq!(action, if confirm { "interrupt-move" } else { "move" });
+        }
+    }
+
+    #[test]
     fn move_cancels_on_same_name_replacement() {
         let mut app = app();
         app.snapshots.push(other_host());
         app.snapshots[0].sessions[0].checkpoint = "first".into();
         app.refresh_rows(false);
-        app.begin_manage(Mode::Move);
+        app.begin_move();
         assert_eq!(app.mode, Mode::Move);
         app.snapshots[0].sessions[0].checkpoint = "second".into();
         app.refresh_rows(false);

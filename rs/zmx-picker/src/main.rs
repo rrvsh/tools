@@ -147,8 +147,7 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             KeyCode::Char('n') => app.begin_new(),
             KeyCode::Char('r') => app.begin_rename(),
             KeyCode::Char('x') => app.begin_kill(),
-            KeyCode::Char('m') => app.begin_manage(Mode::Move),
-            KeyCode::Char('s') => app.begin_manage(Mode::Suspend),
+            KeyCode::Char('m') => app.begin_move(),
             KeyCode::Char('/') => app.begin_filter(),
             KeyCode::Char('R') => return Some(Outcome::Refresh),
             KeyCode::Esc => return Some(app.escape()),
@@ -210,9 +209,9 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             KeyCode::Esc => app.cancel_mode(),
             _ => {}
         },
-        Mode::Suspend => match key.code {
+        Mode::ConfirmMove => match key.code {
             KeyCode::Char('y') | KeyCode::Enter => return app.submit(),
-            KeyCode::Char('n') | KeyCode::Esc => app.cancel_mode(),
+            KeyCode::Esc | KeyCode::Char('n') => app.cancel_mode(),
             _ => {}
         },
         Mode::ConfirmKill => match key.code {

@@ -38,6 +38,9 @@ pub struct Session {
     pub clients: usize,
     pub state: AgentState,
     pub active_jobs: usize,
+    pub background: usize,
+    pub subagents: usize,
+    pub compacting: bool,
     pub checkpoint: String,
 }
 
@@ -189,7 +192,7 @@ impl Backend {
             cmd
         };
         command.stdin(Stdio::null());
-        let output = output_with_timeout(command, Duration::from_secs(65))?
+        let output = output_with_timeout(command, Duration::from_secs(100))?
             .context("Timed out; inspect both hosts")?;
         if !output.status.success() {
             bail!("{}", concise_error(&output));
@@ -387,22 +390,23 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
     } else {
         AgentState::Idle
     };
-    let active_jobs = if fresh {
-        ["pi_subagents", "pi_bg_tasks"]
-            .iter()
-            .filter_map(|key| {
-                fields
-                    .get(key)
-                    .and_then(|value| value.parse::<usize>().ok())
-            })
-            .fold(
-                usize::from(fields.get("pi_compacting") == Some(&"1")),
-                usize::saturating_add,
-            )
-    } else {
-        0
+    let count = |label: &str| -> usize {
+        fields
+            .get(label)
+            .filter(|_| fresh)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
     };
+    let background = count("pi_bg_tasks");
+    let subagents = count("pi_subagents");
+    let compacting = count("pi_compacting") == 1;
+    let active_jobs = background
+        .saturating_add(subagents)
+        .saturating_add(usize::from(compacting));
     Some(Session {
+        background,
+        subagents,
+        compacting,
         key: SessionKey {
             host: host.to_owned(),
             name,

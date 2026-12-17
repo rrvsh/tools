@@ -143,7 +143,7 @@ test("tracks working, prompts, settlement, heartbeats, and shutdown", async () =
     assert.equal(updates.at(-1)?.state, "working");
 
     await invoke(handlers, "ui_prompt_start");
-    assert.equal(updates.at(-1)?.state, "waiting");
+    assert.equal(updates.at(-1)?.state, "working");
 
     await invoke(handlers, "ui_prompt_end");
     assert.equal(updates.at(-1)?.state, "working");

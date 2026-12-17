@@ -30,7 +30,6 @@ It shows:
 | `n` | Create a session on the selected host |
 | `r` | Rename the selected session |
 | `m` | Move a thread to another host |
-| `s` | Suspend a thread |
 | `x` | Delete a thread after confirmation |
 | `/` | Filter sessions |
 | `R` | Refresh immediately |
@@ -69,11 +68,11 @@ process. Enter on a saved row chooses a host and starts a new session there.
 After a reboot, saved rows appear automatically; programs don't start until
 you resume them.
 
-- **m** moves a detached, idle thread. Choose a trusted host: it receives the
+- **m** moves a thread even when clients are attached. All source clients
+  disconnect after verification. Choose a trusted host: it receives the
   full Pi conversation, including tool results. The source must be able to SSH
   to the destination. Install the picker, Fish hooks and Pi extension on both.
-- **s** suspends a detached thread. It keeps the checkpoint but stops the
-  processes. For a shell, only its working directory and title are restored.
+  A shell must be at a prompt with no jobs. Only its directory and title are restored.
   Files, environment, command history, jobs and scrollback are not transferred.
 - **x** removes the checkpoint and stops a live session. It does not erase Pi
   history. Killing ZMX outside the picker leaves the last checkpoint available.
@@ -85,8 +84,28 @@ processes need the new hooks before the picker can manage them. Hidden sessions
 are excluded. Pi must have a saved JSONL in its standard sessions directory.
 A move uses a private snapshot and starts Pi with `--fork` on a native PTY.
 The helper checks the new active file, original entries and waiting state before
-stopping the source. This does not send a model request. Paths under home are
-relative to the destination home; other paths must exist at the same location.
+stopping the source. Paths under home are relative to the destination home;
+other paths must exist at the same location. A stale Pi heartbeat (over 30s)
+or changed process blocks the move.
+
+## Moving active Pi work
+
+An idle move sends no model request. For a running turn, background tasks,
+subagents or compaction, confirm the interruption after selecting the host.
+Escape cancels. An open prompt is not a separate blocker. Unsaved editor
+input is not transferred.
+
+Before interrupting work, the source checks the destination helper, name and
+directory. It then contacts Pi over a private local socket to capture tool
+and task references, ask the registry to stop local jobs, stop session-owned
+async runs and abort the turn. A later failure can leave the source **open
+but interrupted**. An interruption does not undo external side effects.
+
+Once the source has closed, the destination requests a new compaction if one
+was interrupted. A follow-up asks Pi to check outcomes and restart unfinished
+work only where safe. This can use model credits. It does not blindly replay
+commands or guarantee that every job will restart. If the follow-up is
+unconfirmed, inspect the destination before continuing manually.
 
 ## Ownership and recovery
 

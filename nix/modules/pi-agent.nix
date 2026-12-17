@@ -133,7 +133,7 @@ in
               (pkgs.replaceVars (projectRoot + "/pi/extensions/bg-tasks.ts") {
                 bgTasks = "${config.home.homeDirectory}/.pi/agent/npm/node_modules/pi-bg-tasks/extensions/bg-tasks";
               })
-              (projectRoot + "/pi/extensions/zmx-status.ts")
+              "${projectRoot + "/pi/extensions"}/zmx-status.ts"
               # The auto-discovered bootstrap registers the same reload_runtime tool.
               "-extensions/night-reload.ts"
               # Keep the sibling status reader available for the relative import.

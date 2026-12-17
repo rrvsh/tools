@@ -9,6 +9,7 @@ import pty
 import re
 import select
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -163,23 +164,48 @@ def listing(offline=None):
         print("\t".join(f"{k}={v}" for k, v in row.items() if str(v).isprintable()))
 
 
-def idle(item):
+def control(item, action, handoff=None):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(18)
+        client.connect(str(ROOT / "control" / (item["pi"] + ".sock")))
+        client.sendall(
+            json.dumps(
+                dict(action=action, file=str(SESSIONS / item["file"]), handoff=handoff)
+            ).encode()
+            + b"\n"
+        )
+        with client.makefile("rb") as stream:
+            reply = json.loads(stream.readline(1024 * 1024))
+    require(reply.get("ok"), reply.get("error", "Pi did not confirm move"))
+    return reply.get("handoff")
+
+
+def idle(item, moving=False, confirmed=False):
     row = rows().get(item["name"])
     require(
         row and identity(row) == item["daemon"] and row.get("thread_id") == item["id"],
         "Session changed; refresh",
     )
-    require(row.get("clients") == "0", "Detach all clients first")
+    if not moving:
+        require(row.get("clients") == "0", "Detach all clients first")
     if item["pi"]:
         require(
             row.get("pi_pid") == item["pi"]
-            and row.get("pi_state") == "waiting"
-            and 0 <= time.time() - int(row["pi_heartbeat"]) <= 30
-            and all(
-                row.get(k) == "0"
-                for k in ("pi_subagents", "pi_bg_tasks", "pi_compacting", "pi_prompt")
+            and row.get("pi_state") in ("working", "waiting")
+            and 0 <= time.time() - int(row["pi_heartbeat"]) <= 30,
+            "Pi stale or replaced; source retained",
+        )
+        require(
+            (moving and confirmed)
+            or (
+                row["pi_state"] == "waiting"
+                and all(
+                    row.get(k) == "0"
+                    for k in ("pi_subagents", "pi_bg_tasks", "pi_compacting")
+                )
+                and (moving or row.get("pi_prompt") == "0")
             ),
-            "Pi busy or stale; source retained",
+            "Pi busy; confirm interruption before moving",
         )
         os.kill(int(item["pi"]), 0)
     else:
@@ -272,7 +298,7 @@ def launch(item, data):
                 zmx("set", name, "title=" + item["title"])
                 fresh["title"] = item["title"]
                 save(fresh)
-                return
+                return fresh
             raise ValueError("Startup not verified; inspect destination")
         finally:
             os.close(terminal)
@@ -282,13 +308,21 @@ def launch(item, data):
 def main(action, *args):
     ROOT.mkdir(parents=True, exist_ok=True)
     if action == "probe":
-        print("zmx-thread-v1", HOST)
+        request = json.loads(sys.stdin.buffer.readline())
+        record(request["name"])
+        require(request["target"] == HOST, "Wrong destination")
+        if record(request["name"]).exists() or request["name"] in rows():
+            print("collision")
+        elif not (HOME / request["cwd"]).is_dir():
+            print("missing-directory")
+        else:
+            print("zmx-thread-v2", HOST)
         return
     if action == "list":
         return listing(*args)
     if action == "track":
         return checkpoint(os.environ["ZMX_SESSION"], *args)
-    if action == "receive":
+    if action in ("receive", "continue"):
         item = json.loads(sys.stdin.buffer.readline())
         require(item.pop("target") == HOST, "Wrong destination")
         name = item["name"]
@@ -298,6 +332,19 @@ def main(action, *args):
     # The host owning the checkpoint serializes all requests, even from remote pickers.
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if action == "continue":
+            fresh = json.loads(path.read_bytes())
+            require(
+                fresh["id"] == item["id"]
+                and fresh["daemon"] == item["daemon"]
+                and fresh["pi"] == item["pi"]
+                and fresh["file"] == item["file"],
+                "Destination changed; continue manually",
+            )
+            idle(fresh, moving=True)
+            control(fresh, "continue", item["handoff"])
+            print("accepted")
+            return
         if action == "receive":
             if not (HOME / item["cwd"]).is_dir():
                 print("missing-directory")
@@ -310,8 +357,14 @@ def main(action, *args):
                 hashlib.sha256(data).hexdigest() == item.pop("digest"),
                 "Incomplete transfer",
             )
-            launch(item, data)
-            print("verified", item["id"])
+            fresh = launch(item, data)
+            if fresh["pi"]:
+                control(fresh, "check")
+            print(
+                json.dumps(
+                    {k: fresh[k] for k in ("id", "name", "daemon", "pi", "file")}
+                )
+            )
             return
         require(path.exists(), "Checkpoint missing; refresh")
         item = json.loads(path.read_bytes())
@@ -345,16 +398,18 @@ def main(action, *args):
                 zmx("kill", name)
             forget(path)
             return
+        require(action in ("move", "interrupt-move"), "Unknown operation")
+        confirmed = action == "interrupt-move"
+        handoff = None
         if live:
-            item["title"] = idle(item).get("title", name)
+            require(not confirmed or item["pi"], "Only Pi work can be interrupted")
+            item["title"] = idle(item, moving=True, confirmed=confirmed).get(
+                "title", name
+            )
             save(item)
-        data = transcript(item)
-        if action == "suspend":
-            require(live, "Already suspended")
-            idle(item)
-            zmx("kill", name)
-            return
-        require(action == "move", "Unknown operation")
+        # A new Pi session may not have flushed its first reply yet. Abort the
+        # confirmed turn before reading that file, but only after preflight.
+        data = b"" if live and confirmed and item["pi"] else transcript(item)
         (target,) = targets
         require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", target), "Invalid host")
         if target == HOST:
@@ -365,17 +420,29 @@ def main(action, *args):
         probe = subprocess.run(
             [*ssh, "zmx-thread probe"],
             capture_output=True,
-            stdin=subprocess.DEVNULL,
+            input=json.dumps(dict(target=target, name=name, cwd=item["cwd"])).encode()
+            + b"\n",
             timeout=8,
         )
+        if probe.stdout.strip() in (b"collision", b"missing-directory"):
+            raise ValueError(
+                "Destination name taken or directory missing; source retained"
+            )
         require(
             probe.returncode == 0
-            and probe.stdout.strip() == b"zmx-thread-v1 " + target.encode(),
+            and probe.stdout.strip() == b"zmx-thread-v2 " + target.encode(),
             "Destination helper unreachable from source",
         )
         if live:
-            idle(item)
-            require(transcript(item) == data, "Source changed; retry")
+            idle(item, moving=True, confirmed=confirmed)
+            if confirmed and item["pi"]:
+                handoff = control(item, "prepare")
+                handoff["source"] = HOST
+                data = transcript(item)
+            else:
+                if item["pi"]:
+                    control(item, "check")
+                require(transcript(item) == data, "Source changed; retry")
         # An interrupted SSH reply is ambiguous. Never retry a possible fork automatically.
         payload = dict(item, target=target, digest=hashlib.sha256(data).hexdigest())
         item["pending"] = target
@@ -395,16 +462,44 @@ def main(action, *args):
             if result.stdout.strip() == b"missing-directory":
                 raise ValueError("Working directory missing; source retained")
             raise ValueError("Destination name taken; source retained")
+        require(result.returncode == 0, "Move unconfirmed; inspect both hosts")
+        destination = json.loads(result.stdout)
         require(
-            result.returncode == 0
-            and result.stdout.strip() == b"verified " + item["id"].encode(),
+            destination["id"] == item["id"] and destination["name"] == name,
             "Move unconfirmed; inspect both hosts",
         )
         if live:
             require(transcript(item) == data, "Source changed; inspect both hosts")
-            idle(item)
-            zmx("kill", name)
+            row = idle(item, moving=True, confirmed=confirmed)
+            if handoff:
+                require(
+                    (
+                        row["pi_state"] == "waiting"
+                        or (handoff.get("compacting") and row["pi_compacting"] == "1")
+                    )
+                    and row["pi_subagents"] == row["pi_bg_tasks"] == "0",
+                    "New work started; inspect both hosts",
+                )
+            elif item["pi"]:
+                control(item, "check")
+            zmx("kill", name, "--force")
+            require(name not in rows(), "Source still running; inspect both hosts")
         forget(path)
+        if handoff:
+            # Never start another turn while the original session may still be active.
+            reply = subprocess.run(
+                [*ssh, "zmx-thread continue"],
+                input=json.dumps(
+                    dict(destination, target=target, handoff=handoff)
+                ).encode()
+                + b"\n",
+                capture_output=True,
+                timeout=15,
+            )
+            require(
+                reply.returncode == 0 and reply.stdout.strip() == b"accepted",
+                "Moved; continuation unconfirmed. Check the destination before retrying.",
+            )
 
 
 if __name__ == "__main__":

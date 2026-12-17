@@ -69,11 +69,23 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 &mut ListState::default().with_selected(Some(app.destination)),
             );
         }
-        Mode::Suspend => draw_alert_modal(
-            frame,
-            "Suspend thread",
-            "Stop this session and keep its checkpoint?\n\nRunning processes will not be restored.",
-        ),
+        Mode::ConfirmMove => {
+            let s = app.selected_session().expect("move selection");
+            draw_alert_modal(
+                frame,
+                "Interrupt and move?",
+                &format!(
+                    "{} → {}\nPi: {} · attached: {}\nBackground: {} · subagents: {} · compacting: {}\n\nStop active work and request continuation?",
+                    s.title,
+                    app.destinations[app.destination],
+                    crate::model::state_label(s.state),
+                    s.clients,
+                    s.background,
+                    s.subagents,
+                    s.compacting
+                ),
+            );
+        }
         Mode::ConfirmKill => {
             let name = app
                 .selected_session()
@@ -290,12 +302,12 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let help = match app.mode {
         Mode::Filter => "type to filter  ↵ keep  esc clear/back",
         Mode::Normal => {
-            "↵ open  n new  m move  s suspend  r rename  x delete  / filter  R refresh  esc return  q quit"
+            "↵ open  n new  m move  r rename  x delete  / filter  R refresh  esc return  q quit"
         }
         Mode::New => "↵ create  ctrl-p create + Pi  ctrl-u clear  esc cancel",
         Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",
         Mode::Move => "↑↓ host  ↵ transfer thread and Pi history  esc cancel",
-        Mode::Suspend => "y suspend  n/esc cancel",
+        Mode::ConfirmMove => "Enter/y interrupt and move  n/esc cancel",
         Mode::ConfirmKill => "y delete thread  n/esc cancel",
         Mode::TargetLost => "↵/esc dismiss",
     };
