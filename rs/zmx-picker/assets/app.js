@@ -5,6 +5,9 @@ let source, current, following = true, busy = true, count, lastSidebar;
 let keyboardOpen = false;
 let restore = history.state?.id;
 const drafts = new Map();
+// Editing the next message must not replace an outstanding delivery or its retry key.
+const deliveries = new Map();
+let retryTimer, retryDelay = 500;
 
 function highlight() {
   const query = filter.value.toLowerCase();
@@ -26,6 +29,7 @@ function highlight() {
 
 function setStatus(state) {
   const status = $("#status");
+  $("#retry").hidden = state !== "offline";
   if (status.textContent === state) return;
   status.dataset.state = state;
   status.textContent = state;
@@ -42,13 +46,30 @@ function prepareFiles(content) {
   const files = JSON.parse(meta?.dataset.files || "null") || {};
   const origin = meta?.dataset.origin || "";
   meta?.remove();
+  for (const article of content.querySelectorAll(".markdown")) {
+    const used = new Set();
+    for (const heading of article.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
+      const base = heading.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu, "").replace(/\s+/g, "-");
+      let slug = base;
+      for (let n = 1; used.has(slug); n++) slug = base + "-" + n;
+      used.add(slug);
+      heading.dataset.slug = slug;
+      heading.tabIndex = -1;
+    }
+  }
   for (const node of content.querySelectorAll(".markdown a, .markdown img")) {
     const embed = node.tagName === "IMG";
     const src = node.getAttribute(embed ? "src" : "href") || "";
     if (/^https?:\/\//i.test(src)) {
-      if (!embed) continue;
+      if (!embed) {
+        node.target = "_blank";
+        node.rel = "noopener noreferrer";
+        continue;
+      }
       const link = document.createElement("a");
       link.href = src;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
       link.textContent = node.alt || "Open external image";
       if (node.closest("a")) node.replaceWith(link.textContent);
       else if (/^https:\/\//i.test(src)) {
@@ -62,12 +83,21 @@ function prepareFiles(content) {
     }
     let path;
     try { path = decodeURIComponent(src); } catch { path = ""; }
+    if (!embed && /^mailto:/i.test(src)) continue;
+    if (!embed && path.startsWith("#") && path.length > 1) {
+      const slug = path.slice(1).toLowerCase();
+      if (Array.from(node.closest(".markdown").querySelectorAll("[data-slug]")).some(h => h.dataset.slug === slug)) {
+        node.dataset.fragment = slug;
+        continue;
+      }
+    }
     const file = files[path];
     if (!file || !/^\/files\/\d+-\d+\/[a-f0-9]{64}\?path=/.test(file.url)) {
-      if (embed) node.replaceWith(node.alt || "Image unavailable");
-      else if (src.startsWith("/")) {
+      if (embed) node.replaceWith((node.alt || "Image") + " (unavailable)");
+      else {
         node.removeAttribute("href");
-        node.title = "Local file unavailable";
+        node.setAttribute("aria-disabled", "true");
+        node.append(" (unavailable)");
       }
       continue;
     }
@@ -187,30 +217,52 @@ setInterval(() => {
 function controls() {
   if (!current) return;
   const draft = drafts.get(current);
-  $("#send").disabled = busy || draft?.sending || !draft?.text.trim();
-  const notice = draft?.notice || "";
+  const delivery = deliveries.get(current);
+  $("#send").disabled = busy || delivery?.sending || !draft?.text.trim();
+  const notice = delivery?.notice || "";
   if ($("#notice").textContent !== notice) $("#notice").textContent = notice;
 }
 
 function latest() {
+  if ($("#history").contains(document.activeElement)) {
+    const log = $("#log");
+    following = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+    $("#latest").hidden = following;
+    return;
+  }
   following = true;
   $("#latest").hidden = true;
   $("#log").scrollTop = $("#log").scrollHeight;
 }
 
 function connect(sidebarOnly = false) {
+  clearTimeout(retryTimer);
+  retryTimer = null;
   source?.close();
   const stream = source = new EventSource(current && !sidebarOnly ? "/events?id=" + current + "&count=" + count : "/events");
   const on = (type, fn) => stream.addEventListener(type, e => {
     if (source === stream) fn(e);
   });
   on("sidebar", e => {
-    if (lastSidebar === e.data) return;
+    const changed = lastSidebar !== e.data;
+    if (!changed && !sidebarOnly) return;
     lastSidebar = e.data;
     const focused = nav.contains(document.activeElement) && document.activeElement.dataset.id;
-    nav.innerHTML = e.data;
-    htmx.process(nav);
-    highlight();
+    if (changed) {
+      nav.innerHTML = e.data;
+      htmx.process(nav);
+      highlight();
+    }
+    const selected = Array.from(nav.querySelectorAll("button")).find(row => row.dataset.id === current);
+    if (selected) {
+      $("#chat-title").textContent = selected.querySelector(".session-title").textContent;
+      if (sidebarOnly && retryTimer == null) {
+        retryTimer = setTimeout(() => {
+          if (source === stream) connect();
+        }, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 10000);
+      }
+    }
     if (restore) {
       const target = Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === restore);
       if (target) { restore = null; target.click(); }
@@ -218,6 +270,7 @@ function connect(sidebarOnly = false) {
     if (focused) (Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === focused) || filter).focus();
   });
   on("turn", e => {
+    retryDelay = 500;
     const state = JSON.parse(e.data);
     const log = $("#log"), height = log.scrollHeight;
     const earlier = $("#earlier")?.disabled;
@@ -288,6 +341,7 @@ function connect(sidebarOnly = false) {
 function select(id, push) {
   logSize.disconnect();
   current = id;
+  retryDelay = 500;
   busy = following = true;
   count = 32;
   $("main").classList.toggle("selected", !!id);
@@ -360,9 +414,7 @@ nav.onkeydown = e => {
 };
 $("#chat").oninput = e => {
   if (!e.target.matches("textarea")) return;
-  // randomUUID requires HTTPS; getRandomValues also works over tailnet HTTP.
-  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
-  drafts.set(current, { text: e.target.value, key });
+  drafts.set(current, { text: e.target.value });
   controls();
 };
 $("#chat").onkeydown = e => {
@@ -377,6 +429,15 @@ $("#chat").onkeydown = e => {
   }
 };
 $("#chat").onclick = async e => {
+  const fragment = e.target.closest("a[data-fragment]");
+  if (fragment) {
+    e.preventDefault();
+    const target = Array.from(fragment.closest(".markdown").querySelectorAll("[data-slug]"))
+      .find(h => h.dataset.slug === fragment.dataset.fragment);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"start"});
+    return;
+  }
   if (e.target.matches(".code-bar button")) {
     const button = e.target;
     const code = button.parentElement.nextElementSibling;
@@ -408,34 +469,39 @@ $("#chat").onclick = async e => {
   }
   switch (e.target.id) {
     case "back": history.back(); return;
-    case "latest": latest(); $("#message").focus(); return;
+    case "latest": $("#message").focus(); latest(); return;
+    case "retry": setStatus("reconnecting"); connect(); return;
     case "earlier": count *= 2; e.target.disabled = true; connect(); return;
   }
 };
 $("#chat").onsubmit = async e => {
   e.preventDefault();
-  const id = current, draft = drafts.get(id);
-  if (!draft || $("#send").disabled) return;
+  const id = current, draft = drafts.get(id), previous = deliveries.get(id);
+  if (!draft || previous?.sending || $("#send").disabled) return;
   $("#message").focus();
-  draft.sending = true;
-  draft.notice = "Sending…";
+  // randomUUID requires HTTPS; getRandomValues also works over tailnet HTTP.
+  const key = previous?.text === draft.text ? previous.key :
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+  const delivery = { text:draft.text, key, sending:true, notice:"Sending…" };
+  deliveries.set(id, delivery);
   controls();
   try {
     const res = await fetch("/messages/" + id, {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({key:draft.key,text:draft.text}), signal:AbortSignal.timeout(12000)
+      body:JSON.stringify({key,text:delivery.text}), signal:AbortSignal.timeout(12000)
     });
-    if (res.status === 409) draft.notice = "Busy. Try again.";
+    if (res.status === 409) delivery.notice = "Busy. Try again.";
     else if (res.status === 202) {
-      if (drafts.get(id) === draft) {
+      deliveries.delete(id);
+      if (drafts.get(id)?.text === delivery.text) {
         drafts.delete(id);
         if (current === id) $("textarea").value = "";
       }
     } else throw Error();
   } catch {
-    draft.notice = "Unconfirmed. Check chat before retrying.";
+    delivery.notice = "Unconfirmed. Check chat before retrying.";
   } finally {
-    draft.sending = false;
+    delivery.sending = false;
     controls();
   }
 };

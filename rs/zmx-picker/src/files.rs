@@ -125,15 +125,30 @@ pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32]) {
         let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
             continue;
         };
+        // Resolve only referenced definitions, in document order (first definition wins).
+        let mut definitions = std::collections::HashMap::new();
+        let mut pending = vec![&root];
+        while let Some(node) = pending.pop() {
+            if let Node::Definition(def) = node {
+                definitions.entry(&def.identifier).or_insert(&def.url);
+            }
+            if let Some(children) = node.children() {
+                pending.extend(children.iter().rev());
+            }
+        }
         let mut nodes = vec![&root];
         while let Some(node) = nodes.pop() {
             if let Some(children) = node.children() {
                 nodes.extend(children);
             }
-            let url = match node {
-                Node::Link(l) => &l.url,
-                Node::Image(i) => &i.url,
-                _ => continue,
+            let Some(url) = (match node {
+                Node::Link(l) => Some(&l.url),
+                Node::Image(i) => Some(&i.url),
+                Node::LinkReference(l) => definitions.get(&l.identifier).copied(),
+                Node::ImageReference(i) => definitions.get(&i.identifier).copied(),
+                _ => None,
+            }) else {
+                continue;
             };
             if !url.starts_with('/')
                 || url.starts_with("//")
@@ -268,6 +283,12 @@ mod tests {
         assert_eq!(frame["files"], json!({}));
         frame["messages"][1]["text"] = link.into();
         annotate(&mut frame, &home, &key);
+        for prefix in ["[Download][R]", "![Preview][r]", "![r][]"] {
+            let url = path.replace(' ', "%20");
+            let mut reference = json!({"messages":[{"label":"Pi","text":format!("{prefix}\n\n[r]: {url}\n[r]: /missing")} ]});
+            annotate(&mut reference, &home, &key);
+            assert_eq!(reference["files"], frame["files"]);
+        }
         let file = &frame["files"][path];
         assert_eq!(file["type"], "audio/mpeg");
         let parts = file["url"]

@@ -57,7 +57,8 @@ nav [aria-current=true] :is(.marker,small) {color:inherit}
 #empty p {margin:.5em 0 1em}
 #chat .host::after {content:" / "}
 #chat header h2 {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-#back,#status {flex:none}
+#back,#status,#retry {flex:none}
+#retry {color:var(--gold)}
 #status {margin-left:auto}
 #status::before {content:"● ";color:var(--aqua)}
 #status:is([data-state=offline],[data-state=reconnecting]) {color:var(--error)}
@@ -92,6 +93,7 @@ details div {background:var(--panel);color:#d4dfdf;padding:.75rem 1rem;margin-bo
 .markdown li::marker,.markdown a {color:var(--aqua)}
 .markdown blockquote {color:var(--muted);padding-left:2ch}
 .markdown strong {color:var(--gold)}
+.markdown a[aria-disabled] {color:var(--muted);text-decoration:none;cursor:default}
 .markdown hr {border:none;height:2px;background:var(--panel);margin:1em 0}
 .markdown code {color:#f3cb84;background:var(--panel);padding:0 .35ch}
 .markdown .table-scroll {overflow:auto;margin:.875em 0}

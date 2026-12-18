@@ -27,6 +27,19 @@ test("only project visible messages on the active branch", () => {
   assert.equal(conversation(ctx, 1).more, true);
 });
 
+test("projection never splits supplementary characters at the wire limit", () => {
+  for (const length of [15998, 15999, 16000]) {
+    const prefix = "x".repeat(length);
+    const entries = [{ type: "message", message: { role: "assistant", content: prefix + "🎧more" } },
+      { type: "message", message: { role: "toolResult", toolName: "x".repeat(99) + "🎧", content: "\ud800" } }];
+    const ctx = { sessionManager: { getBranch: () => entries } } as unknown as ExtensionContext;
+    const [answer, tool] = conversation(ctx, 32).messages;
+    assert.equal(answer.text, prefix + (length === 15998 ? "🎧" : "") + "\n[truncated]");
+    assert.ok(tool.label.isWellFormed());
+    assert.equal(tool.text, "�");
+  }
+});
+
 test("calls keep stable IDs as results arrive without disclosing arguments or thinking", () => {
   const entries: object[] = [{ type: "message", timestamp: "2026-01-01T00:00:00Z",
     message: { role: "assistant", content: [

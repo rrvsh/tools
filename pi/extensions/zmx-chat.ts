@@ -13,6 +13,12 @@ type Block = { type: string; text?: string; name?: string };
 type Content = string | readonly Block[];
 const limit = 16000;
 
+// A lone surrogate survives JSON.stringify but cannot be decoded by serde_json.
+function bounded(text: string, max: number) {
+  const end = text.length > max && /[\uD800-\uDBFF]/.test(text[max - 1]) ? max - 1 : max;
+  return text.slice(0, end).toWellFormed();
+}
+
 function display(content: Content) {
   const text = typeof content === "string" ? content : content.map(block => {
     switch (block.type) {
@@ -23,7 +29,7 @@ function display(content: Content) {
       default: return "[unsupported content]";
     }
   }).filter(Boolean).join("\n");
-  return text.length > limit ? text.slice(0, limit) + "\n[truncated]" : text;
+  return bounded(text, limit) + (text.length > limit ? "\n[truncated]" : "");
 }
 
 // Project UI content only. Never forward event objects, arguments, details or private blocks.
@@ -51,7 +57,7 @@ export function conversation(ctx: ExtensionContext, count: number) {
               result.start = at;
               results.delete(block.id);
             } else if (turns.length < count) {
-              turns.push({ id: block.id, label: "> " + block.name.slice(0, 100), text: "",
+              turns.push({ id: block.id, label: "> " + bounded(block.name, 100), text: "",
                 tool: true, start: at, pending: true });
             }
           }
@@ -59,14 +65,14 @@ export function conversation(ctx: ExtensionContext, count: number) {
         }
         turn = { label: m.role === "user" ? "You" : "Pi", text };
       } else if (m.role === "toolResult") {
-        turn = { id: m.toolCallId, label: "> " + m.toolName.slice(0, 100),
+        turn = { id: m.toolCallId, label: "> " + bounded(m.toolName, 100),
           text: display(m.content) || "[no output]", tool: true, failed: m.isError };
         results.set(m.toolCallId, turn);
       } else if (m.role === "bashExecution") {
         turn = { label: "> bash", text: display(m.output) };
       }
     } else if (e.type === "custom_message" && e.display) {
-      turn = { label: "> " + e.customType.slice(0, 100), text: display(e.content) };
+      turn = { label: "> " + bounded(e.customType, 100), text: display(e.content) };
     } else if (e.type === "compaction" || e.type === "branch_summary") {
       turn = { label: "Session", text: e.type === "compaction" ? "Compacted" : "Branch summary" };
     }
