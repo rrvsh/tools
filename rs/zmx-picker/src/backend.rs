@@ -20,6 +20,15 @@ pub enum AgentState {
     Waiting,
     Working,
     Idle,
+    Saved,
+    Offline,
+    Pending,
+}
+
+impl AgentState {
+    pub fn unavailable(self) -> bool {
+        matches!(self, Self::Saved | Self::Offline | Self::Pending)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -29,6 +38,10 @@ pub struct Session {
     pub clients: usize,
     pub state: AgentState,
     pub active_jobs: usize,
+    pub background: usize,
+    pub subagents: usize,
+    pub compacting: bool,
+    pub checkpoint: String,
 }
 
 #[derive(Clone, Debug)]
@@ -134,7 +147,7 @@ impl Backend {
             Command::new("ssh")
                 .args(ssh_options(true))
                 .arg(&key.host)
-                .arg(remote_zmx(&args))
+                .arg(remote_command("zmx", &args))
                 .status()
         }
         .with_context(|| format!("could not attach to {}/{}", key.host, key.name))?;
@@ -153,6 +166,19 @@ impl Backend {
         Ok(())
     }
 
+    pub fn manage(&self, session: &Session, action: &str, target: Option<&str>) -> Result<()> {
+        let key = &session.key;
+        let mut args = vec![action, &key.name, &session.checkpoint];
+        args.extend(target);
+        let command = self.command(key, "zmx-thread", &args);
+        let output = output_with_timeout(command, Duration::from_secs(100))?
+            .context("Timed out; inspect both hosts")?;
+        if !output.status.success() {
+            bail!("{}", concise_error(&output));
+        }
+        Ok(())
+    }
+
     pub fn kill(&self, key: &SessionKey) -> Result<()> {
         let output = self.run(key, &["kill", &key.name])?;
         if !output.status.success() {
@@ -162,7 +188,7 @@ impl Backend {
     }
 
     fn run(&self, key: &SessionKey, args: &[&str]) -> Result<Output> {
-        self.command(key, args)?
+        self.command(key, "zmx", args)
             .output()
             .with_context(|| format!("could not run zmx on {}", key.host))
     }
@@ -173,26 +199,26 @@ impl Backend {
         args: &[&str],
         timeout: Duration,
     ) -> Result<Option<Output>> {
-        let command = self.command(key, args)?;
+        let command = self.command(key, "zmx", args);
         output_with_timeout(command, timeout)
             .with_context(|| format!("could not run zmx on {}", key.host))
     }
 
-    fn command(&self, key: &SessionKey, args: &[&str]) -> Result<Command> {
+    fn command(&self, key: &SessionKey, program: &str, args: &[&str]) -> Command {
         let mut command = if key.host == self.local_host {
             let mut command = Command::new("env");
-            command.args(["ZMX_SESSION_PREFIX=", "zmx"]).args(args);
+            command.args(["ZMX_SESSION_PREFIX=", program]).args(args);
             command
         } else {
             let mut command = Command::new("ssh");
             command
                 .args(ssh_options(false))
                 .arg(&key.host)
-                .arg(remote_zmx(args));
+                .arg(remote_command(program, args));
             command
         };
         command.stdin(Stdio::null());
-        Ok(command)
+        command
     }
 }
 
@@ -249,16 +275,25 @@ fn join_pipe(reader: JoinHandle<io::Result<Vec<u8>>>, stream: &'static str) -> R
 
 fn load_host(host: String, local: bool) -> HostSnapshot {
     let output = if local {
-        Command::new("env")
-            .args(["ZMX_SESSION_PREFIX=", "zmx", "list"])
+        Command::new("zmx-thread")
+            .arg("list")
             .stderr(Stdio::piped())
             .output()
     } else {
         Command::new("ssh")
             .args(ssh_options(false))
             .arg(&host)
-            .arg("env ZMX_SESSION_PREFIX= zmx list")
+            .arg("sh -c 'if command -v zmx-thread >/dev/null; then zmx-thread list; else env ZMX_SESSION_PREFIX= zmx list; fi'")
             .output()
+    };
+    let cached = || {
+        Command::new("zmx-thread")
+            .args(["list", &host])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| parse_sessions(&host, &String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default()
     };
     match output {
         Ok(output) if output.status.success() => HostSnapshot {
@@ -268,16 +303,16 @@ fn load_host(host: String, local: bool) -> HostSnapshot {
             state: HostState::Reachable,
         },
         Ok(output) => HostSnapshot {
+            sessions: cached(),
             name: host,
             local,
             state: HostState::Unreachable(concise_error(&output)),
-            sessions: Vec::new(),
         },
         Err(error) => HostSnapshot {
+            sessions: cached(),
             name: host,
             local,
             state: HostState::Unreachable(error.to_string()),
-            sessions: Vec::new(),
         },
     }
 }
@@ -334,29 +369,36 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
     } else {
         AgentState::Idle
     };
-    let active_jobs = if fresh {
-        ["pi_subagents", "pi_bg_tasks"]
-            .iter()
-            .filter_map(|key| {
-                fields
-                    .get(key)
-                    .and_then(|value| value.parse::<usize>().ok())
-            })
-            .fold(
-                usize::from(fields.get("pi_compacting") == Some(&"1")),
-                usize::saturating_add,
-            )
-    } else {
-        0
+    let count = |label: &str| -> usize {
+        fields
+            .get(label)
+            .filter(|_| fresh)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
     };
+    let background = count("pi_bg_tasks");
+    let subagents = count("pi_subagents");
+    let compacting = count("pi_compacting") == 1;
+    let active_jobs = background
+        .saturating_add(subagents)
+        .saturating_add(usize::from(compacting));
     Some(Session {
+        background,
+        subagents,
+        compacting,
         key: SessionKey {
             host: host.to_owned(),
             name,
         },
         title,
         clients,
-        state,
+        checkpoint: fields.get("checkpoint").unwrap_or(&"").to_string(),
+        state: match fields.get("saved").copied() {
+            Some("saved") => AgentState::Saved,
+            Some("offline") => AgentState::Offline,
+            Some("pending") => AgentState::Pending,
+            _ => state,
+        },
         active_jobs,
     })
 }
@@ -366,6 +408,7 @@ fn state_rank(state: AgentState) -> u8 {
         AgentState::Waiting => 0,
         AgentState::Working => 1,
         AgentState::Idle => 2,
+        AgentState::Saved | AgentState::Offline | AgentState::Pending => 3,
     }
 }
 
@@ -388,13 +431,13 @@ fn ssh_options(tty: bool) -> Vec<&'static str> {
     options
 }
 
-fn remote_zmx(args: &[&str]) -> String {
+fn remote_command(program: &str, args: &[&str]) -> String {
     let arguments = args
         .iter()
         .map(|argument| shell_quote(argument))
         .collect::<Vec<_>>()
         .join(" ");
-    format!("env ZMX_SESSION_PREFIX= zmx {arguments}")
+    format!("env ZMX_SESSION_PREFIX= {program} {arguments}")
 }
 
 fn shell_quote(value: &str) -> String {

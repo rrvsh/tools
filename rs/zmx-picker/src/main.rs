@@ -57,6 +57,27 @@ fn main() -> Result<()> {
                     anchor = None;
                 }
             }
+            Outcome::Manage(action, target) => {
+                let mut guard = TerminalGuard::enter()?;
+                app.mode = Mode::Normal;
+                let session = app
+                    .selected_session()
+                    .context("missing thread selection")?
+                    .clone();
+                app.status = format!("{action}: {} …", session.key.name);
+                guard.terminal.draw(|frame| ui::draw(frame, &app))?;
+                if let Err(error) = backend.manage(&session, action, target.as_deref()) {
+                    status = error.to_string();
+                } else if let Some(value) = target {
+                    let mut key = session.key;
+                    if action != "title" {
+                        key.host = value;
+                    }
+                    anchor = Some(key);
+                } else if anchor.as_ref() == Some(&session.key) {
+                    anchor = None;
+                }
+            }
             Outcome::Refresh => {}
             Outcome::Quit => return Ok(()),
         }
@@ -124,6 +145,7 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             KeyCode::Char('n') => app.begin_new(),
             KeyCode::Char('r') => app.begin_rename(),
             KeyCode::Char('x') => app.begin_kill(),
+            KeyCode::Char('m') => app.begin_move(),
             KeyCode::Char('/') => app.begin_filter(),
             KeyCode::Char('R') => return Some(Outcome::Refresh),
             KeyCode::Esc => return Some(app.escape()),
@@ -173,9 +195,16 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             }
             _ => {}
         },
-        Mode::ConfirmKill => match key.code {
-            KeyCode::Char('y') | KeyCode::Enter => return app.confirm_kill(),
-            KeyCode::Char('n') | KeyCode::Esc => app.cancel_mode(),
+        Mode::Move => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => app.move_selection(1),
+            KeyCode::Up | KeyCode::Char('k') => app.move_selection(-1),
+            KeyCode::Enter => return app.submit(),
+            KeyCode::Esc => app.cancel_mode(),
+            _ => {}
+        },
+        Mode::ConfirmMove | Mode::ConfirmKill => match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => return app.submit(),
+            KeyCode::Esc | KeyCode::Char('n') => app.cancel_mode(),
             _ => {}
         },
     }

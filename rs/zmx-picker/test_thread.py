@@ -1,0 +1,151 @@
+import json
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import thread
+
+
+class ThreadTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        paths = patch.multiple(thread, ROOT=home / "state", CACHE=home / "cache", SESSIONS=home / "sessions")
+        paths.start()
+        self.addCleanup(paths.stop)
+        for name in ("rows", "zmx", "control"):
+            mock = patch.object(thread, name)
+            setattr(self, name, mock.start())
+            self.addCleanup(mock.stop)
+        self.row = {"name": "demo", "pid": "42", "created": "100", "clients": "0", "thread_id": "id"}
+        self.row.update(thread_shell="ready", title="study")
+        self.rows.return_value = {"demo": self.row}
+        thread.checkpoint("demo")
+        self.zmx.reset_mock()
+        self.path = thread.record("demo")
+        self.item = json.loads(self.path.read_bytes())
+
+    def pi_session(self):
+        self.row.update(pi_pid="7", pi_heartbeat=str(int(time.time())), pi_state="waiting")
+        self.row.update(pi_prompt="0", pi_compacting="0", pi_bg_tasks="0", pi_subagents="0")
+        thread.SESSIONS.mkdir(exist_ok=True)
+        file = thread.SESSIONS / "fixture.jsonl"
+        file.write_bytes(b"fixture\n")
+        thread.checkpoint("demo", str(file), "7")
+        self.zmx.reset_mock()
+        self.item = json.loads(self.path.read_bytes())
+
+    def test_fork_allows_new_settings_but_not_changed_or_missing_messages(self):
+        original = b'{"id":"a"}\n{"message":"test"}\n'
+        fork = b'{"id":"b"}\n{"message":"test"}\n'
+        thread.verify_fork(original, fork + b'{"setting":true}\n')
+        for bad in [original, b'{"id":"b"}\n', fork.replace(b"test", b"lost")]:
+            with self.assertRaises(ValueError):
+                thread.verify_fork(original, bad)
+
+    def test_title_preserves_spaces_without_setting_other_labels(self):
+        title = "study thread_shell=ready"
+        thread.main("title", "demo", "id:42-100", title)
+        self.zmx.assert_called_once_with("set", "demo", "title=study_thread_shell_ready")
+        item = json.loads(self.path.read_bytes())
+        self.assertEqual(thread.title_of(item, self.row | {"title": "study_thread_shell_ready"}), title)
+        self.assertEqual(thread.title_of(item, self.row | {"title": "external"}), "external")
+
+    def test_delete_saved(self):
+        self.rows.return_value = {}
+        thread.main("delete", "demo", "id:saved")
+        self.zmx.assert_not_called()
+        self.assertFalse(self.path.exists())
+        self.assertFalse((thread.CACHE / thread.HOST / self.path.name).exists())
+
+    def test_recheck_before_kill(self):
+        for changed in [{"pid": "43"}, {"clients": "1"}, {"thread_shell": "busy"}]:
+            self.rows.side_effect = [{"demo": self.row}, {"demo": self.row | changed}]
+            with self.assertRaises(ValueError):
+                thread.main("delete", "demo", "id:42-100")
+        self.zmx.assert_not_called()
+
+    def test_pi_safety(self):
+        self.pi_session()
+        for key in ("pi_compacting", "pi_prompt", "pi_bg_tasks", "pi_subagents", "pi_heartbeat", "pi_pid"):
+            self.rows.return_value = {"demo": self.row | {key: "1"}}
+            with self.assertRaises(ValueError):
+                thread.idle(self.item)
+
+    @patch("thread.os.kill")
+    def test_attached_prompt_allowed_for_move_only(self, signal):
+        self.pi_session()
+        self.row.update(clients="2", pi_prompt="1")
+        thread.idle(self.item, moving=True)
+        signal.assert_called_once_with(7, 0)
+        with self.assertRaisesRegex(ValueError, "Detach"):
+            thread.idle(self.item)
+        busy = {"pi_state": "working", "pi_bg_tasks": "1", "pi_compacting": "1", "pi_subagents": "2"}
+        for field, value in busy.items():
+            self.rows.return_value = {"demo": self.row | {field: value}}
+            with self.assertRaisesRegex(ValueError, "confirm"):
+                thread.idle(self.item, moving=True)
+            thread.idle(self.item, moving=True, confirmed=True)
+        for field in ("pi_pid", "pi_heartbeat", "thread_id", "created"):
+            self.rows.return_value = {"demo": self.row | {field: "0"}}
+            with self.assertRaises(ValueError):
+                thread.idle(self.item, moving=True, confirmed=True)
+
+    @patch("thread.subprocess.run")
+    @patch("thread.os.kill")
+    def test_preflight_fails_before_interruption(self, signal, run):
+        self.pi_session()
+        for reply in (b"collision", b"missing-directory", b"zmx-thread-v1 peer", b"zmx-thread-v2 other"):
+            run.return_value = subprocess.CompletedProcess([], 0, reply)
+            with self.assertRaisesRegex(ValueError, "Destination"):
+                thread.main("interrupt-move", "demo", "id:42-100", "peer")
+        self.control.assert_not_called()
+        self.zmx.assert_not_called()
+
+    @patch("thread.subprocess.run")
+    @patch("thread.os.kill")
+    def test_continue_only_after_source_exit(self, signal, run):
+        self.control.return_value = {"compacting": True}
+        for exited in [False, True]:
+            self.pi_session()
+
+            def kill(*args, exited=exited):
+                if exited:
+                    self.rows.return_value = {}
+
+            self.zmx.side_effect = kill
+            run.reset_mock()
+            replies = (b"zmx-thread-v2 peer", json.dumps(self.item).encode(), b"accepted")
+            run.side_effect = [subprocess.CompletedProcess([], 0, reply) for reply in replies]
+            if exited:
+                thread.main("interrupt-move", "demo", "id:42-100", "peer")
+                self.assertEqual(run.call_count, 3)
+                self.assertEqual(run.call_args.args[0][-1], "zmx-thread continue")
+                self.assertTrue(json.loads(run.call_args.kwargs["input"])["handoff"]["compacting"])
+            else:
+                with self.assertRaisesRegex(ValueError, "still running"):
+                    thread.main("interrupt-move", "demo", "id:42-100", "peer")
+                self.assertEqual(run.call_count, 2)
+                thread.main("keep-source", "demo", "peer", "--destination-checked")
+            self.zmx.assert_called_with("kill", "demo", "--force")
+
+    @patch("thread.subprocess.run")
+    def test_collision_and_lost_ack_never_close_source(self, run):
+        probe = subprocess.CompletedProcess([], 0, b"zmx-thread-v2 peer")
+        run.side_effect = [probe, subprocess.CompletedProcess([], 0, b"collision")]
+        with self.assertRaisesRegex(ValueError, "taken"):
+            thread.main("move", "demo", "id:42-100", "peer")
+        self.assertNotIn("pending", json.loads(self.path.read_bytes()))
+        run.side_effect = [probe, subprocess.CompletedProcess([], 1, b"")]
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            thread.main("move", "demo", "id:42-100", "peer")
+        with self.assertRaisesRegex(ValueError, "Unconfirmed"):
+            thread.main("move", "demo", "id:42-100", "peer")
+        self.assertEqual(run.call_count, 4)
+        thread.main("keep-source", "demo", "peer", "--destination-checked")
+        self.assertNotIn("pending", json.loads(self.path.read_bytes()))
+        self.zmx.assert_not_called()

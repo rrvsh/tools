@@ -10,6 +10,17 @@
         cargoLock.lockFile = projectRoot + /rs/Cargo.lock;
         cargoBuildFlags = [ "-p zmx-picker" ];
         cargoTestFlags = [ "-p zmx-picker" ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        nativeCheckInputs = [ pkgs.python3 ];
+        postCheck = ''
+          python3 -B -m unittest discover -s zmx-picker
+        '';
+        postInstall = ''
+          makeWrapper ${pkgs.python3}/bin/python3 "$out/bin/zmx-thread" \
+            --add-flags "$out/share/zmx-picker/thread.py"
+          install -Dm644 zmx-picker/thread.py "$out/share/zmx-picker/thread.py"
+          wrapProgram "$out/bin/zmx-picker" --prefix PATH : "$out/bin"
+        '';
       };
     };
 }
