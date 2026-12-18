@@ -123,6 +123,67 @@ $("#chat").addEventListener("load", e => {
   if (following && e.target.matches(".markdown img")) latest();
 }, true);
 
+function prepareMarkdown(content) {
+  for (const table of content.querySelectorAll(".markdown table")) {
+    const wrap = document.createElement("div");
+    wrap.className = "table-scroll";
+    wrap.tabIndex = 0;
+    wrap.setAttribute("role", "region");
+    wrap.setAttribute("aria-label", "Scrollable table");
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
+  for (const pre of content.querySelectorAll(".markdown pre")) {
+    const bar = document.createElement("div");
+    bar.className = "code-bar";
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "Copy";
+    bar.append(pre.firstElementChild?.className.replace(/^language-/, "") || "Code", copy);
+    pre.before(bar);
+  }
+}
+
+function activitySummary(group, running) {
+  const items = Array.from(group.children).slice(1);
+  const calls = items.filter(row => row.dataset.tool === "true").length;
+  const errors = items.filter(row => row.dataset.failed === "true").length;
+  const starts = items.map(row => Number(row.dataset.start)).filter(Boolean);
+  const start = starts.length ? Math.min(...starts) : 0;
+  const end = running ? Date.now() : Math.max(0, ...items.map(row => Number(row.dataset.end)));
+  const seconds = Math.max(0, Math.floor((end - start) / 1000));
+  const time = seconds >= 60 ? Math.floor(seconds / 60) + "m " + seconds % 60 + "s" : seconds + "s";
+  let label = running ? "Working…" : "Activity";
+  if (start && end >= start) label = running ? "Working… " + time : "Worked for " + time;
+  if (calls) label += " · " + calls + (calls === 1 ? " tool call" : " tool calls");
+  if (errors) label += " · " + errors + (errors === 1 ? " error" : " errors");
+  group.dataset.running = String(running);
+  group.dataset.failed = String(!!errors);
+  group.firstElementChild.textContent = label;
+}
+
+function groupActivity(content, running) {
+  let group;
+  for (const row of Array.from(content.children)) {
+    if (row.tagName !== "DETAILS") { group = null; continue; }
+    if (!group) {
+      group = document.createElement("details");
+      group.className = "activity";
+      group.dataset.key = row.dataset.key;
+      group.append(document.createElement("summary"));
+      row.before(group);
+    }
+    group.append(row);
+  }
+  for (const block of content.querySelectorAll(".activity"))
+    activitySummary(block, running && block === content.lastElementChild);
+}
+
+setInterval(() => {
+  const group = $("#history .activity[data-running=true]");
+  if (group && busy) activitySummary(group, true);
+}, 1000);
+
 function controls() {
   if (!current) return;
   const draft = drafts.get(current);
@@ -166,6 +227,18 @@ function connect(sidebarOnly = false) {
       const next = document.createElement("template");
       next.innerHTML = state.html;
       prepareFiles(next.content);
+      prepareMarkdown(next.content);
+      groupActivity(next.content, state.busy && !state.live);
+      const expanded = new Set(Array.from(history.querySelectorAll(".activity details[open]"), d => d.dataset.key).filter(Boolean));
+      // A group can gain or lose its first item as the history window slides.
+      const visibleGroups = new Set(Array.from(history.querySelectorAll(".activity[open] details"), d => d.dataset.key).filter(Boolean));
+      const active = document.activeElement;
+      const focused = history.contains(active) && active.matches("summary") ? active.parentElement.dataset.key : null;
+      const focusGroup = active?.parentElement?.classList.contains("activity");
+      for (const row of next.content.querySelectorAll(".activity details")) {
+        if (expanded.has(row.dataset.key)) row.open = true;
+        if (visibleGroups.has(row.dataset.key)) row.closest(".activity").open = true;
+      }
       const size = next.content.children.length;
       if (earlier) history.replaceChildren(next.content);
       else {
@@ -176,6 +249,15 @@ function connect(sidebarOnly = false) {
         }
         while (history.children.length > size) history.lastElementChild.remove();
       }
+      if (focused && !active.isConnected) {
+        const target = Array.from(history.querySelectorAll("details")).find(row =>
+          row.dataset.key === focused && row.classList.contains("activity") === focusGroup);
+        target?.firstElementChild.focus({preventScroll:true});
+      }
+    }
+    if (state.live) {
+      const group = $("#history .activity[data-running=true]");
+      if (group) activitySummary(group, false);
     }
     $("#live div").textContent = state.live;
     $("#live").hidden = !state.live;
@@ -294,7 +376,27 @@ $("#chat").onkeydown = e => {
     if (!e.repeat && !$("#send").disabled) e.target.form.requestSubmit();
   }
 };
-$("#chat").onclick = e => {
+$("#chat").onclick = async e => {
+  if (e.target.matches(".code-bar button")) {
+    const button = e.target;
+    const code = button.parentElement.nextElementSibling;
+    try {
+      if (navigator.clipboard) await navigator.clipboard.writeText(code.textContent);
+      else {
+        // Clipboard API is unavailable on plain tailnet HTTP.
+        const selection = getSelection();
+        selection.selectAllChildren(code);
+        if (!document.execCommand("copy")) throw Error();
+        selection.removeAllRanges();
+      }
+      button.textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren(code);
+      button.textContent = "Selected";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 1800);
+    return;
+  }
   if (e.target.dataset.remoteImage) {
     const img = document.createElement("img");
     img.alt = e.target.nextElementSibling.textContent;

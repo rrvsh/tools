@@ -77,7 +77,11 @@ details {margin-inline:var(--pad);padding-left:var(--speaker)}
 details+article {margin-top:1rem}
 summary {width:fit-content;max-width:100%;padding:.5rem 1ch .5rem 0;color:var(--muted)}
 summary::marker {color:var(--gold)}
-details[open] summary {color:var(--gold)}
+details[open]>summary {color:var(--gold)}
+.activity details {margin:0;padding-left:2ch}
+.activity[data-running=true]>summary {color:var(--aqua)}
+.activity details[data-pending=true]>summary::after {content:" …"}
+details[data-failed=true]>summary {color:var(--error)}
 details div {background:var(--panel);color:#d4dfdf;padding:.75rem 1rem;margin-bottom:.5rem}
 
 /* Markdown stays inside the transcript, including wide terminal output. */
@@ -90,7 +94,18 @@ details div {background:var(--panel);color:#d4dfdf;padding:.75rem 1rem;margin-bo
 .markdown strong {color:var(--gold)}
 .markdown hr {border:none;height:2px;background:var(--panel);margin:1em 0}
 .markdown code {color:#f3cb84;background:var(--panel);padding:0 .35ch}
-.markdown pre {overflow:auto;padding:.75rem 1rem;tab-size:4}
+.markdown .table-scroll {overflow:auto;margin:.875em 0}
+.markdown table {border-collapse:collapse;min-width:100%;overflow-wrap:normal}
+.markdown th,.markdown td {padding:.4em 1ch;text-align:left;vertical-align:top}
+.markdown [align=right] {text-align:right}
+.markdown [align=center] {text-align:center}
+.markdown th {color:var(--gold);font-weight:normal;border-bottom:1px solid var(--muted)}
+.markdown tbody tr:nth-child(odd),.code-bar {background:var(--panel)}
+.markdown input[type=checkbox] {width:1em;height:1em;accent-color:var(--aqua);vertical-align:middle}
+.markdown li:has(>input[type=checkbox]) {list-style:none}
+.code-bar {display:flex;align-items:center;justify-content:space-between;padding-left:1rem;color:var(--aqua);margin-top:.75em}
+.code-bar button {padding:0 1rem;min-height:40px;color:var(--gold)}
+.markdown pre {overflow:auto;padding:.75rem 1rem;tab-size:4;margin-top:0}
 .markdown pre code {color:white;padding:0}
 .markdown img,.attachment video,.attachment audio {display:block;max-width:100%;height:auto}
 .attachment {display:block;margin:.75rem 0;color:var(--muted);overflow-wrap:anywhere}

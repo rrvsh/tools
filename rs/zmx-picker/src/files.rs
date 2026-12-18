@@ -122,7 +122,7 @@ pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32]) {
         else {
             continue;
         };
-        let Ok(root) = markdown::to_mdast(text, &Default::default()) else {
+        let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
             continue;
         };
         let mut nodes = vec![&root];

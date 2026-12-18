@@ -2,19 +2,19 @@
 {% if more %}<button id="earlier">↑ Earlier messages</button>{% endif %}
 {% for turn in messages %}
 {% if turn.label == "Pi" %}
-<article aria-label="Pi">
+<article data-key="{{ turn.id }}" aria-label="Pi">
   <strong>Pi</strong>
-  <div class="markdown">{{ markdown::to_html(turn.text)|safe }}</div>
+  <div class="markdown">{{ turn.markdown()|safe }}</div>
 </article>
 {% else if turn.label == "You" %}
-<article class="user" aria-label="You">
+<article data-key="{{ turn.id }}" class="user" aria-label="You">
   <strong>You</strong>
   <div>{{ turn.text }}</div>
 </article>
 {% else %}
-<details>
+<details data-key="{{ turn.id }}" data-start="{{ turn.start }}" data-end="{{ turn.end }}" data-tool="{{ turn.tool }}" data-pending="{{ turn.pending }}" data-failed="{{ turn.failed }}">
   <summary>{{ turn.label.trim_start_matches("> ") }}{% if turn.label.starts_with("> ") %}<span class="sr-only"> output</span>{% endif %}</summary>
-  <div>{{ turn.text }}</div>
+  <div>{% if turn.pending %}Awaiting result{% else %}{{ turn.text }}{% endif %}</div>
 </details>
 {% endif %}
 {% endfor %}

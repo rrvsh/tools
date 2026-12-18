@@ -96,8 +96,12 @@ qualify. The extension assigns a new route on reload, resume or fork. It
 reads the active branch, not model context or terminal output. The daemon
 shares a subscription between viewers of the same history window; snapshots
 replace missing updates after reconnect. Only completed Pi replies render
-as Markdown. Tool output and visible custom messages are plain text and can
-still contain secrets. Older history is bounded; nothing is stored by the
+as GitHub Flavored Markdown. Consecutive tools and visible session events
+collapse between conversational messages. Tool names and plain output can
+still contain secrets; arguments and private reasoning are not forwarded.
+Counts and elapsed times cover the loaded activity, not the whole session.
+Reload older Pi sessions to pick up the new bridge metadata. Older history
+is bounded; nothing is stored by the
 web server. Interactive dialogs and management actions remain in the TUI.
 
 Sends are idle-only and deduplicated for the last 128 requests per runtime.

@@ -50,10 +50,23 @@ struct Chat<'a> {
     title: &'a str,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct Turn {
     label: String,
     text: String,
+    id: String,
+    start: u64,
+    end: u64,
+    tool: bool,
+    pending: bool,
+    failed: bool,
+}
+
+impl Turn {
+    fn markdown(&self) -> String {
+        markdown::to_html_with_options(&self.text, &markdown::Options::gfm()).unwrap_or_default()
+    }
 }
 
 #[derive(Template, Deserialize)]
@@ -462,6 +475,7 @@ mod tests {
             .map(|label| Turn {
                 label: label.into(),
                 text: "<script>alert(1)</script> [click](javascript:alert(1))".into(),
+                ..Default::default()
             })
             .collect();
         let html = History {
@@ -473,6 +487,18 @@ mod tests {
         .render()
         .unwrap();
         assert!(!html.contains("<script") && !html.contains("href=\"javascript:"));
+    }
+
+    #[test]
+    fn renders_gfm_only_for_assistant_turns() {
+        let text = "| A | B |\n|---|---|\n| 1 | 2 |\n\n- [x] ~~done~~";
+        let history: History = serde_json::from_value(json!({"messages":[
+            {"label":"Pi","text":text},{"label":"> read","text":text},
+            {"label":"You","text":text}],"more":false}))
+        .unwrap();
+        let html = history.render().unwrap();
+        assert_eq!(html.matches("<table>").count(), 1);
+        assert!(html.contains("<del>done</del>") && html.contains("checkbox"));
     }
 
     // Browser acceptance fixture. Never point a loopback listener at the user's real home.

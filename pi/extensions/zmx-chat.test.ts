@@ -23,8 +23,28 @@ test("only project visible messages on the active branch", () => {
       details: "secret", content: [{ type: "image", data: "secret" }] } },
   ];
   const ctx = { sessionManager: { getBranch: () => entries } } as unknown as ExtensionContext;
-  assert.deepEqual(conversation(ctx, 32).messages.map(t => t.text), ["visible","answer\n> read","[image]"]);
+  assert.deepEqual(conversation(ctx, 32).messages.map(t => t.text), ["visible","answer","[image]"]);
   assert.equal(conversation(ctx, 1).more, true);
+});
+
+test("calls keep stable IDs as results arrive without disclosing arguments or thinking", () => {
+  const entries: object[] = [{ type: "message", timestamp: "2026-01-01T00:00:00Z",
+    message: { role: "assistant", content: [
+      { type: "text", text: "Checking." }, { type: "thinking", thinking: "secret" },
+      { type: "toolCall", name: "read", id: "c", arguments: { key: "secret" } },
+    ] } }];
+  const ctx = { sessionManager: { getBranch: () => entries } } as unknown as ExtensionContext;
+  const before = conversation(ctx, 32).messages;
+  assert.equal(before[1].pending, true);
+  assert.equal(before[0].text, "Checking.");
+  entries.push({ type: "message", timestamp: "2026-01-01T00:00:03Z", message: {
+    role: "toolResult", toolName: "read", toolCallId: "c", isError: true, content: "missing" } });
+  const after = conversation(ctx, 32).messages;
+  assert.equal(after.length, 2);
+  assert.equal(after[1].id, before[1].id);
+  assert.equal(after[1].end! - after[1].start!, 3000);
+  assert.equal(after[1].failed, true);
+  assert.ok(!JSON.stringify(after).includes("secret"));
 });
 
 test("live bridge fences replacements, deduplicates and flushes large turns", async t => {

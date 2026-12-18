@@ -5,7 +5,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-type Turn = { label: string; text: string };
+type Turn = {
+  label: string; text: string; id?: string; start?: number; end?: number;
+  tool?: boolean; pending?: boolean; failed?: boolean;
+};
 type Block = { type: string; text?: string; name?: string };
 type Content = string | readonly Block[];
 const limit = 16000;
@@ -15,7 +18,7 @@ function display(content: Content) {
     switch (block.type) {
       case "text": return block.text;
       case "image": return "[image]";
-      case "toolCall": return "> " + block.name;
+      case "toolCall": return "";
       case "thinking": case "redactedThinking": return "";
       default: return "[unsupported content]";
     }
@@ -27,19 +30,38 @@ function display(content: Content) {
 export function conversation(ctx: ExtensionContext, count: number) {
   const turns: Turn[] = [];
   const entries = ctx.sessionManager.getBranch();
+  // Walking backwards encounters the result before its call. Keep one disclosure per ID.
+  const results = new Map<string, Turn>();
   let budget = 350000;
   let i = entries.length;
   while (i && turns.length < count && budget > 0) {
     const e = entries[--i];
+    const at = Date.parse(e.timestamp) || undefined;
     let turn: Turn | undefined;
     if (e.type === "message") {
       const m = e.message;
       if (m.role === "user" || m.role === "assistant") {
         const text = display(m.content);
         if (m.role === "user" && /^(<pi_subagents_|<task-notification>|\[context-breadcrumbs\]|The conversation history before this point was compacted)/.test(text.trim())) continue;
+        if (m.role === "assistant" && Array.isArray(m.content)) {
+          for (const block of [...m.content].reverse()) {
+            if (block.type !== "toolCall") continue;
+            const result = results.get(block.id);
+            if (result) {
+              result.start = at;
+              results.delete(block.id);
+            } else if (turns.length < count) {
+              turns.push({ id: block.id, label: "> " + block.name.slice(0, 100), text: "",
+                tool: true, start: at, pending: true });
+            }
+          }
+          if (turns.length >= count && text) { i++; break; }
+        }
         turn = { label: m.role === "user" ? "You" : "Pi", text };
       } else if (m.role === "toolResult") {
-        turn = { label: "> " + m.toolName.slice(0, 100), text: display(m.content) || "[no output]" };
+        turn = { id: m.toolCallId, label: "> " + m.toolName.slice(0, 100),
+          text: display(m.content) || "[no output]", tool: true, failed: m.isError };
+        results.set(m.toolCallId, turn);
       } else if (m.role === "bashExecution") {
         turn = { label: "> bash", text: display(m.output) };
       }
@@ -50,6 +72,9 @@ export function conversation(ctx: ExtensionContext, count: number) {
     }
     if (turn?.text) {
       budget -= turn.text.length;
+      turn.id ??= e.id;
+      turn.start ??= at;
+      turn.end = at;
       turns.push(turn);
     }
   }
