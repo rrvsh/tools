@@ -11,10 +11,7 @@
         cargoBuildFlags = [ "-p zmx-picker" ];
         cargoTestFlags = [ "-p zmx-picker" ];
         nativeBuildInputs = [ pkgs.makeWrapper ];
-        nativeCheckInputs = [
-          pkgs.python3
-        ]
-        ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.hostname;
+        nativeCheckInputs = [ pkgs.python3 ];
         postCheck = ''
           python3 -B -m unittest discover -s zmx-picker
         '';
