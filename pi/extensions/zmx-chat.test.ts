@@ -65,7 +65,8 @@ test("live bridge fences replacements, deduplicates and flushes large turns", as
   const root = mkdtempSync("/tmp/zmx-chat-");
   process.env.HOME = root;
   const sent: unknown[] = [];
-  const pi = { on() {}, sendUserMessage(...args: unknown[]) { sent.push(args); } } as unknown as ExtensionAPI;
+  const events = new Map<string, (event: unknown) => void>();
+  const pi = { on(name: string, handler: (event: unknown) => void) { events.set(name, handler); }, sendUserMessage(...args: unknown[]) { sent.push(args); } } as unknown as ExtensionAPI;
   let current = "first";
   let busy = false;
   const ctx = {
@@ -105,11 +106,36 @@ test("live bridge fences replacements, deduplicates and flushes large turns", as
   assert.equal((await request(send)).accepted,true);
   assert.equal((await request({...send,text:"reused"})).accepted,false);
   assert.equal((await request({...send,key:"b".repeat(32)})).accepted,false);
+  busy = true;
+  events.get("agent_start")!({});
+  events.get("message_start")!({message:{role:"user",content:"/reload"}});
+  const steer = {...send,mode:"steer",key:"b".repeat(32),text:"change"};
+  assert.equal((await request(steer)).accepted,true);
+  assert.equal((await request({...steer,mode:"followUp"})).accepted,false);
+  events.get("session_before_compact")!({});
+  const follow = {...send,mode:"followUp",key:"c".repeat(32),text:"later"};
+  assert.equal((await request(follow)).accepted,true);
+  assert.equal((await request(follow)).accepted,true);
+  assert.equal(sent.length,2);
+  assert.deepEqual((await request({op:"watch",runtime,count:1})).queue,
+    [{mode:"steer",text:"change"},{mode:"followUp",text:"later"}]);
+  events.get("session_compact")!({reason:"manual"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length,2);
+  busy = false;
+  await new Promise(resolve => setTimeout(resolve,150));
+  assert.equal(sent.length,3);
+  events.get("message_start")!({message:{role:"user",content:"change"}});
+  assert.deepEqual((await request({op:"watch",runtime,count:1})).queue,[{mode:"followUp",text:"later"}]);
   current = "second";
   assert.equal(await request(send),undefined);
   bridge.stop();
   bridge.start(ctx,"demo");
   assert.notEqual((await request({op:"identify"})).runtime,runtime);
   assert.equal(await request(send),undefined);
-  assert.deepEqual(sent,[["/reload",{expandPromptTemplates:false}]]);
+  assert.deepEqual(sent,[
+    ["/reload",{deliverAs:"steer",expandPromptTemplates:false}],
+    ["change",{deliverAs:"steer",expandPromptTemplates:false}],
+    ["later",{deliverAs:"followUp",expandPromptTemplates:false}],
+  ]);
 });

@@ -1,8 +1,8 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
-const nav = $("nav"), filter = $("#filter");
+const nav = $("nav");
 let source, current, following = true, busy = true, count, lastSidebar;
-let keyboardOpen = false;
+let keyboardOpen = false, connected = false, supportsQueue = false;
 let restore = history.state?.id;
 const drafts = new Map();
 // Editing the next message must not replace an outstanding delivery or its retry key.
@@ -10,30 +10,40 @@ const deliveries = new Map();
 let retryTimer, retryDelay = 500;
 
 function highlight() {
-  const query = filter.value.toLowerCase();
-  let matches = 0;
-  for (const row of nav.querySelectorAll("button")) {
-    row.hidden = !row.dataset.filter.toLowerCase().includes(query);
-    if (!row.hidden) matches++;
-    row.ariaCurrent = String(row.dataset.id === current);
-  }
-  for (const heading of nav.querySelectorAll("h2")) {
-    let visible = !query || heading.textContent.toLowerCase().includes(query);
-    for (let row = heading.nextElementSibling; row?.matches("button"); row = row.nextElementSibling)
-      visible ||= !row.hidden;
-    heading.hidden = !visible;
-  }
-  const notice = matches ? "" : query ? "No matching sessions." : "No live sessions.";
+  const rows = nav.querySelectorAll("button");
+  for (const row of rows) row.ariaCurrent = String(row.dataset.id === current);
+  const notice = rows.length ? "" : "No live sessions.";
   if ($("#picker-notice").textContent !== notice) $("#picker-notice").textContent = notice;
 }
 
 function setStatus(state) {
   const status = $("#status");
   $("#retry").hidden = state !== "offline";
-  if (status.textContent === state) return;
   status.dataset.state = state;
-  status.textContent = state;
+  const row = nav.querySelector('[aria-current="true"]')?.dataset;
+  const parts = [];
+  if (state === "offline") parts.push("Offline");
+  else if (state === "reconnecting") parts.push("Reconnecting…");
+  else if (state === "connecting") parts.push("Connecting…");
+  else {
+    if (row?.compacting === "true") parts.push("Compacting");
+    else if (state === "working") parts.push("Working…");
+    if (+row?.jobs) parts.push(row.jobs + (row.jobs === "1" ? " job" : " jobs"));
+    if (+row?.agents) parts.push(row.agents + (row.agents === "1" ? " subagent" : " subagents"));
+  }
+  const text = parts.join(" · ");
+  if (status.textContent !== text) status.textContent = text;
 }
+
+// Firefox versions without field-sizing need an explicit height after edits and draft restoration.
+function sizeEditor() {
+  if (CSS.supports("field-sizing", "content")) return;
+  const box = $("#message");
+  if (!box) return;
+  box.style.height = "auto";
+  box.style.height = box.scrollHeight + "px";
+}
+window.addEventListener("resize", sizeEditor);
 
 // Keep the newest turn visible as the editor grows or a mobile keyboard opens.
 const logSize = new ResizeObserver(() => {
@@ -218,7 +228,17 @@ function controls() {
   if (!current) return;
   const draft = drafts.get(current);
   const delivery = deliveries.get(current);
-  $("#send").disabled = busy || delivery?.sending || !draft?.text.trim();
+  const canQueue = busy && connected && supportsQueue;
+  const disabled = !connected || (busy && !supportsQueue) || delivery?.sending || !draft?.text.trim();
+  const editor = $(".editor");
+  if (editor.classList.contains("queueable") !== canQueue) {
+    editor.classList.toggle("queueable", canQueue);
+    sizeEditor();
+  }
+  $("#send").disabled = disabled;
+  $("#send").ariaLabel = canQueue ? "Steer" : "Send";
+  $("#send").title = $("#send").ariaLabel + " (Enter)";
+  $("#follow").disabled = disabled || !canQueue;
   const notice = delivery?.notice || "";
   if ($("#notice").textContent !== notice) $("#notice").textContent = notice;
 }
@@ -256,6 +276,7 @@ function connect(sidebarOnly = false) {
     const selected = Array.from(nav.querySelectorAll("button")).find(row => row.dataset.id === current);
     if (selected) {
       $("#chat-title").textContent = selected.querySelector(".session-title").textContent;
+      setStatus($("#status").dataset.state);
       if (sidebarOnly && retryTimer == null) {
         retryTimer = setTimeout(() => {
           if (source === stream) connect();
@@ -267,7 +288,7 @@ function connect(sidebarOnly = false) {
       const target = Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === restore);
       if (target) { restore = null; target.click(); }
     }
-    if (focused) (Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === focused) || filter).focus();
+    if (focused) (Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === focused) || nav.querySelector("button") || nav).focus();
   });
   on("turn", e => {
     retryDelay = 500;
@@ -314,8 +335,23 @@ function connect(sidebarOnly = false) {
     }
     $("#live div").textContent = state.live;
     $("#live").hidden = !state.live;
+    connected = true;
     busy = state.busy;
-    $("#no-messages").hidden = busy || !!state.live || !!$("#history").childElementCount;
+    supportsQueue = Array.isArray(state.queue);
+    const queue = $("#queue");
+    const entries = JSON.stringify(state.queue);
+    if (queue.dataset.entries !== entries) {
+      queue.dataset.entries = entries;
+      queue.replaceChildren();
+      for (const item of state.queue || []) {
+        const line = document.createElement("div");
+        const mode = document.createElement("b");
+        mode.textContent = item.failed ? "Unconfirmed " : item.mode === "followUp" ? "↳ follow-up " : "↳ steer ";
+        line.title = item.text;
+        line.append(mode, item.text);
+        queue.append(line);
+      }
+    }
     setStatus(busy ? "working" : "idle");
     controls();
     if (earlier && state.html !== undefined) {
@@ -331,6 +367,7 @@ function connect(sidebarOnly = false) {
       connect(true);
     }
     if (current) {
+      connected = false;
       busy = true;
       controls();
       setStatus(type === "gone" ? "offline" : "reconnecting");
@@ -339,9 +376,11 @@ function connect(sidebarOnly = false) {
 }
 
 function select(id, push) {
+  const previous = current;
   logSize.disconnect();
   current = id;
   retryDelay = 500;
+  connected = supportsQueue = false;
   busy = following = true;
   count = 32;
   $("main").classList.toggle("selected", !!id);
@@ -353,6 +392,7 @@ function select(id, push) {
   }
   if (id) {
     $("textarea").value = drafts.get(id)?.text || "";
+    sizeEditor();
     const log = $("#log");
     logSize.observe(log);
     function trackPosition() {
@@ -366,8 +406,12 @@ function select(id, push) {
   } else $("#chat").replaceChildren();
   highlight();
   connect();
-  if (!id) filter.focus();
+  if (!id) {
+    const rows = Array.from(nav.querySelectorAll("button"));
+    (rows.find(row => row.dataset.id === previous) || rows[0] || nav).focus();
+  }
   else if (keyboardOpen) $("#message").focus();
+  else $("#log").focus({preventScroll:true});
   keyboardOpen = false;
 }
 
@@ -390,16 +434,7 @@ window.onpopstate = e => {
   if (button) button.click();
   else select(null, false);
 };
-$("#empty button").onclick = () => filter.focus();
-filter.oninput = highlight;
-filter.onkeydown = e => {
-  if (e.isComposing) return;
-  if (e.key === "ArrowDown") nav.querySelector("button:not([hidden])")?.focus();
-  if (e.key === "Enter" && !e.repeat) nav.querySelector("button:not([hidden])")?.click();
-  if (e.key === "Escape") { filter.value = ""; highlight(); }
-};
 nav.onkeydown = e => {
-  if (e.key === "Escape") return filter.focus();
   if (!e.target.matches("button") || e.isComposing) return;
   if (e.key === "Enter") {
     e.preventDefault();
@@ -408,24 +443,26 @@ nav.onkeydown = e => {
   }
   if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
   e.preventDefault();
-  const rows = Array.from(nav.querySelectorAll("button:not([hidden])"));
+  const rows = Array.from(nav.querySelectorAll("button"));
   const index = rows.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1);
-  (index < 0 ? filter : rows[index])?.focus();
+  rows[index]?.focus();
 };
 $("#chat").oninput = e => {
   if (!e.target.matches("textarea")) return;
+  sizeEditor();
   drafts.set(current, { text: e.target.value });
   controls();
 };
 $("#chat").onkeydown = e => {
   if (e.isComposing || !current) return;
   if (e.key === "Escape" && !e.repeat) {
-    if ($("aside").getClientRects().length) filter.focus();
-    else history.back();
+    if (e.target.closest("#log")) history.back();
+    else $("#log").focus({preventScroll:true});
   }
-  if (e.target.id === "message" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+  if (e.target.id === "message" && e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    if (!e.repeat && !$("#send").disabled) e.target.form.requestSubmit();
+    const action = e.altKey && busy ? $("#follow") : $("#send");
+    if (!e.repeat && !action.disabled) e.target.form.requestSubmit(action);
   }
 };
 $("#chat").onclick = async e => {
@@ -480,22 +517,26 @@ $("#chat").onsubmit = async e => {
   if (!draft || previous?.sending || $("#send").disabled) return;
   $("#message").focus();
   // randomUUID requires HTTPS; getRandomValues also works over tailnet HTTP.
-  const key = previous?.text === draft.text ? previous.key :
+  const mode = e.submitter?.id === "follow" ? "followUp" : "steer";
+  const key = previous?.text === draft.text && previous.mode === mode ? previous.key :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
-  const delivery = { text:draft.text, key, sending:true, notice:"Sending…" };
+  const delivery = { text:draft.text, mode, key, sending:true, notice:"Sending…" };
   deliveries.set(id, delivery);
   controls();
   try {
     const res = await fetch("/messages/" + id, {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({key,text:delivery.text}), signal:AbortSignal.timeout(12000)
+      body:JSON.stringify({key,mode,text:delivery.text}), signal:AbortSignal.timeout(12000)
     });
-    if (res.status === 409) delivery.notice = "Busy. Try again.";
+    if (res.status === 409) delivery.notice = "Not queued. Check Pi and try again.";
     else if (res.status === 202) {
       deliveries.delete(id);
       if (drafts.get(id)?.text === delivery.text) {
         drafts.delete(id);
-        if (current === id) $("textarea").value = "";
+        if (current === id) {
+          $("#message").value = "";
+          sizeEditor();
+        }
       }
     } else throw Error();
   } catch {

@@ -1,16 +1,16 @@
 {% for host in hosts %}
-<h2>
-  {{ host.name }}
-  <small>{% match host.state %}{% when HostState::Connecting %}connecting{% when HostState::Unreachable with (_) %}offline{% else %}{% if host.local %}local{% else %}online{% endif %} · {{ host.live_count() }}{% endmatch %}</small>
-</h2>
+{% if host.live_count() > 0 %}
+<h2>{{ host.name }}</h2>
+{% else if let HostState::Unreachable(_) = host.state %}
+<h2>{{ host.name }} <small>offline</small></h2>
+{% endif %}
 {% for row in host.sessions %}
 {% if let Some(id) = row.chat %}
-<button aria-controls="chat" aria-label="{{ row.title }} — {{ host.name }}, {{ row.label() }}{% if row.active_jobs > 0 %}, active jobs: {{ row.active_jobs }}{% endif %}"
-        hx-get="/chat/{{ id }}" data-id="{{ id }}" data-filter="{{ host.name }} {{ row.key.name }} {{ row.title }} {{ row.label() }}" data-state="{{ row.label() }}">
-  <span class="marker">{{ row.marker() }}</span>
+<button aria-controls="chat" aria-label="{{ row.title }} — {{ host.name }}, {{ row.label() }}{% if row.active_jobs > 0 %}, {{ row.active_jobs }} active{% endif %}"
+        hx-get="/chat/{{ id }}" data-id="{{ id }}" data-state="{{ row.label() }}"
+        data-jobs="{{ row.background }}" data-agents="{{ row.subagents }}" data-compacting="{{ row.compacting }}">
+  <span class="marker" aria-hidden="true">{{ row.marker() }}</span>
   <span class="session-title">{{ row.title }}</span>
-  {% if row.active_jobs > 0 %}<small>{{ row.active_jobs }} job{% if row.active_jobs > 1 %}s{% endif %}</small>
-  {% else if row.label() != "idle" %}<small>{{ row.label() }}</small>{% endif %}
 </button>
 {% endif %}
 {% endfor %}
