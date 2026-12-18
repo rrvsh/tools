@@ -57,26 +57,24 @@ fn main() -> Result<()> {
                     anchor = None;
                 }
             }
-            Outcome::Manage {
-                key,
-                token,
-                action,
-                target,
-            } => {
+            Outcome::Manage(action, target) => {
                 let mut guard = TerminalGuard::enter()?;
                 app.mode = Mode::Normal;
-                app.status = format!("{action}: {} …", key.name);
+                let session = app
+                    .selected_session()
+                    .context("missing thread selection")?
+                    .clone();
+                app.status = format!("{action}: {} …", session.key.name);
                 guard.terminal.draw(|frame| ui::draw(frame, &app))?;
-                if let Err(error) = backend.manage(&key, &token, action, target.as_deref()) {
+                if let Err(error) = backend.manage(&session, action, target.as_deref()) {
                     status = error.to_string();
-                } else if action == "title" {
+                } else if let Some(value) = target {
+                    let mut key = session.key;
+                    if action != "title" {
+                        key.host = value;
+                    }
                     anchor = Some(key);
-                } else if let Some(host) = target {
-                    anchor = Some(SessionKey {
-                        host,
-                        name: key.name,
-                    });
-                } else if anchor.as_ref() == Some(&key) {
+                } else if anchor.as_ref() == Some(&session.key) {
                     anchor = None;
                 }
             }
@@ -198,25 +196,15 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             _ => {}
         },
         Mode::Move => match key.code {
-            KeyCode::Down | KeyCode::Char('j') => {
-                app.destination = (app.destination + 1) % app.destinations.len()
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                app.destination =
-                    (app.destination + app.destinations.len() - 1) % app.destinations.len()
-            }
+            KeyCode::Down | KeyCode::Char('j') => app.move_selection(1),
+            KeyCode::Up | KeyCode::Char('k') => app.move_selection(-1),
             KeyCode::Enter => return app.submit(),
             KeyCode::Esc => app.cancel_mode(),
             _ => {}
         },
-        Mode::ConfirmMove => match key.code {
+        Mode::ConfirmMove | Mode::ConfirmKill => match key.code {
             KeyCode::Char('y') | KeyCode::Enter => return app.submit(),
             KeyCode::Esc | KeyCode::Char('n') => app.cancel_mode(),
-            _ => {}
-        },
-        Mode::ConfirmKill => match key.code {
-            KeyCode::Char('y') | KeyCode::Enter => return app.confirm_kill(),
-            KeyCode::Char('n') | KeyCode::Esc => app.cancel_mode(),
             _ => {}
         },
     }

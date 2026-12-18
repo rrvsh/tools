@@ -53,18 +53,14 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 "Move"
             };
             let area = centered(60, app.destinations.len() as u16 + 4, frame.area());
+            let title = format!(" {verb} {} on ", session.title);
+            let border = Block::bordered().title(title).border_style(ACCENT);
             frame.render_widget(Clear, area);
-            let items = app.destinations.iter().map(|h| ListItem::new(h.as_str()));
             frame.render_stateful_widget(
-                List::new(items)
-                    .block(
-                        Block::default()
-                            .title(format!(" {verb} {} on ", session.title))
-                            .borders(Borders::ALL)
-                            .border_style(Style::default().fg(ACCENT)),
-                    )
+                List::new(app.destinations.iter().map(String::as_str))
+                    .block(border)
                     .highlight_symbol(" › ")
-                    .highlight_style(Style::default().fg(ACCENT)),
+                    .highlight_style(ACCENT),
                 area,
                 &mut ListState::default().with_selected(Some(app.destination)),
             );
@@ -166,19 +162,18 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
     let block = Block::default().title(" Sessions ").borders(Borders::RIGHT);
     let area = block.inner(columns[0]);
     frame.render_widget(block, columns[0]);
-    let split = app
-        .rows
-        .iter()
-        .position(|row| {
-            matches!(
-                row,
-                Row::Host {
-                    state: HostState::Connecting | HostState::Unreachable(_),
-                    ..
-                }
-            )
-        })
-        .unwrap_or(app.rows.len());
+    let split = app.rows.partition_point(|row| {
+        if let Row::Session(session) = row {
+            return session.state != AgentState::Offline;
+        }
+        matches!(
+            row,
+            Row::Host {
+                state: HostState::Reachable,
+                ..
+            }
+        )
+    });
     let (online, unavailable) = app.rows.split_at(split);
     // Fall back to one scrolling list if both panes and the divider cannot fit.
     if unavailable.is_empty() || area.height < 3 {
@@ -302,7 +297,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let help = match app.mode {
         Mode::Filter => "type to filter  ↵ keep  esc clear/back",
         Mode::Normal => {
-            "↵ open  n new  m move  r rename  x delete  / filter  R refresh  esc return  q quit"
+            "↵ open  n new  m move  r rename  x delete  / filter  R refresh  esc back  q quit"
         }
         Mode::New => "↵ create  ctrl-p create + Pi  ctrl-u clear  esc cancel",
         Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",

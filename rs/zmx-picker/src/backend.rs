@@ -147,7 +147,7 @@ impl Backend {
             Command::new("ssh")
                 .args(ssh_options(true))
                 .arg(&key.host)
-                .arg(remote_zmx(&args))
+                .arg(remote_command("zmx", &args))
                 .status()
         }
         .with_context(|| format!("could not attach to {}/{}", key.host, key.name))?;
@@ -166,32 +166,11 @@ impl Backend {
         Ok(())
     }
 
-    pub fn manage(
-        &self,
-        key: &SessionKey,
-        token: &str,
-        action: &str,
-        target: Option<&str>,
-    ) -> Result<()> {
-        let mut args = vec![action, &key.name, token];
+    pub fn manage(&self, session: &Session, action: &str, target: Option<&str>) -> Result<()> {
+        let key = &session.key;
+        let mut args = vec![action, &key.name, &session.checkpoint];
         args.extend(target);
-        let mut command = if key.host == self.local_host {
-            let mut cmd = Command::new("zmx-thread");
-            cmd.args(args);
-            cmd
-        } else {
-            let mut cmd = Command::new("ssh");
-            let quoted = args
-                .iter()
-                .map(|s| shell_quote(s))
-                .collect::<Vec<_>>()
-                .join(" ");
-            cmd.args(ssh_options(false))
-                .arg(&key.host)
-                .arg(format!("zmx-thread {quoted}"));
-            cmd
-        };
-        command.stdin(Stdio::null());
+        let command = self.command(key, "zmx-thread", &args);
         let output = output_with_timeout(command, Duration::from_secs(100))?
             .context("Timed out; inspect both hosts")?;
         if !output.status.success() {
@@ -209,7 +188,7 @@ impl Backend {
     }
 
     fn run(&self, key: &SessionKey, args: &[&str]) -> Result<Output> {
-        self.command(key, args)?
+        self.command(key, "zmx", args)
             .output()
             .with_context(|| format!("could not run zmx on {}", key.host))
     }
@@ -220,26 +199,26 @@ impl Backend {
         args: &[&str],
         timeout: Duration,
     ) -> Result<Option<Output>> {
-        let command = self.command(key, args)?;
+        let command = self.command(key, "zmx", args);
         output_with_timeout(command, timeout)
             .with_context(|| format!("could not run zmx on {}", key.host))
     }
 
-    fn command(&self, key: &SessionKey, args: &[&str]) -> Result<Command> {
+    fn command(&self, key: &SessionKey, program: &str, args: &[&str]) -> Command {
         let mut command = if key.host == self.local_host {
             let mut command = Command::new("env");
-            command.args(["ZMX_SESSION_PREFIX=", "zmx"]).args(args);
+            command.args(["ZMX_SESSION_PREFIX=", program]).args(args);
             command
         } else {
             let mut command = Command::new("ssh");
             command
                 .args(ssh_options(false))
                 .arg(&key.host)
-                .arg(remote_zmx(args));
+                .arg(remote_command(program, args));
             command
         };
         command.stdin(Stdio::null());
-        Ok(command)
+        command
     }
 }
 
@@ -413,11 +392,7 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         },
         title,
         clients,
-        checkpoint: fields
-            .get("checkpoint")
-            .copied()
-            .unwrap_or_default()
-            .to_owned(),
+        checkpoint: fields.get("checkpoint").unwrap_or(&"").to_string(),
         state: match fields.get("saved").copied() {
             Some("saved") => AgentState::Saved,
             Some("offline") => AgentState::Offline,
@@ -456,13 +431,13 @@ fn ssh_options(tty: bool) -> Vec<&'static str> {
     options
 }
 
-fn remote_zmx(args: &[&str]) -> String {
+fn remote_command(program: &str, args: &[&str]) -> String {
     let arguments = args
         .iter()
         .map(|argument| shell_quote(argument))
         .collect::<Vec<_>>()
         .join(" ");
-    format!("env ZMX_SESSION_PREFIX= zmx {arguments}")
+    format!("env ZMX_SESSION_PREFIX= {program} {arguments}")
 }
 
 fn shell_quote(value: &str) -> String {
