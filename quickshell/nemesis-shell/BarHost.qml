@@ -234,9 +234,6 @@ Scope {
         focusable: false
         mask: Region {
             Region {
-                item: currentTime
-            }
-            Region {
                 item: paletteTrigger
             }
         }
