@@ -1,6 +1,6 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
-const nav = $("nav"), filter = $("#filter");
+const nav = $("nav");
 let source, current, following = true, busy = true, count, lastSidebar;
 let keyboardOpen = false;
 let restore = history.state?.id;
@@ -10,30 +10,40 @@ const deliveries = new Map();
 let retryTimer, retryDelay = 500;
 
 function highlight() {
-  const query = filter.value.toLowerCase();
-  let matches = 0;
-  for (const row of nav.querySelectorAll("button")) {
-    row.hidden = !row.dataset.filter.toLowerCase().includes(query);
-    if (!row.hidden) matches++;
-    row.ariaCurrent = String(row.dataset.id === current);
-  }
-  for (const heading of nav.querySelectorAll("h2")) {
-    let visible = !query || heading.textContent.toLowerCase().includes(query);
-    for (let row = heading.nextElementSibling; row?.matches("button"); row = row.nextElementSibling)
-      visible ||= !row.hidden;
-    heading.hidden = !visible;
-  }
-  const notice = matches ? "" : query ? "No matching sessions." : "No live sessions.";
+  const rows = nav.querySelectorAll("button");
+  for (const row of rows) row.ariaCurrent = String(row.dataset.id === current);
+  const notice = rows.length ? "" : "No live sessions.";
   if ($("#picker-notice").textContent !== notice) $("#picker-notice").textContent = notice;
 }
 
 function setStatus(state) {
   const status = $("#status");
   $("#retry").hidden = state !== "offline";
-  if (status.textContent === state) return;
   status.dataset.state = state;
-  status.textContent = state;
+  const row = nav.querySelector('[aria-current="true"]')?.dataset;
+  const parts = [];
+  if (state === "offline") parts.push("Offline");
+  else if (state === "reconnecting") parts.push("Reconnecting…");
+  else if (state === "connecting") parts.push("Connecting…");
+  else {
+    if (row?.compacting === "true") parts.push("Compacting");
+    else if (state === "working") parts.push("Working…");
+    if (+row?.jobs) parts.push(row.jobs + (row.jobs === "1" ? " job" : " jobs"));
+    if (+row?.agents) parts.push(row.agents + (row.agents === "1" ? " subagent" : " subagents"));
+  }
+  const text = parts.join(" · ");
+  if (status.textContent !== text) status.textContent = text;
 }
+
+// Firefox versions without field-sizing need an explicit height after edits and draft restoration.
+function sizeEditor() {
+  if (CSS.supports("field-sizing", "content")) return;
+  const box = $("#message");
+  if (!box) return;
+  box.style.height = "auto";
+  box.style.height = box.scrollHeight + "px";
+}
+window.addEventListener("resize", sizeEditor);
 
 // Keep the newest turn visible as the editor grows or a mobile keyboard opens.
 const logSize = new ResizeObserver(() => {
@@ -256,6 +266,7 @@ function connect(sidebarOnly = false) {
     const selected = Array.from(nav.querySelectorAll("button")).find(row => row.dataset.id === current);
     if (selected) {
       $("#chat-title").textContent = selected.querySelector(".session-title").textContent;
+      setStatus($("#status").dataset.state);
       if (sidebarOnly && retryTimer == null) {
         retryTimer = setTimeout(() => {
           if (source === stream) connect();
@@ -267,7 +278,7 @@ function connect(sidebarOnly = false) {
       const target = Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === restore);
       if (target) { restore = null; target.click(); }
     }
-    if (focused) (Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === focused) || filter).focus();
+    if (focused) (Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === focused) || nav.querySelector("button") || nav).focus();
   });
   on("turn", e => {
     retryDelay = 500;
@@ -315,7 +326,6 @@ function connect(sidebarOnly = false) {
     $("#live div").textContent = state.live;
     $("#live").hidden = !state.live;
     busy = state.busy;
-    $("#no-messages").hidden = busy || !!state.live || !!$("#history").childElementCount;
     setStatus(busy ? "working" : "idle");
     controls();
     if (earlier && state.html !== undefined) {
@@ -339,6 +349,7 @@ function connect(sidebarOnly = false) {
 }
 
 function select(id, push) {
+  const previous = current;
   logSize.disconnect();
   current = id;
   retryDelay = 500;
@@ -353,6 +364,7 @@ function select(id, push) {
   }
   if (id) {
     $("textarea").value = drafts.get(id)?.text || "";
+    sizeEditor();
     const log = $("#log");
     logSize.observe(log);
     function trackPosition() {
@@ -366,8 +378,12 @@ function select(id, push) {
   } else $("#chat").replaceChildren();
   highlight();
   connect();
-  if (!id) filter.focus();
+  if (!id) {
+    const rows = Array.from(nav.querySelectorAll("button"));
+    (rows.find(row => row.dataset.id === previous) || rows[0] || nav).focus();
+  }
   else if (keyboardOpen) $("#message").focus();
+  else $("#log").focus({preventScroll:true});
   keyboardOpen = false;
 }
 
@@ -390,16 +406,7 @@ window.onpopstate = e => {
   if (button) button.click();
   else select(null, false);
 };
-$("#empty button").onclick = () => filter.focus();
-filter.oninput = highlight;
-filter.onkeydown = e => {
-  if (e.isComposing) return;
-  if (e.key === "ArrowDown") nav.querySelector("button:not([hidden])")?.focus();
-  if (e.key === "Enter" && !e.repeat) nav.querySelector("button:not([hidden])")?.click();
-  if (e.key === "Escape") { filter.value = ""; highlight(); }
-};
 nav.onkeydown = e => {
-  if (e.key === "Escape") return filter.focus();
   if (!e.target.matches("button") || e.isComposing) return;
   if (e.key === "Enter") {
     e.preventDefault();
@@ -408,22 +415,23 @@ nav.onkeydown = e => {
   }
   if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
   e.preventDefault();
-  const rows = Array.from(nav.querySelectorAll("button:not([hidden])"));
+  const rows = Array.from(nav.querySelectorAll("button"));
   const index = rows.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1);
-  (index < 0 ? filter : rows[index])?.focus();
+  rows[index]?.focus();
 };
 $("#chat").oninput = e => {
   if (!e.target.matches("textarea")) return;
+  sizeEditor();
   drafts.set(current, { text: e.target.value });
   controls();
 };
 $("#chat").onkeydown = e => {
   if (e.isComposing || !current) return;
   if (e.key === "Escape" && !e.repeat) {
-    if ($("aside").getClientRects().length) filter.focus();
-    else history.back();
+    if (e.target.closest("#log")) history.back();
+    else $("#log").focus({preventScroll:true});
   }
-  if (e.target.id === "message" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+  if (e.target.id === "message" && e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     if (!e.repeat && !$("#send").disabled) e.target.form.requestSubmit();
   }
@@ -495,7 +503,10 @@ $("#chat").onsubmit = async e => {
       deliveries.delete(id);
       if (drafts.get(id)?.text === delivery.text) {
         drafts.delete(id);
-        if (current === id) $("textarea").value = "";
+        if (current === id) {
+          $("#message").value = "";
+          sizeEditor();
+        }
       }
     } else throw Error();
   } catch {

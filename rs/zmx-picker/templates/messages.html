@@ -3,12 +3,10 @@
 {% for turn in messages %}
 {% if turn.label == "Pi" %}
 <article data-key="{{ turn.id }}" aria-label="Pi">
-  <strong>Pi</strong>
   <div class="markdown">{{ turn.markdown()|safe }}</div>
 </article>
 {% else if turn.label == "You" %}
 <article data-key="{{ turn.id }}" class="user" aria-label="You">
-  <strong>You</strong>
   <div>{{ turn.text }}</div>
 </article>
 {% else %}

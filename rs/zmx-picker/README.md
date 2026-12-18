@@ -64,8 +64,11 @@ Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
 ## Pi web picker
 
 Open `http://<hostname>:8444` on the tailnet. Pick a running Pi session,
-type a message and use Send or Ctrl/Cmd+Enter. The top-left prompt filters
-sessions. Use a new Pi session or reload the extension after installation.
+type a message and press Enter to send. Shift+Enter inserts a newline.
+Escape focuses the scrollable conversation, then returns to the session
+list. Use the arrow keys and Enter to change sessions. Current activity
+appears above the composer; completed tools stay in the transcript.
+Use a new Pi session or reload the extension after installation.
 Set `PI_WEB_DISABLE=1` before starting Pi to exclude that process.
 
 **Anyone who can reach this port can read and direct the listed Pi agents,
