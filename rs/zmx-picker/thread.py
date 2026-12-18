@@ -1,4 +1,4 @@
-"""Owner-side checkpoints and handoff for the ZMX picker."""
+"""Move live Fish and Pi sessions between hosts."""
 
 import fcntl
 import hashlib
@@ -9,6 +9,7 @@ import re
 import select
 import shlex
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,10 +18,11 @@ import uuid
 from pathlib import Path
 
 HOME = Path.home().resolve()
-ROOT = HOME / ".local/state/zmx-threads"
+# Fish and SSH must agree even when their TMPDIR values differ.
+ROOT = Path("/tmp") / f"zmx-moves-{os.getuid()}-{hashlib.sha256(os.fsencode(HOME)).hexdigest()[:16]}"
+CONTROL = HOME / ".local/state/zmx-threads/control"
 SESSIONS = HOME / ".pi/agent/sessions"
 HOST = socket.gethostname().split(".", 1)[0]
-CACHE = HOME / "Agents/zmx-threads"
 os.environ["ZMX_SESSION_PREFIX"] = ""
 os.umask(0o077)
 FORK = ("id", "name", "daemon", "pi", "file")
@@ -45,10 +47,11 @@ def rows():
     return result
 
 
-def atomic(path, data):
+def save(item):
+    path = record(item["name"])
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        tmp.write(json.dumps(data).encode())
+        tmp.write(json.dumps(item).encode())
         tmp.flush()
         os.fsync(tmp.fileno())
     os.replace(tmp.name, path)
@@ -65,25 +68,8 @@ def record(name):
     return ROOT / (hashlib.sha256(name.encode()).hexdigest() + ".json")
 
 
-def save(item):
-    path = record(item["name"])
-    item["updated"] = int(time.time())
-    atomic(path, item)
-    # Syncthing is a read-only hint for peers, never a source of launch instructions.
-    atomic(CACHE / HOST / path.name, {k: item[k] for k in ("name", "title", "updated", "id")})
-
-
-def forget(path):
-    (CACHE / HOST / path.name).unlink(missing_ok=True)
-    path.unlink()
-
-
 def identity(row):
     return row["pid"] + "-" + row["created"]
-
-
-def selection(item, live):
-    return item["id"] + ":" + (item["daemon"] if live else "saved")
 
 
 def matches(item, row):
@@ -101,20 +87,19 @@ def title_of(item, row):
     return saved if title == label(saved) else title
 
 
-def checkpoint(name, file="", pid=""):
+def track(name, file="", pid=""):
     path = record(name)
     row = rows().get(name)
     if not row or row.get("picker") == "hidden":
         return
     item = json.loads(path.read_bytes()) if path.exists() else {}
+    daemon = identity(row)
+    if item and item["daemon"] != daemon:
+        item = {}
     if item.get("pending") or (not file and (pid or row.get("pi_pid"))):
         return
-    daemon = identity(row)
-    # A reused shell name must not replace a recoverable thread.
-    if item and item["daemon"] != daemon and row.get("thread_id") != item["id"]:
-        return
     if file:
-        require(row.get("pi_pid") == pid, "Pi changed during checkpoint")
+        require(row.get("pi_pid") == pid, "Pi changed during tracking")
         file = str(Path(file).resolve().relative_to(SESSIONS.resolve()))
         require(file.endswith(".jsonl"), "Invalid transcript")
     cwd = Path.cwd()
@@ -125,33 +110,19 @@ def checkpoint(name, file="", pid=""):
     zmx("set", name, "thread_id=" + thread_id, "thread_shell=" + ("" if pid else "ready"))
 
 
-def listing(offline=None):
-    live = {} if offline else rows()
-    directory = CACHE / host(offline) if offline else ROOT
-    for path in directory.glob("*.json"):
+def listing():
+    # Only the daemon list establishes existence. Old records never reserve a name.
+    for name, row in rows().items():
         try:
-            item = json.loads(path.read_bytes())
-            name = item["name"]
-            if record(name).name != path.name:
-                continue
+            item = json.loads(record(name).read_bytes())
+            if matches(item, row):
+                row["title"] = title_of(item, row)
+                # Preserve the wire keys so older pickers still use guarded actions.
+                row["checkpoint"] = item["id"] + ":" + item["daemon"]
+                if item.get("pending"):
+                    row["saved"] = "pending"
         except (OSError, ValueError, TypeError, KeyError):
-            continue
-        row = live.get(name)
-        token = selection(item, row is not None)
-        if row is None:
-            row = live[name] = {
-                "name": name,
-                "title": item["title"],
-                "saved": "offline" if offline else "saved",
-            }
-        elif not matches(item, row):
-            continue
-        else:
-            row["title"] = title_of(item, row)
-        row["checkpoint"] = token
-        if not offline and item.get("pending"):
-            row["saved"] = "pending"
-    for row in live.values():
+            pass
         print("\t".join(f"{k}={v}" for k, v in row.items() if str(v).isprintable()))
 
 
@@ -181,7 +152,7 @@ def remote(target, action, fields, data=b""):
 def control(item, action, handoff=None):
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(18)
-        client.connect(str(ROOT / "control" / (item["pi"] + ".sock")))
+        client.connect(str(CONTROL / (item["pi"] + ".sock")))
         client.sendall(packet(action=action, file=str(SESSIONS / item["file"]), handoff=handoff))
         with client.makefile("rb") as stream:
             reply = json.loads(stream.readline(1024 * 1024))
@@ -243,7 +214,9 @@ def launch(item, data):
     # Use an actual terminal: redirected stdin breaks interactive Pi on macOS.
     # attach only runs the command on creation, never in a colliding shell.
     with tempfile.TemporaryDirectory() as directory:
-        args = ["zmx", "attach", "--labels", "thread_id=" + item["id"], name, "fish", "-il"]
+        # This bootstrap PTY drains output but cannot answer Fish's device queries.
+        args = ["zmx", "attach", "--labels", "thread_id=" + item["id"], name]
+        args.extend(["fish", "-il", "--features=no-query-term"])
         if data:
             snapshot = Path(directory) / "session.jsonl"
             snapshot.write_bytes(data)
@@ -286,11 +259,17 @@ def launch(item, data):
 
 
 def main(action, *args):
-    ROOT.mkdir(parents=True, exist_ok=True)
+    ROOT.mkdir(mode=0o700, exist_ok=True)
+    info = ROOT.lstat()
+    require(
+        info.st_uid == os.getuid() and stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o077,
+        "Unsafe move directory",
+    )
     if action == "list":
-        return listing(*args)
+        # Legacy pickers ask for an unreachable host's cache. Never substitute local rows.
+        return None if args else listing()
     if action == "track":
-        return checkpoint(os.environ["ZMX_SESSION"], *args)
+        return track(os.environ["ZMX_SESSION"], *args)
     if action in ("probe", "receive", "continue"):
         item = json.loads(sys.stdin.buffer.readline())
         require(item.pop("target") == HOST, "Wrong destination")
@@ -298,7 +277,7 @@ def main(action, *args):
     else:
         name, token, *targets = args
     path = record(name)
-    # The host owning the checkpoint serializes all requests, even from remote pickers.
+    # The host running the session serializes all requests, even from remote pickers.
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if action == "continue":
@@ -310,18 +289,20 @@ def main(action, *args):
         if action in ("probe", "receive"):
             if not (HOME / item["cwd"]).is_dir():
                 return print("missing-directory")
-            if path.exists() or name in rows():
+            if name in rows():
                 return print("collision")
             if action == "probe":
-                return print("zmx-thread-v2", HOST)
+                return print("zmx-thread-v3", HOST)
             data = sys.stdin.buffer.read()
             require(hashlib.sha256(data).hexdigest() == item.pop("digest"), "Incomplete transfer")
             fresh = launch(item, data)
             if fresh["pi"]:
                 control(fresh, "check")
             return print(json.dumps({k: fresh[k] for k in FORK}))
-        require(path.exists(), "Checkpoint missing; refresh")
+        require(path.exists(), "Move metadata missing; refresh")
         item = json.loads(path.read_bytes())
+        row = rows().get(name)
+        require(item["name"] == name and matches(item, row), "Session changed; refresh")
         if action == "keep-source":
             require(
                 item.get("pending") == token and targets == ["--destination-checked"],
@@ -330,64 +311,53 @@ def main(action, *args):
             item.pop("pending")
             return save(item)
         require(not item.get("pending"), "Unconfirmed move; inspect both hosts")
-        require(item["name"] == name, "Checkpoint mismatch")
-        live = name in rows()
-        require(token == selection(item, live), "Selection changed")
+        require(token == item["id"] + ":" + item["daemon"], "Selection changed")
         if action == "title":
             (title,) = targets
-            row = rows()[name]
-            require(matches(item, row), "Session changed")
             zmx("set", name, "title=" + label(title))
             item["title"] = title or name
             return save(item)
         if action == "delete":
-            if live:
-                idle(item)
-                zmx("kill", name)
-            return forget(path)
+            idle(item)
+            zmx("kill", name)
+            return path.unlink()
         require(action in ("move", "interrupt-move"), "Unknown operation")
         (target,) = targets
-        host(target)
-        interrupt = live and action == "interrupt-move"
-        if live:
-            require(not interrupt or item["pi"], "Only Pi work can be interrupted")
-            item["title"] = title_of(item, idle(item, moving=True, confirmed=interrupt))
-            save(item)
+        require(host(target) != HOST, "Choose another host")
+        interrupt = action == "interrupt-move"
+        require(not interrupt or item["pi"], "Only Pi work can be interrupted")
+        item["title"] = title_of(item, idle(item, moving=True, confirmed=interrupt))
+        save(item)
         # An interrupted first turn may not have flushed its transcript until abort.
         data = b"" if interrupt else transcript(item)
-        if target == HOST:
-            require(not live, "Already running here")
-            return launch(item, data)
         # The picker may reach both peers even when the source cannot reach the target.
         probe = remote(target, "probe", {"name": name, "cwd": item["cwd"]})
-        require(probe == b"zmx-thread-v2 " + target.encode(), "Destination helper unreachable from source")
+        require(probe == b"zmx-thread-v3 " + target.encode(), "Destination helper unreachable or incompatible; update both hosts")
         handoff = None
-        if live:
-            idle(item, moving=True, confirmed=interrupt)
-            if item["pi"]:
-                handoff = control(item, "prepare" if interrupt else "check")
-            if interrupt:
-                handoff["source"] = HOST
-                data = transcript(item)
-            else:
-                require(transcript(item) == data, "Source changed; retry")
+        idle(item, moving=True, confirmed=interrupt)
+        if item["pi"]:
+            handoff = control(item, "prepare" if interrupt else "check")
+        if interrupt:
+            handoff["source"] = HOST
+            data = transcript(item)
+        else:
+            require(transcript(item) == data, "Source changed; retry")
         reply = remote(target, "receive", item, data)
         destination = json.loads(reply or b"{}")
         matched = destination.get("id") == item["id"] and destination.get("name") == name
         require(matched, "Move unconfirmed; inspect both hosts")
-        if live:
-            require(transcript(item) == data, "Source changed; inspect both hosts")
-            row = idle(item, moving=True, confirmed=interrupt)
-            if interrupt:
-                compacting = handoff.get("compacting") and row["pi_compacting"] == "1"
-                settled = row["pi_state"] == "waiting" or compacting
-                quiet = row["pi_subagents"] == row["pi_bg_tasks"] == "0"
-                require(settled and quiet, "New work started; inspect both hosts")
-            elif item["pi"]:
-                control(item, "check")
-            zmx("kill", name, "--force")
-            require(name not in rows(), "Source still running; inspect both hosts")
-        forget(path)
+        require(transcript(item) == data, "Source changed; inspect both hosts")
+        row = idle(item, moving=True, confirmed=interrupt)
+        if interrupt:
+            compacting = handoff.get("compacting") and row["pi_compacting"] == "1"
+            settled = row["pi_state"] == "waiting" or compacting
+            quiet = row["pi_subagents"] == row["pi_bg_tasks"] == "0"
+            require(settled and quiet, "New work started; inspect both hosts")
+        elif item["pi"]:
+            control(item, "check")
+        zmx("kill", name, "--force")
+        require(name not in rows(), "Source still running; inspect both hosts")
+        path.unlink()
         if interrupt:
             # Never start another turn while the original session may still be active.
             reply = remote(target, "continue", dict(destination, handoff=handoff))

@@ -148,7 +148,7 @@ impl App {
     }
 
     pub fn begin_rename(&mut self) {
-        if let Some(session) = self.selected_session().filter(|s| !s.state.unavailable()) {
+        if let Some(session) = self.manageable() {
             self.input = session.title.clone();
             self.mode = Mode::Rename;
         }
@@ -160,35 +160,27 @@ impl App {
 
     fn manageable(&self) -> Option<&Session> {
         self.selected_session()
-            .filter(|s| !matches!(s.state, AgentState::Offline | AgentState::Pending))
+            .filter(|s| s.state != AgentState::Pending)
     }
 
     pub fn begin_move(&mut self) {
         let Some(s) = self.manageable() else { return };
-        if s.checkpoint.is_empty() {
-            self.status = "Need a thread with a checkpoint.".into();
+        if s.move_token.is_empty() {
+            self.status = "Move metadata unavailable. Restart Fish or Pi.".into();
             return;
         }
-        let mut hosts = Vec::new();
-        let mut selected = 0;
-        for host in &self.snapshots {
-            if !matches!(host.state, HostState::Reachable) {
-                continue;
-            }
-            if host.name == s.key.host {
-                if s.state != AgentState::Saved {
-                    continue;
-                }
-                selected = hosts.len();
-            }
-            hosts.push(host.name.clone());
-        }
+        let hosts: Vec<_> = self
+            .snapshots
+            .iter()
+            .filter(|host| host.name != s.key.host && matches!(host.state, HostState::Reachable))
+            .map(|host| host.name.clone())
+            .collect();
         if hosts.is_empty() {
             self.status = "No destination online.".into();
             return;
         }
         self.destinations = hosts;
-        self.destination = selected;
+        self.destination = 0;
         self.status.clear();
         self.mode = Mode::Move;
     }
@@ -247,9 +239,9 @@ impl App {
         let host = self.selected_host();
         if self
             .sessions()
-            .any(|s| s.key.host == host && s.key.name == name && s.state.unavailable())
+            .any(|s| s.key.host == host && s.key.name == name && s.state == AgentState::Pending)
         {
-            self.status = "Name reserved by a saved thread.".into();
+            self.status = "Move unconfirmed. Inspect both hosts first.".into();
             return None;
         }
         Some(Outcome::Open {
@@ -273,7 +265,7 @@ impl App {
             Mode::Rename => {
                 let session = self.selected_session()?;
                 let title = self.input.trim().to_owned();
-                Some(if session.checkpoint.is_empty() {
+                Some(if session.move_token.is_empty() {
                     Outcome::Rename {
                         key: session.key.clone(),
                         title,
@@ -302,10 +294,7 @@ impl App {
                     self.begin_new();
                     None
                 }
-                RowKey::Session(_) if self.selected_session()?.state.unavailable() => {
-                    self.begin_move();
-                    None
-                }
+                RowKey::Session(_) if self.selected_session()?.state == AgentState::Pending => None,
                 RowKey::Session(key) => Some(Outcome::Open {
                     key,
                     launch_pi: false,
@@ -319,7 +308,7 @@ impl App {
             return None;
         }
         let session = self.selected_session()?;
-        if session.checkpoint.is_empty() {
+        if session.move_token.is_empty() {
             return self.selected_key().map(Outcome::Kill);
         }
         Some(Outcome::Manage("delete", None))
@@ -330,7 +319,7 @@ impl App {
             .clone()
             .filter(|key| {
                 self.sessions()
-                    .any(|s| &s.key == key && !s.state.unavailable())
+                    .any(|s| &s.key == key && s.state != AgentState::Pending)
             })
             .map_or(Outcome::Quit, |key| Outcome::Open {
                 key,
@@ -344,14 +333,12 @@ impl App {
         sender: Sender<PreviewMessage>,
         lines: usize,
     ) {
-        if let Some(s) = self.selected_session().filter(|s| s.state.unavailable()) {
-            let hint = match s.state {
-                AgentState::Saved => "Saved thread · Enter to choose where to resume.",
-                AgentState::Pending => "Move unconfirmed. Inspect both hosts before continuing.",
-                _ => "Host offline. Reconnect to verify the thread before resuming.",
-            };
+        if self
+            .selected_session()
+            .is_some_and(|s| s.state == AgentState::Pending)
+        {
             self.preview_generation += 1;
-            self.preview = hint.into();
+            self.preview = "Move unconfirmed. Inspect both hosts before continuing.".into();
             return;
         }
         let Some(key) = self.selected_key() else {
@@ -432,7 +419,7 @@ impl App {
             self.mode,
             Mode::Move | Mode::ConfirmMove | Mode::ConfirmKill | Mode::Rename
         );
-        let identity = |s: &Session| (s.checkpoint.clone(), s.state.unavailable());
+        let identity = |s: &Session| (s.move_token.clone(), s.state == AgentState::Pending);
         let previous = self.selected_session().map(identity);
         let create_host = (self.mode == Mode::New).then(|| self.selected_host());
         self.rebuild_rows();
@@ -524,8 +511,6 @@ pub fn state_label(state: AgentState) -> &'static str {
         AgentState::Waiting => "waiting",
         AgentState::Working => "working",
         AgentState::Idle => "idle",
-        AgentState::Saved => "saved",
-        AgentState::Offline => "offline",
         AgentState::Pending => "pending",
     }
 }
@@ -548,7 +533,7 @@ mod tests {
             background: 0,
             subagents: 0,
             compacting: false,
-            checkpoint: String::new(),
+            move_token: String::new(),
         }
     }
 
@@ -569,24 +554,20 @@ mod tests {
     }
 
     #[test]
-    fn saved_threads_resume_but_offline_threads_never_attach() {
+    fn only_move_to_another_live_host() {
         let mut app = app();
-        app.snapshots[0].sessions[0].state = AgentState::Saved;
-        app.snapshots[0].sessions[0].checkpoint = "stable:saved".into();
+        app.snapshots[0].sessions[0].move_token = "live".into();
         app.refresh_rows(false);
-        app.anchor = app.selected_key();
-        assert!(matches!(app.escape(), Outcome::Quit));
-        assert!(app.submit().is_none());
-        assert_eq!(app.mode, Mode::Move);
-        assert!(
-            matches!(app.submit(), Some(Outcome::Manage("move", Some(host))) if host == "kikir")
-        );
-        app.snapshots[0].sessions[0].state = AgentState::Offline;
-        app.cancel_mode();
+        app.begin_move();
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(matches!(app.submit(), Some(Outcome::Open { .. })));
+        app.snapshots[0].sessions[0].state = AgentState::Pending;
         app.refresh_rows(false);
         assert!(app.submit().is_none());
         app.begin_kill();
         assert_eq!(app.mode, Mode::Normal);
+        app.input = "one".into();
+        assert!(app.submit_new(false).is_none());
     }
 
     #[test]
@@ -599,7 +580,7 @@ mod tests {
         ] {
             let mut app = app();
             let s = &mut app.snapshots[0].sessions[0];
-            s.checkpoint = "stable".into();
+            s.move_token = "stable".into();
             s.clients = 2;
             s.state = state;
             s.active_jobs = jobs;
@@ -625,11 +606,11 @@ mod tests {
     fn move_cancels_on_same_name_replacement() {
         let mut app = app();
         app.snapshots.push(other_host());
-        app.snapshots[0].sessions[0].checkpoint = "first".into();
+        app.snapshots[0].sessions[0].move_token = "first".into();
         app.refresh_rows(false);
         app.begin_move();
         assert_eq!(app.mode, Mode::Move);
-        app.snapshots[0].sessions[0].checkpoint = "second".into();
+        app.snapshots[0].sessions[0].move_token = "second".into();
         app.refresh_rows(false);
         assert_eq!(app.mode, Mode::TargetLost);
         assert!(app.submit().is_none());

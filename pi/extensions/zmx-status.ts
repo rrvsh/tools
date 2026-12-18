@@ -307,7 +307,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
           running, compacting, background: activeBackgroundTasks, subagents: activeSubagents,
         }), tools);
       } catch {
-        // A missing control endpoint must not prevent local use or idle checkpoints.
+        // A missing control endpoint must not prevent local use or idle moves.
       }
       await enqueue(() => new Promise<void>(resolve => {
         const args = ["track", ctx.sessionManager.getSessionFile() ?? "", String(pid)];

@@ -14,7 +14,7 @@ class ThreadTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name)
-        paths = patch.multiple(thread, ROOT=home / "state", CACHE=home / "cache", SESSIONS=home / "sessions")
+        paths = patch.multiple(thread, ROOT=home / "state", SESSIONS=home / "sessions")
         paths.start()
         self.addCleanup(paths.stop)
         for name in ("rows", "zmx", "control"):
@@ -24,7 +24,7 @@ class ThreadTests(unittest.TestCase):
         self.row = {"name": "demo", "pid": "42", "created": "100", "clients": "0", "thread_id": "id"}
         self.row.update(thread_shell="ready", title="study")
         self.rows.return_value = {"demo": self.row}
-        thread.checkpoint("demo")
+        thread.track("demo")
         self.zmx.reset_mock()
         self.path = thread.record("demo")
         self.item = json.loads(self.path.read_bytes())
@@ -35,7 +35,7 @@ class ThreadTests(unittest.TestCase):
         thread.SESSIONS.mkdir(exist_ok=True)
         file = thread.SESSIONS / "fixture.jsonl"
         file.write_bytes(b"fixture\n")
-        thread.checkpoint("demo", str(file), "7")
+        thread.track("demo", str(file), "7")
         self.zmx.reset_mock()
         self.item = json.loads(self.path.read_bytes())
 
@@ -55,12 +55,43 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(thread.title_of(item, self.row | {"title": "study_thread_shell_ready"}), title)
         self.assertEqual(thread.title_of(item, self.row | {"title": "external"}), "external")
 
-    def test_delete_saved(self):
+    def test_dead_session_never_lists_or_moves_and_name_is_reusable(self):
         self.rows.return_value = {}
-        thread.main("delete", "demo", "id:saved")
-        self.zmx.assert_not_called()
-        self.assertFalse(self.path.exists())
-        self.assertFalse((thread.CACHE / thread.HOST / self.path.name).exists())
+        with patch("builtins.print") as output:
+            thread.listing()
+            output.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "Session changed"):
+            thread.main("move", "demo", "id:42-100", "peer")
+        self.rows.return_value = {"demo": {"name": "demo", "pid": "99", "created": "101"}}
+        thread.track("demo")
+        fresh = json.loads(self.path.read_bytes())
+        self.assertNotEqual(fresh["id"], "id")
+        self.assertEqual(fresh["daemon"], "99-101")
+        self.assertEqual(fresh["title"], "demo")
+
+    def test_legacy_offline_query_never_lists_local_sessions(self):
+        with patch("builtins.print") as output:
+            thread.main("list", "missing-peer")
+            output.assert_not_called()
+
+    def test_same_host_is_not_a_move_destination(self):
+        with self.assertRaisesRegex(ValueError, "another host"):
+            thread.main("move", "demo", "id:42-100", thread.HOST)
+
+    @patch("thread.pty.fork", return_value=(0, 1))
+    @patch("thread.os.chdir")
+    @patch("thread.os._exit", side_effect=SystemExit)
+    @patch("thread.os.execvp")
+    def test_bootstrap_disables_unanswered_fish_queries(self, execute, *_):
+        self.rows.return_value = {}
+        with patch.dict(thread.os.environ):
+            for data in (b"", b"transcript"):
+                with self.assertRaises(SystemExit):
+                    thread.launch(self.item, data)
+                args = execute.call_args.args[1]
+                shell = args.index("fish")
+                self.assertEqual(args[shell + 1 : shell + 3], ["-il", "--features=no-query-term"])
+                self.assertEqual("-C" in args, bool(data))
 
     def test_recheck_before_kill(self):
         for changed in [{"pid": "43"}, {"clients": "1"}, {"thread_shell": "busy"}]:
@@ -99,7 +130,7 @@ class ThreadTests(unittest.TestCase):
     @patch("thread.os.kill")
     def test_preflight_fails_before_interruption(self, signal, run):
         self.pi_session()
-        for reply in (b"collision", b"missing-directory", b"zmx-thread-v1 peer", b"zmx-thread-v2 other"):
+        for reply in (b"collision", b"missing-directory", b"zmx-thread-v2 peer", b"zmx-thread-v3 other"):
             run.return_value = subprocess.CompletedProcess([], 0, reply)
             with self.assertRaisesRegex(ValueError, "Destination"):
                 thread.main("interrupt-move", "demo", "id:42-100", "peer")
@@ -119,7 +150,7 @@ class ThreadTests(unittest.TestCase):
 
             self.zmx.side_effect = kill
             run.reset_mock()
-            replies = (b"zmx-thread-v2 peer", json.dumps(self.item).encode(), b"accepted")
+            replies = (b"zmx-thread-v3 peer", json.dumps(self.item).encode(), b"accepted")
             run.side_effect = [subprocess.CompletedProcess([], 0, reply) for reply in replies]
             if exited:
                 thread.main("interrupt-move", "demo", "id:42-100", "peer")
@@ -135,7 +166,7 @@ class ThreadTests(unittest.TestCase):
 
     @patch("thread.subprocess.run")
     def test_collision_and_lost_ack_never_close_source(self, run):
-        probe = subprocess.CompletedProcess([], 0, b"zmx-thread-v2 peer")
+        probe = subprocess.CompletedProcess([], 0, b"zmx-thread-v3 peer")
         run.side_effect = [probe, subprocess.CompletedProcess([], 0, b"collision")]
         with self.assertRaisesRegex(ValueError, "taken"):
             thread.main("move", "demo", "id:42-100", "peer")

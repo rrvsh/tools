@@ -826,12 +826,12 @@ end
   end
 end
 
-# Only checkpoint shells at a prompt without background jobs.
+# Only offer shell moves at a prompt without background jobs.
 if set -q ZMX_SESSION; and command -sq zmx-thread
   function __zmx_busy --on-event fish_preexec
     env ZMX_SESSION_PREFIX= zmx set "$ZMX_SESSION" thread_shell=busy 2>/dev/null
   end
-  function __zmx_checkpoint --on-event fish_prompt
+  function __zmx_track --on-event fish_prompt
     if not jobs -q
       zmx-thread track 2>/dev/null
     end
