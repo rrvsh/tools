@@ -1,4 +1,27 @@
-<header data-id="{{ id }}"><button id="back" aria-label="Sessions">←</button><strong>{{ host }} / {{ title }}</strong><span id="status" role="status">connecting</span></header>
-<div id="log" tabindex="0" hx-disable><div id="history"></div><article id="live" hidden><strong>Pi</strong><div></div></article></div>
-<button id="latest" hidden>↓ Latest</button>
-<footer><textarea rows="2" placeholder="e.g. What changed?" aria-label="Message" maxlength="8000"></textarea><div><span id="notice" role="status"></span><button id="send" disabled>Send ↑</button></div></footer>
+<header data-id="{{ id }}">
+  <button id="back" aria-label="Back to sessions">← Sessions</button>
+  <h2><span class="host">{{ host }}</span>{{ title }}</h2>
+  <span id="status" role="status">connecting</span>
+</header>
+<a class="skip" href="#message">Skip history</a>
+<div id="log" role="region" aria-label="Message history" tabindex="0" hx-disable>
+  <div id="history"></div>
+  <article aria-label="Pi response in progress" id="live" hidden>
+    <strong>Pi</strong><div></div>
+  </article>
+  <p id="no-messages" hidden>No messages yet.</p>
+</div>
+<footer>
+  <form aria-label="Send a message">
+    <div class="editor">
+      <label for="message"><span aria-hidden="true">&gt;</span><span class="sr-only">Message</span></label>
+      <textarea id="message" aria-describedby="shortcut" rows="2" placeholder="Message Pi…" maxlength="8000"></textarea>
+    </div>
+    <button type="submit" id="send" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>Send ↑</button>
+    <div class="actions">
+      <span id="notice" role="status"></span>
+      <button type="button" id="latest" hidden>↓ Latest</button>
+      <span id="shortcut">Enter for a new line · Ctrl+Enter or ⌘+Enter to send</span>
+    </div>
+  </form>
+</footer>

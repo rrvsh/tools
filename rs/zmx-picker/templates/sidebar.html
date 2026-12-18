@@ -1,8 +1,17 @@
 {% for host in hosts %}
-<h2>{{ host.name }} <small>{% match host.state %}{% when HostState::Connecting %}connecting{% when HostState::Unreachable with (_) %}offline{% else %}{% if host.local %}local{% else %}online{% endif %} · {{ host.live_count() }}{% endmatch %}</small></h2>
+<h2>
+  {{ host.name }}
+  <small>{% match host.state %}{% when HostState::Connecting %}connecting{% when HostState::Unreachable with (_) %}offline{% else %}{% if host.local %}local{% else %}online{% endif %} · {{ host.live_count() }}{% endmatch %}</small>
+</h2>
 {% for row in host.sessions %}
 {% if let Some(id) = row.chat %}
-<button hx-get="/chat/{{ id }}" data-id="{{ id }}" data-filter="{{ host.name }} {{ row.key.name }} {{ row.title }} {{ row.label() }}" data-state="{{ row.label() }}"><span>{{ row.marker() }}</span><span>{{ row.title }}</span>{% if row.active_jobs > 0 %}<small>{{ row.active_jobs }}</small>{% endif %}</button>
+<button aria-controls="chat" aria-label="{{ row.title }} — {{ host.name }}, {{ row.label() }}{% if row.active_jobs > 0 %}, active jobs: {{ row.active_jobs }}{% endif %}"
+        hx-get="/chat/{{ id }}" data-id="{{ id }}" data-filter="{{ host.name }} {{ row.key.name }} {{ row.title }} {{ row.label() }}" data-state="{{ row.label() }}">
+  <span class="marker">{{ row.marker() }}</span>
+  <span>{{ row.title }}</span>
+  {% if row.active_jobs > 0 %}<small>{{ row.active_jobs }} job{% if row.active_jobs > 1 %}s{% endif %}</small>
+  {% else if row.label() != "idle" %}<small>{{ row.label() }}</small>{% endif %}
+</button>
 {% endif %}
 {% endfor %}
 {% endfor %}

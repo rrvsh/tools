@@ -1,59 +1,152 @@
 @font-face {font-family:Cozette;src:url(/font.ttf);font-display:swap}
-:root {color-scheme:dark;--gold:#b89254;--dim:#adaba4;--panel:#181818}
+:root {
+  color-scheme:dark;
+  --panel:#181818;
+  --gold:#e0b468;
+  --aqua:#89cec5;
+  --muted:#a8b6b6;
+  --error:#ffa790;
+  --pad:1rem;
+  --measure:84ch;
+  --speaker:5ch;
+  --bar:3.5rem;
+}
 * {box-sizing:border-box}
 [hidden] {display:none!important}
-body {margin:0;background:black;color:#d8d4ca;font:20px/1.35 Cozette,monospace}
-main {display:grid;grid-template-columns:min(34vw,380px) minmax(0,1fr);height:100dvh}
-aside,section {display:flex;min-height:0;min-width:0;flex-direction:column}
+body {margin:0;background:#000;color:#fff;font:1.375rem/1.3 Cozette,monospace;overflow-wrap:anywhere}
+main {display:grid;grid-template-columns:clamp(18rem,27vw,25rem) minmax(0,1fr);height:100dvh}
+aside,#chat {min-height:0;min-width:0;display:flex;flex-direction:column}
 aside,header,footer,pre {background:var(--panel)}
-header,footer div {display:flex;align-items:center;min-height:48px;padding:0 16px}
-header {flex-shrink:0}
-aside header {position:relative;background:black}
-#cursor {animation:blink 1.1s steps(1,end) infinite}
-@keyframes blink {50% {opacity:0}}
-@media(prefers-reduced-motion:reduce){#cursor{animation:none}}
-header:focus-within #cursor, input:not(:focus)::placeholder {opacity:0}
-#cursor,button,input,summary,strong,a,h2 {color:var(--gold)}
-button,input,textarea {font:inherit;background:transparent;border:none;border-radius:0;padding:0}
+header {flex:none;display:flex;align-items:center;gap:var(--pad);min-height:var(--bar);padding:0 var(--pad)}
+h1,h2,p {margin:0}
+h1,h2,strong,small,code,pre {font:inherit}
+h1,#chat header h2 {font-size:1.5rem}
+h1 span,a,.filter {color:var(--gold)}
+.host,#status,small,.keys,#empty p,#shortcut {color:var(--muted);font-size:1.25rem}
+button,input,textarea {font:inherit;background:none;color:inherit;border:none;border-radius:0;padding:0;min-width:0}
 button,summary,label {cursor:pointer}
-button {min-height:44px}
-button:hover:not(:disabled),a:hover {color:white}
-button:disabled,small,.user strong,#status,#notice,#empty {color:var(--dim)}
-:focus-visible {outline:2px solid var(--gold);outline-offset:-2px}
-input {min-width:0;flex:1}
-strong,h2,small {font:inherit}
-h2 {margin:20px 16px 4px;text-transform:uppercase}
-h2 small {text-transform:none}
-nav,#log {flex:1;overflow:auto;overflow-wrap:anywhere}
-nav button {width:100%;display:flex;align-items:center;gap:10px;text-align:left;padding:5px 16px;color:#f5f1e8}
-nav button:before {content:" ";width:10px}
-nav [aria-current=true] {background:black}
-nav [aria-current=true]:before {content:">";color:var(--gold)}
-nav button span:first-child {color:#e2bb77}
-nav [data-state=working] span:first-child {color:#89c8ad}
-nav button small {margin-left:auto}
-#empty {margin:auto}
-#chat header {gap:14px}
-#chat header strong {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:inherit}
+button,summary {min-height:44px;color:var(--gold)}
+button:disabled {cursor:default;color:var(--muted)}
+::placeholder {color:var(--muted);opacity:1}
+:focus-visible,.editor:focus-within {outline:2px solid var(--gold);outline-offset:-2px}
+a {text-underline-offset:.16em}
+a:focus-visible {outline-offset:2px}
+.sr-only,.skip:not(:focus) {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip:focus {padding:.5rem var(--pad);background:black;outline-offset:-2px}
+nav,#log {flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-color:#647171 transparent}
+
+/* Session picker */
+aside header {background:black;justify-content:space-between}
+.filter {display:flex;align-items:center;gap:1ch;padding:var(--pad) var(--pad) 0}
+input {flex:1;background:black;color:white;padding:0 1ch;min-height:44px;font-size:1.25rem}
+nav h2,.keys {display:flex;align-items:baseline;justify-content:space-between;padding:0 var(--pad);gap:1ch}
+nav h2 {margin:1.25rem 0 .25rem;color:var(--aqua);text-transform:uppercase;letter-spacing:.05em}
+nav small {text-transform:none;letter-spacing:normal;white-space:nowrap}
+nav button {display:grid;grid-template-columns:1ch 1fr auto;align-items:center;column-gap:1ch;text-align:left;width:100%;padding:.375rem var(--pad);color:white}
+.marker {color:var(--muted)}
+[data-state=working] :is(.marker,small),#status[data-state=working] {color:var(--aqua)}
+:is([data-state=waiting],[data-state=pending]) :is(.marker,small) {color:var(--gold)}
+nav [aria-current=true] {background:var(--gold);color:black;outline-color:black;outline-offset:-4px}
+nav [aria-current=true] :is(.marker,small) {color:inherit}
+.keys {flex-wrap:wrap;padding-block:.75rem;background:black;font-size:1.125rem}
+#picker-notice:not(:empty) {padding:var(--pad);color:var(--muted)}
+
+/* Conversation */
+#chat:empty,.selected #empty {display:none}
+#empty {align-self:center;justify-self:center;padding:var(--pad)}
+#empty p {margin:.5em 0 1em}
+#chat .host::after {content:" / "}
+#chat header h2 {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#back,#status {flex:none}
 #status {margin-left:auto}
-#log {padding:18px;overflow-anchor:none}
-article,details {max-width:78ch;margin:0 auto 22px}
-article>strong {display:block;margin-bottom:4px}
-article>div:not(.markdown),details div {white-space:pre-wrap}
-details {margin-bottom:10px}
-details+article {margin-top:22px}
+#status::before {content:"● ";color:var(--aqua)}
+#status:is([data-state=offline],[data-state=reconnecting]) {color:var(--error)}
+#status:not([data-state=idle])::before {color:inherit}
+#log {padding:1.5rem var(--pad);overflow-anchor:none}
+#history,#live,form {max-width:var(--measure);margin-inline:auto}
+#no-messages {color:var(--muted);text-align:center}
+#earlier {display:block;margin:0 auto 1rem}
+article {display:grid;grid-template-columns:var(--speaker) minmax(0,1fr);padding:0 var(--pad)}
+article+article,#history:not(:empty)+#live {margin-top:1.5rem}
+article>strong {color:var(--aqua)}
+.user {background:var(--panel);padding-block:.875rem}
+.user>strong {color:var(--gold)}
+.user div,#live div,details div {white-space:pre-wrap}
+article+details {margin-top:1rem}
+details {margin-inline:var(--pad);padding-left:var(--speaker)}
+details+article {margin-top:1rem}
+summary {width:fit-content;max-width:100%;padding:.5rem 1ch .5rem 0;color:var(--muted)}
+summary::marker {color:var(--gold)}
+details[open] summary {color:var(--gold)}
+details div {background:var(--panel);color:#d4dfdf;padding:.75rem 1rem;margin-bottom:.5rem}
+
+/* Markdown stays inside the transcript, including wide terminal output. */
+.markdown :is(h1,h2,h3,h4,h5,h6) {font:inherit;color:var(--aqua);margin:1em 0 .4em}
+.markdown :is(h1,h2) {font-size:1.625rem}
+.markdown :is(p,pre,blockquote,ul,ol) {margin:.65em 0}
+.markdown :is(ul,ol) {padding-left:3ch}
+.markdown li::marker,.markdown a {color:var(--aqua)}
+.markdown blockquote {color:var(--muted);padding-left:2ch}
+.markdown strong {color:var(--gold)}
+.markdown hr {border:none;height:2px;background:var(--panel);margin:1em 0}
+.markdown code {color:#f3cb84;background:var(--panel);padding:0 .35ch}
+.markdown pre {overflow:auto;padding:.75rem 1rem;tab-size:4}
+.markdown pre code {color:white;padding:0}
+.markdown img {display:block;max-width:100%;height:auto}
 .markdown>:first-child {margin-top:0}
-.markdown :is(h1,h2,h3,h4) {font-size:inherit;font-weight:normal;color:var(--gold);margin:12px 0}
-code,pre {font:inherit;color:#ebc995}
-pre {overflow:auto;padding:12px}
-footer {padding:12px 14px 0}
-footer div {justify-content:space-between;padding:0}
-textarea {background:black;color:inherit;width:100%;display:block;max-height:35dvh;resize:vertical;padding:10px}
-#back {display:none}
-@media(max-width:720px){
- main {display:block}
- aside,section {height:100%}
- .selected aside,main:not(.selected) section {display:none}
- #back {display:block}
- body {font-size:18px}
+.markdown>:last-child {margin-bottom:0}
+
+/* Composer */
+footer {padding:.75rem var(--pad) max(.75rem,env(safe-area-inset-bottom))}
+form {display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.75rem;align-items:end}
+.editor {background:black;display:flex;align-items:baseline;padding:.625rem var(--pad)}
+.editor label {color:var(--gold);width:2ch;flex:none}
+textarea {width:100%;field-sizing:content;min-height:1lh;max-height:30dvh;resize:none;display:block}
+textarea:focus {outline:none}
+.actions {grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:1rem}
+#notice {color:var(--gold);padding-top:.5rem}
+#notice:empty,#notice:not(:empty)~#shortcut {display:none}
+#latest {flex:none}
+#shortcut {padding-top:.5rem;margin-left:auto;font-size:1.125rem}
+#send {height:calc(1.3em + 1.25rem);padding:0 2ch;background:var(--gold);color:black}
+#send:disabled {background:#333d3d;color:#bdcaca}
+#send:focus-visible {outline-color:black;outline-offset:-4px}
+@media(hover:hover) {
+  button:enabled:hover,summary:hover,a:hover,.markdown a:hover {color:white;text-decoration:underline}
+  nav button:enabled:hover:not([aria-current=true]) {background:black;text-decoration:none}
+  nav button[aria-current=true]:hover {color:black;text-decoration:none}
+  #send:enabled:hover {background:white;color:black;text-decoration:none}
+}
+@media(max-width:60rem) {
+  :root {--pad:.75rem;--speaker:4ch}
+  body {font-size:1.25rem}
+  .host,#status,small,.keys,input {font-size:1.125rem}
+  .actions {gap:.5rem}
+  #shortcut {display:none}
+}
+@media(max-width:46rem) {
+  main {display:block}
+  aside,#chat {height:100%}
+  .selected aside,main:not(.selected) #chat,#empty {display:none}
+  nav {padding-bottom:env(safe-area-inset-bottom)}
+  footer {padding-block:.5rem max(.5rem,env(safe-area-inset-bottom))}
+  #chat header h2 {font-size:1.25rem}
+  #chat .host {display:block;line-height:1;overflow:hidden;text-overflow:ellipsis}
+  #chat .host::after {content:none}
+  #back {font-size:0}
+  #back::before {content:"←";font-size:1.5rem;display:block;min-width:44px}
+}
+@media(max-width:32rem) {
+  #log {padding:1rem 0}
+  article {display:block}
+  article>strong {display:block;margin-bottom:.25rem}
+  article+article,#history:not(:empty)+#live {margin-top:1rem}
+  details {padding:0}
+  .keys {display:none}
+  form {column-gap:.5rem}
+  #send {padding:0 1ch}
+}
+@media(max-height:30rem) {
+  :root {--bar:44px}
+  .keys,#shortcut {display:none}
 }
