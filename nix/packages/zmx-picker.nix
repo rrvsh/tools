@@ -2,6 +2,12 @@
 {
   perSystem =
     { pkgs, ... }:
+    let
+      htmx = pkgs.fetchurl {
+        url = "https://raw.githubusercontent.com/bigskysoftware/htmx/v2.0.8/dist/htmx.min.js";
+        hash = "sha256-Iig+9oy3VFkU8KiKG97cclanA9HVgMHSVSF9ClDTExM=";
+      };
+    in
     {
       packages.zmx-picker = pkgs.rustPlatform.buildRustPackage {
         pname = "zmx-picker";
@@ -20,6 +26,16 @@
             --add-flags "$out/share/zmx-picker/thread.py"
           install -Dm644 zmx-picker/thread.py "$out/share/zmx-picker/thread.py"
           wrapProgram "$out/bin/zmx-picker" --prefix PATH : "$out/bin"
+          wrapProgram "$out/bin/zmx-pickerd" \
+            --prefix PATH : "$out/bin:${
+              pkgs.lib.makeBinPath [
+                pkgs.openssh
+                pkgs.zmx
+                pkgs.tailscale
+              ]
+            }" \
+            --set ZMX_HTMX "${htmx}" \
+            --set ZMX_FONT "${pkgs.cozette}/share/fonts/truetype/CozetteVector.ttf"
         '';
       };
     };

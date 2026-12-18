@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyCacheSize":0}'>
+<title>{{ name }} / Pi</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/htmx.js"></script>
+<script defer src="/app.js"></script>
+<body hx-history="false">
+<main>
+<aside>
+<header><label for="filter">{{ name }}&gt;</label><span id="cursor">_</span><input id="filter" aria-label="Filter sessions" placeholder="e.g. tools" autocomplete="off"></header>
+<nav aria-label="Pi sessions" hx-target="#chat" hx-sync="this:replace">{{ sidebar|safe }}</nav>
+</aside>
+<section id="chat"><div id="empty">Select a live Pi session.</div></section>
+</main>
+</body>
+</html>

@@ -271,15 +271,14 @@ fn render_row(row: &Row) -> ListItem<'static> {
 }
 
 fn session_marker(state: AgentState, active_jobs: usize) -> (&'static str, Color) {
-    if active_jobs > 0 {
-        return ("◆", ACCENT);
-    }
-    match state {
-        AgentState::Waiting => ("!", WAITING),
-        AgentState::Working => ("●", WORKING),
-        AgentState::Idle => ("·", MUTED),
-        AgentState::Pending => ("!", DANGER),
-    }
+    let color = match state {
+        _ if active_jobs > 0 => ACCENT,
+        AgentState::Waiting => WAITING,
+        AgentState::Working => WORKING,
+        AgentState::Idle => MUTED,
+        AgentState::Pending => DANGER,
+    };
+    (state.marker(active_jobs), color)
 }
 
 fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {

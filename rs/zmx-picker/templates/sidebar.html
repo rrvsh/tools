@@ -1,0 +1,8 @@
+{% for host in hosts %}
+<h2>{{ host.name }} <small>{% match host.state %}{% when HostState::Connecting %}connecting{% when HostState::Unreachable with (_) %}offline{% else %}{% if host.local %}local{% else %}online{% endif %} · {{ host.live_count() }}{% endmatch %}</small></h2>
+{% for row in host.sessions %}
+{% if let Some(id) = row.chat %}
+<button hx-get="/chat/{{ id }}" data-id="{{ id }}" data-filter="{{ host.name }} {{ row.key.name }} {{ row.title }} {{ row.label() }}" data-state="{{ row.label() }}"><span>{{ row.marker() }}</span><span>{{ row.title }}</span>{% if row.active_jobs > 0 %}<small>{{ row.active_jobs }}</small>{% endif %}</button>
+{% endif %}
+{% endfor %}
+{% endfor %}

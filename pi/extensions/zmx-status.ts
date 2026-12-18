@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { registerChat } from "./zmx-chat.ts";
 import { listenForMove } from "./zmx-move.ts";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -234,7 +235,10 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       refreshTimer.unref?.();
     };
 
+    const chat = registerChat(pi, () => running || compacting || prompting);
+
     const stop = async () => {
+      chat.stop();
       closeControl?.();
       closeControl = undefined;
       tools.clear();
@@ -302,6 +306,11 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     pi.on("session_start", async (_event, ctx) => {
       await start();
       if (!session || !ctx?.sessionManager) return;
+      try {
+        chat.start(ctx, session);
+      } catch {
+        // Web access is optional; never disable move/checkpoint support.
+      }
       try {
         closeControl = listenForMove(pi, ctx, () => ({
           running, compacting, background: activeBackgroundTasks, subagents: activeSubagents,

@@ -1935,6 +1935,13 @@ name = "zmx-picker"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "askama",
+ "axum",
  "crossterm",
+ "futures-util",
+ "markdown",
  "ratatui",
+ "serde",
+ "serde_json",
+ "tokio",
 ]

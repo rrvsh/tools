@@ -61,6 +61,49 @@ to use the terminal directly.
 
 Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
 
+## Pi web picker
+
+Open `http://<hostname>:8444` on the tailnet. Pick a running Pi session,
+type a message and use Send or Ctrl/Cmd+Enter. The top-left prompt filters
+sessions. Use a new Pi session or reload the extension after installation.
+Set `PI_WEB_DISABLE=1` before starting Pi to exclude that process.
+
+**Anyone who can reach this port can read and direct the listed Pi agents,
+including remote ones.** Restrict port 8444 in tailnet policy accordingly.
+The app binds the node's Tailscale IPv4 address, not a wildcard. There is no
+second login or Serve route. Host and origin checks protect browser requests,
+not against authorised tailnet clients. On macOS allow the daemon's incoming
+connections if prompted. NixOS opens 8444 on tailscale0 only.
+
+```text
+Ratatui --> private socket --> zmx-pickerd <-- HTTP + SSE <-- browser
+                                  |
+                            local registry
+                          /                 \\
+                  zmx-thread list     Pi session sockets
+                                  |
+                         SSH to peer daemons
+```
+
+The daemon shares discovery. Terminal actions and previews remain direct;
+the TUI falls back to CLI discovery without a daemon. Peers run
+`zmx-pickerd peer` over multiplexed SSH and only report their local rows.
+Check noninteractive SSH and the remote PATH if a host shows in the TUI
+but has no web chats.
+
+Only visible ZMX sessions with a fresh Pi heartbeat and matching bridge
+qualify. The extension assigns a new route on reload, resume or fork. It
+reads the active branch, not model context or terminal output. The daemon
+shares a subscription between viewers of the same history window; snapshots
+replace missing updates after reconnect. Only completed Pi replies render
+as Markdown. Tool output and visible custom messages are plain text and can
+still contain secrets. Older history is bounded; nothing is stored by the
+web server. Interactive dialogs and management actions remain in the TUI.
+
+Sends are idle-only and deduplicated for the last 128 requests per runtime.
+Acceptance is not a model response. Check the conversation before retrying
+an uncertain send. Drafts live in the open page only.
+
 ## Live threads
 
 The picker lists only running sessions. Closing a terminal detaches its client.
