@@ -64,7 +64,10 @@ Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
 ## Pi web picker
 
 Open `http://<hostname>:8444` on the tailnet. Pick a running Pi session,
-type a message and press Enter to send. Shift+Enter inserts a newline.
+type a message and press Enter (↑) to send or steer. Alt+Enter (↳) queues
+a follow-up after the current task. Shift+Enter inserts a newline.
+In the web picker ● means working or compacting, ◆ means only background
+jobs or subagents are running, and ! means idle or waiting.
 Escape focuses the scrollable conversation, then returns to the session
 list. Use the arrow keys and Enter to change sessions. Current activity
 appears above the composer; completed tools stay in the transcript.
@@ -107,7 +110,10 @@ Reload older Pi sessions to pick up the new bridge metadata. Older history
 is bounded; nothing is stored by the
 web server. Interactive dialogs and management actions remain in the TUI.
 
-Sends are idle-only and deduplicated for the last 128 requests per runtime.
+Web messages are deduplicated for the last 128 requests per runtime.
+The Pi bridge holds messages during compaction and hands them to Pi when
+it can resume. Pending web messages are shown above the editor. They live
+in memory, not across runtime reloads or process exits.
 Acceptance is not a model response. Check the conversation before retrying
 an uncertain send. Drafts live in the open page only.
 

@@ -9,8 +9,8 @@
 <button aria-controls="chat" aria-label="{{ row.title }} — {{ host.name }}, {{ row.label() }}{% if row.active_jobs > 0 %}, {{ row.active_jobs }} active{% endif %}"
         hx-get="/chat/{{ id }}" data-id="{{ id }}" data-state="{{ row.label() }}"
         data-jobs="{{ row.background }}" data-agents="{{ row.subagents }}" data-compacting="{{ row.compacting }}">
+  <span class="marker" aria-hidden="true">{{ row.marker() }}</span>
   <span class="session-title">{{ row.title }}</span>
-  {% if row.active_jobs > 0 || row.label() == "working" %}<span class="marker" aria-hidden="true">{{ row.marker() }}</span>{% endif %}
 </button>
 {% endif %}
 {% endfor %}

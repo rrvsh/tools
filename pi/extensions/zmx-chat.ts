@@ -87,11 +87,33 @@ export function conversation(ctx: ExtensionContext, count: number) {
   return { messages: turns.reverse(), more: i > 0 && budget > 0 && count < 256 };
 }
 
+type WebMessage = {
+  text: string;
+  mode: "steer" | "followUp";
+  submitted?: boolean;
+  failed?: boolean;
+};
+
 export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
   let close: (() => void) | undefined;
   let update: ((liveOnly: boolean) => void) | undefined;
   let live = "";
-  let pending = false;
+  let compacting = false;
+  let starting = false;
+  let waitForIdle = false;
+  let pump: (() => void) | undefined;
+  const queue: WebMessage[] = [];
+  pi.on("message_start", ({ message }) => {
+    if (message.role !== "user") return;
+    const text = display(message.content);
+    // Match Pi's own queue consumption order for repeated text.
+    let index = queue.findIndex(item => item.submitted && item.mode === "steer" && item.text === text);
+    if (index < 0) index = queue.findIndex(item => item.submitted && item.text === text);
+    if (index >= 0) {
+      queue.splice(index, 1);
+      update?.(false);
+    }
+  });
   pi.on("message_update", e => {
     if (!update || e.message.role !== "assistant") return;
     live = display(e.message.content);
@@ -99,15 +121,30 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
   });
   for (const event of ["message_end", "agent_start", "agent_settled", "session_tree", "session_compact",
     "session_compact_failed", "ui_prompt_end", "ui_prompt_start", "session_before_compact"] as const) {
-    pi.on(event, () => {
-      if (event === "agent_start" || event === "agent_settled") pending = false;
+    pi.on(event, result => {
+      if (event === "session_before_compact") compacting = true;
+      if (event === "session_compact" || event === "session_compact_failed") {
+        compacting = false;
+        // Pi awaits every extension before releasing its manual compaction guard.
+        // A single setImmediate can still run before the remaining hooks finish.
+        waitForIdle = result.reason === "manual";
+      }
+      if (event === "agent_start") waitForIdle = false;
+      if (event === "agent_start" || event === "agent_settled") starting = false;
+      if (event !== "message_end" && pump) setImmediate(pump);
       if (event === "message_end" || event === "session_tree" || event === "agent_settled") live = "";
       update?.(false);
     });
   }
 
   return {
-    stop() { close?.(); close = update = undefined; live = ""; pending = false; },
+    stop() {
+      close?.();
+      close = update = pump = undefined;
+      live = "";
+      starting = compacting = waitForIdle = false;
+      queue.length = 0;
+    },
     start(ctx: ExtensionContext, name: string) {
       if (ctx.mode !== "tui" || !ctx.hasUI || process.env.PI_WEB_DISABLE === "1") return;
       const dir = join(homedir(), ".local/state/zmx-threads/chat");
@@ -127,8 +164,54 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
       let full = false;
       let revision = 0;
       const valid = () => active && ctx.sessionManager.getSessionId() === session;
-      const busy = () => blocked() || pending || !ctx.isIdle() || ctx.hasPendingMessages();
-      const snapshot = (count: number) => ({ ...conversation(ctx, count), busy: busy(), live, revision });
+      const busy = () => blocked() || compacting || !ctx.isIdle() || ctx.hasPendingMessages();
+      const snapshot = (count: number) => ({
+        ...conversation(ctx, count), busy: busy(), live, revision,
+        queue: queue.map(({ text, mode, failed }) => ({ text, mode, failed })),
+      });
+
+      // Pi's terminal buffers input during compaction, but the extension API rejects it.
+      // Keep that buffer with the runtime, independent of open browser connections.
+      let check: NodeJS.Timeout | undefined;
+      let resume: NodeJS.Timeout | undefined;
+      pump = () => {
+        if (!valid() || compacting || starting) return;
+        clearTimeout(resume);
+        if (waitForIdle && !ctx.isIdle()) {
+          resume = setTimeout(pump!, 100);
+          resume.unref();
+          return;
+        }
+        waitForIdle = false;
+        for (const item of queue) {
+          if (item.submitted || item.failed) continue;
+          const idle = ctx.isIdle();
+          if (idle && blocked()) return;
+          item.submitted = true;
+          starting = idle;
+          try {
+            pi.sendUserMessage(item.text, { deliverAs: item.mode, expandPromptTemplates: false });
+          } catch {
+            item.failed = true;
+            starting = false;
+          }
+          // One idle prompt starts the run; submit the rest once it is streaming.
+          if (starting) break;
+        }
+        update?.(false);
+        clearTimeout(check);
+        if (queue.some(item => item.submitted && !item.failed)) {
+          // The extension API is fire-and-forget. Never silently resubmit an
+          // unconfirmed message after an abort or an asynchronous input failure.
+          check = setTimeout(() => {
+            if (!valid() || compacting || busy()) return;
+            starting = false;
+            for (const item of queue) if (item.submitted) item.failed = true;
+            pump?.();
+          }, 5000);
+          check.unref();
+        }
+      };
 
       // Don't await a browser or make a slow reader part of the model's critical path.
       update = liveOnly => {
@@ -181,12 +264,22 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
             const { key, text } = req;
             if (req.op !== "send" || typeof key !== "string" || !/^[a-f0-9]{32}$/.test(key) ||
                 typeof text !== "string" || !text.trim() || text.length > 8000) return socket.destroy();
-            if (sent.has(key)) return reply({ accepted: sent.get(key) === text });
-            if (busy()) return reply({ accepted: false });
-            pending = true;
-            try { pi.sendUserMessage(text, { expandPromptTemplates: false }); }
-            catch { pending = false; return reply({ accepted: false }); }
-            sent.set(key, text);
+            const mode = req.mode ?? "steer";
+            if (mode !== "steer" && mode !== "followUp") return socket.destroy();
+            const fingerprint = JSON.stringify([mode, text]);
+            if (sent.has(key)) return reply({ accepted: sent.get(key) === fingerprint });
+            if (queue.length >= 32 || (req.mode === undefined && (busy() || queue.length)))
+              return reply({ accepted: false });
+            const item: WebMessage = { text, mode };
+            const follow = queue.findIndex(entry => !entry.submitted && entry.mode === "followUp");
+            if (mode === "steer" && follow >= 0) queue.splice(follow, 0, item);
+            else queue.push(item);
+            pump?.();
+            if (item.failed) {
+              queue.splice(queue.indexOf(item), 1);
+              return reply({ accepted: false });
+            }
+            sent.set(key, fingerprint);
             if (sent.size > 128) sent.delete(sent.keys().next().value!);
             update?.(false);
             return reply({ accepted: true });
@@ -198,6 +291,8 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
       close = () => {
         active = false;
         clearTimeout(timer);
+        clearTimeout(resume);
+        clearTimeout(check);
         for (const client of clients) client.destroy();
         server.close();
       };

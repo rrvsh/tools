@@ -84,6 +84,7 @@ struct History {
 struct Frame {
     revision: u64,
     busy: bool,
+    queue: Value,
     live: String,
     #[serde(skip)]
     html: Arc<String>,
@@ -141,6 +142,7 @@ impl Web {
                         if let Some(html) = html {
                             frame.html = html;
                             frame.busy = data["busy"].as_bool().unwrap_or(true);
+                            frame.queue = data["queue"].take();
                         }
                         frame.live = data["live"].as_str().unwrap_or("").to_owned();
                         frame.revision = data["revision"].as_u64().unwrap_or_default();
@@ -203,6 +205,7 @@ async fn chat(State(web): State<Web>, Path(id): Path<String>) -> Result<Html<Str
 
 #[derive(Deserialize)]
 struct Message {
+    mode: Option<String>,
     key: String,
     text: String,
 }
@@ -222,7 +225,11 @@ async fn send(
     {
         return StatusCode::BAD_REQUEST;
     }
-    let req = json!({"op":"send","runtime":id,"text":msg.text,"key":msg.key});
+    let mode = msg.mode.as_deref().unwrap_or("steer");
+    if !matches!(mode, "steer" | "followUp") {
+        return StatusCode::BAD_REQUEST;
+    }
+    let req = json!({"op":"send","runtime":id,"text":msg.text,"key":msg.key,"mode":mode});
     match daemon::open(&host, &req).await {
         Ok((_, res)) if res["accepted"] == true => StatusCode::ACCEPTED,
         Ok(_) => StatusCode::CONFLICT,

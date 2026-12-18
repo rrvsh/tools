@@ -14,11 +14,13 @@
       <button type="button" id="retry" hidden>Retry</button>
       <button type="button" id="latest" hidden>↓ Latest</button>
     </div>
+    <div id="queue" role="status"></div>
     <span id="notice" role="status"></span>
     <div class="editor">
       <textarea id="message" aria-label="Message" aria-describedby="shortcut" rows="1" placeholder="Message…" maxlength="8000"></textarea>
-      <span id="shortcut" class="sr-only">Enter sends. Shift+Enter adds a line. Escape focuses message history.</span>
-      <button type="submit" id="send" aria-label="Send" disabled>↑</button>
+      <span id="shortcut" class="sr-only">Enter sends or steers. Alt+Enter queues a follow-up. Shift+Enter adds a line. Escape focuses message history.</span>
+      <button type="submit" id="follow" title="Follow up (Alt+Enter)" aria-label="Queue follow-up" disabled>↳</button>
+      <button type="submit" id="send" title="Send (Enter)" aria-label="Send" disabled>↑</button>
     </div>
   </form>
 </footer>

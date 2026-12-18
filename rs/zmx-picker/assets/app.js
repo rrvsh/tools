@@ -2,7 +2,7 @@
 const $ = selector => document.querySelector(selector);
 const nav = $("nav");
 let source, current, following = true, busy = true, count, lastSidebar;
-let keyboardOpen = false;
+let keyboardOpen = false, connected = false, supportsQueue = false;
 let restore = history.state?.id;
 const drafts = new Map();
 // Editing the next message must not replace an outstanding delivery or its retry key.
@@ -228,7 +228,17 @@ function controls() {
   if (!current) return;
   const draft = drafts.get(current);
   const delivery = deliveries.get(current);
-  $("#send").disabled = busy || delivery?.sending || !draft?.text.trim();
+  const canQueue = busy && connected && supportsQueue;
+  const disabled = !connected || (busy && !supportsQueue) || delivery?.sending || !draft?.text.trim();
+  const editor = $(".editor");
+  if (editor.classList.contains("queueable") !== canQueue) {
+    editor.classList.toggle("queueable", canQueue);
+    sizeEditor();
+  }
+  $("#send").disabled = disabled;
+  $("#send").ariaLabel = canQueue ? "Steer" : "Send";
+  $("#send").title = $("#send").ariaLabel + " (Enter)";
+  $("#follow").disabled = disabled || !canQueue;
   const notice = delivery?.notice || "";
   if ($("#notice").textContent !== notice) $("#notice").textContent = notice;
 }
@@ -325,7 +335,23 @@ function connect(sidebarOnly = false) {
     }
     $("#live div").textContent = state.live;
     $("#live").hidden = !state.live;
+    connected = true;
     busy = state.busy;
+    supportsQueue = Array.isArray(state.queue);
+    const queue = $("#queue");
+    const entries = JSON.stringify(state.queue);
+    if (queue.dataset.entries !== entries) {
+      queue.dataset.entries = entries;
+      queue.replaceChildren();
+      for (const item of state.queue || []) {
+        const line = document.createElement("div");
+        const mode = document.createElement("b");
+        mode.textContent = item.failed ? "Unconfirmed " : item.mode === "followUp" ? "↳ follow-up " : "↳ steer ";
+        line.title = item.text;
+        line.append(mode, item.text);
+        queue.append(line);
+      }
+    }
     setStatus(busy ? "working" : "idle");
     controls();
     if (earlier && state.html !== undefined) {
@@ -341,6 +367,7 @@ function connect(sidebarOnly = false) {
       connect(true);
     }
     if (current) {
+      connected = false;
       busy = true;
       controls();
       setStatus(type === "gone" ? "offline" : "reconnecting");
@@ -353,6 +380,7 @@ function select(id, push) {
   logSize.disconnect();
   current = id;
   retryDelay = 500;
+  connected = supportsQueue = false;
   busy = following = true;
   count = 32;
   $("main").classList.toggle("selected", !!id);
@@ -433,7 +461,8 @@ $("#chat").onkeydown = e => {
   }
   if (e.target.id === "message" && e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    if (!e.repeat && !$("#send").disabled) e.target.form.requestSubmit();
+    const action = e.altKey && busy ? $("#follow") : $("#send");
+    if (!e.repeat && !action.disabled) e.target.form.requestSubmit(action);
   }
 };
 $("#chat").onclick = async e => {
@@ -488,17 +517,18 @@ $("#chat").onsubmit = async e => {
   if (!draft || previous?.sending || $("#send").disabled) return;
   $("#message").focus();
   // randomUUID requires HTTPS; getRandomValues also works over tailnet HTTP.
-  const key = previous?.text === draft.text ? previous.key :
+  const mode = e.submitter?.id === "follow" ? "followUp" : "steer";
+  const key = previous?.text === draft.text && previous.mode === mode ? previous.key :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
-  const delivery = { text:draft.text, key, sending:true, notice:"Sending…" };
+  const delivery = { text:draft.text, mode, key, sending:true, notice:"Sending…" };
   deliveries.set(id, delivery);
   controls();
   try {
     const res = await fetch("/messages/" + id, {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({key,text:delivery.text}), signal:AbortSignal.timeout(12000)
+      body:JSON.stringify({key,mode,text:delivery.text}), signal:AbortSignal.timeout(12000)
     });
-    if (res.status === 409) delivery.notice = "Busy. Try again.";
+    if (res.status === 409) delivery.notice = "Not queued. Check Pi and try again.";
     else if (res.status === 202) {
       deliveries.delete(id);
       if (drafts.get(id)?.text === delivery.text) {

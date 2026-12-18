@@ -29,7 +29,14 @@ impl Session {
         state_label(self.state)
     }
     pub fn marker(&self) -> &'static str {
-        self.state.marker(self.active_jobs)
+        // Web lists only live Pi sessions. Show main-thread availability first.
+        if self.compacting || self.state == AgentState::Working {
+            "●"
+        } else if self.background > 0 || self.subagents > 0 {
+            "◆"
+        } else {
+            "!"
+        }
     }
 }
 
