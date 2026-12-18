@@ -1,5 +1,7 @@
 #[path = "../daemon.rs"]
 mod daemon;
+#[path = "../files.rs"]
+mod files;
 #[path = "../web.rs"]
 mod web;
 

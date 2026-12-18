@@ -92,7 +92,12 @@ details div {background:var(--panel);color:#d4dfdf;padding:.75rem 1rem;margin-bo
 .markdown code {color:#f3cb84;background:var(--panel);padding:0 .35ch}
 .markdown pre {overflow:auto;padding:.75rem 1rem;tab-size:4}
 .markdown pre code {color:white;padding:0}
-.markdown img {display:block;max-width:100%;height:auto}
+.markdown img,.attachment video,.attachment audio {display:block;max-width:100%;height:auto}
+.attachment {display:block;margin:.75rem 0;color:var(--muted);overflow-wrap:anywhere}
+.attachment :is(img,video) {max-height:65dvh;object-fit:contain;object-position:left}
+.attachment audio {width:min(100%,32rem);height:44px}
+.attachment a:has(img) {display:block;width:fit-content;max-width:100%}
+.attachment a,.markdown button[data-remote-image] {display:inline-block;padding:.4rem 0}
 .markdown>:first-child {margin-top:0}
 .markdown>:last-child {margin-bottom:0}
 

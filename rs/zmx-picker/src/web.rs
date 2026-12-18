@@ -59,6 +59,10 @@ struct Turn {
 #[derive(Template, Deserialize)]
 #[template(path = "messages.html")]
 struct History {
+    #[serde(default)]
+    files: Value,
+    #[serde(skip)]
+    origin: String,
     messages: Vec<Turn>,
     more: bool,
 }
@@ -112,7 +116,10 @@ impl Web {
                     daemon::open(&host, &json!({"op":"watch","runtime":id,"count":count})).await?;
                 loop {
                     let html = if data["messages"].is_array() {
-                        let history: History = serde_json::from_value(data.clone())?;
+                        let mut history: History = serde_json::from_value(data.clone())?;
+                        if !host.local {
+                            history.origin = format!("http://{}:8444", host.name);
+                        }
                         Some(Arc::new(history.render()?))
                     } else {
                         None
@@ -288,7 +295,34 @@ fn tailnet(ip: Ipv4Addr) -> bool {
 }
 
 fn router(registry: Registry, authorities: Vec<String>, htmx: Vec<u8>, font: Vec<u8>) -> Router {
+    let peers = registry
+        .hosts
+        .borrow()
+        .iter()
+        .map(|h| format!("http://{}:8444", h.name))
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut app = Router::new()
+        .route(
+            "/files/{identity}/{signature}",
+            get(
+                |State(web): State<Web>,
+                 Path((identity, signature)): Path<(String, String)>,
+                 Query(query): Query<HashMap<String, String>>,
+                 headers: axum::http::HeaderMap| async move {
+                    let key = web.registry.signing_key.ok_or(StatusCode::NOT_FOUND)?;
+                    crate::files::serve(
+                        &key,
+                        &identity,
+                        &signature,
+                        query.get("path").ok_or(StatusCode::NOT_FOUND)?,
+                        &headers,
+                        query.contains_key("download"),
+                    )
+                    .await
+                },
+            ),
+        )
         .route("/", get(index))
         .route("/chat/{id}", get(chat))
         .route("/messages/{id}", post(send))
@@ -318,11 +352,11 @@ fn router(registry: Registry, authorities: Vec<String>, htmx: Vec<u8>, font: Vec
         );
     }
     app.layer(DefaultBodyLimit::max(65536))
-        .layer(middleware::from_fn_with_state(authorities, guard))
+        .layer(middleware::from_fn_with_state((authorities, peers), guard))
 }
 
 async fn guard(
-    State(authorities): State<Vec<String>>,
+    State((authorities, peers)): State<(Vec<String>, String)>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     req: Request,
     next: Next,
@@ -336,13 +370,16 @@ async fn guard(
         .unwrap_or("");
     // Reject cross-site forms and DNS rebinding even from a permitted tailnet device.
     let origin = format!("http://{host}");
+    let file = req.uri().path().starts_with("/files/")
+        && matches!(*req.method(), Method::GET | Method::HEAD);
     if !allowed
         || !authorities.iter().any(|a| a == host)
-        || !h
-            .get(header::ORIGIN)
-            .map_or(req.method() == Method::GET, |v| v == origin.as_str())
-        || h.get("sec-fetch-site")
-            .is_some_and(|v| v != "same-origin" && v != "none")
+        || (!file
+            && (!h
+                .get(header::ORIGIN)
+                .map_or(req.method() == Method::GET, |v| v == origin.as_str())
+                || h.get("sec-fetch-site")
+                    .is_some_and(|v| v != "same-origin" && v != "none")))
     {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -351,7 +388,9 @@ async fn guard(
     headers.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".parse().unwrap());
+    if !file {
+        headers.insert(header::CONTENT_SECURITY_POLICY,format!("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https: {peers}; media-src 'self' {peers}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'").parse().unwrap());
+    }
     res
 }
 
@@ -426,6 +465,8 @@ mod tests {
             })
             .collect();
         let html = History {
+            files: Value::Null,
+            origin: String::new(),
             messages,
             more: false,
         }

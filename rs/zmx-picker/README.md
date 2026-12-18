@@ -104,6 +104,29 @@ Sends are idle-only and deduplicated for the last 128 requests per runtime.
 Acceptance is not a model response. Check the conversation before retrying
 an uncertain send. Drafts live in the open page only.
 
+### Local Markdown files
+
+In completed Pi replies, `[label](/absolute/path)` downloads a file and
+`![label](/absolute/path)` shows a preview and a download link. Use
+`%20` for spaces. Images open at full size, audio and video use native
+controls, and other types (including SVG and HTML) stay download-only.
+External HTTPS images load only on request. User text, code and tool output
+never request files.
+
+The session host signs eligible links under its own `~/Agents/artifacts`,
+`~/Downloads`, `~/Music`, `~/Pictures` and `~/Videos`. Only regular,
+non-hidden files without symlink or hard-link aliases are eligible. Keep
+secrets outside these roots: an assistant can repeat untrusted Markdown.
+There is no upload or file index. The browser needs direct access to the
+session host. Older hosts cannot supply previews.
+
+A signed URL is a bearer link. It authorizes the path and file identity,
+including later in-place edits. It survives restarts; moving the file or
+replacing it can break the link. The private 32-byte key lives in
+`~/.local/state/zmx-threads/files.key`. Replacing it and restarting the
+daemon invalidates existing URLs. Opening the conversation issues new
+links for whatever files currently match its Markdown.
+
 ## Live threads
 
 The picker lists only running sessions. Closing a terminal detaches its client.

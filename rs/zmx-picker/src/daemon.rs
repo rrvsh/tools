@@ -96,6 +96,7 @@ impl Pipe {
 
 #[derive(Clone)]
 pub struct Registry {
+    pub signing_key: Option<[u8; 32]>,
     pub hosts: watch::Receiver<Vec<HostSnapshot>>,
     demand: Arc<std::sync::Mutex<std::time::Instant>>,
 }
@@ -104,6 +105,9 @@ impl Registry {
     pub fn start(backend: Backend) -> Self {
         let (tx, hosts) = watch::channel(backend.placeholders());
         let registry = Self {
+            signing_key: crate::files::load_key()
+                .map_err(|error| eprintln!("file links unavailable: {error}"))
+                .ok(),
             hosts,
             demand: Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
         };
@@ -181,7 +185,34 @@ impl Registry {
             .context("gone")?;
         let mut bridge = UnixStream::connect(directory().join(format!("chat/{pid}.sock"))).await?;
         bridge.write_all(line.as_bytes()).await?;
-        tokio::io::copy_bidirectional(&mut client, &mut bridge).await?;
+        if op == "watch"
+            && let Some(key) = self.signing_key
+        {
+            let home = std::env::home_dir().context("home")?;
+            let mut input = BufReader::new(bridge);
+            loop {
+                let mut frame = String::new();
+                let mut bounded = (&mut input).take(MAX);
+                let mut closed = [0u8];
+                tokio::select! {
+                    _=client.read(&mut closed)=>break,
+                    result=bounded.read_line(&mut frame)=>if result? == 0 {break;},
+                }
+                ensure!(frame.ends_with('\n'));
+                if frame.contains("\"messages\":") {
+                    let dir = home.clone();
+                    frame = tokio::task::spawn_blocking(move || -> Result<String> {
+                        let mut data: Value = serde_json::from_str(&frame)?;
+                        crate::files::annotate(&mut data, &dir, &key);
+                        Ok(format!("{data}\n"))
+                    })
+                    .await??;
+                }
+                client.write_all(frame.as_bytes()).await?;
+            }
+        } else {
+            tokio::io::copy_bidirectional(&mut client, &mut bridge).await?;
+        }
         Ok(())
     }
 }

@@ -36,26 +36,92 @@ const logSize = new ResizeObserver(() => {
   if (current && following) latest();
 });
 
-// Work in the inert template, before any Markdown image can start a request.
-function prepareImages(content) {
-  for (const image of content.querySelectorAll(".markdown img")) {
-    const src = image.getAttribute("src") || "";
-    const path = src.startsWith(location.origin + "/") ? src.slice(location.origin.length) : src;
-    if (!/^\/files\/[a-f0-9]{48}$/.test(path)) {
-      image.replaceWith(image.alt ? `[Image: ${image.alt}]` : "[Image]");
+// Resolve only explicit Markdown nodes, while the template is still inert.
+function prepareFiles(content) {
+  const meta = content.querySelector("template[data-files]");
+  const files = JSON.parse(meta?.dataset.files || "null") || {};
+  const origin = meta?.dataset.origin || "";
+  meta?.remove();
+  for (const node of content.querySelectorAll(".markdown a, .markdown img")) {
+    const embed = node.tagName === "IMG";
+    const src = node.getAttribute(embed ? "src" : "href") || "";
+    if (/^https?:\/\//i.test(src)) {
+      if (!embed) continue;
+      const link = document.createElement("a");
+      link.href = src;
+      link.textContent = node.alt || "Open external image";
+      if (node.closest("a")) node.replaceWith(link.textContent);
+      else if (/^https:\/\//i.test(src)) {
+        const load = document.createElement("button");
+        load.type = "button";
+        load.dataset.remoteImage = src;
+        load.textContent = "Load external image";
+        node.replaceWith(load, " ", link);
+      } else node.replaceWith(link);
       continue;
     }
-    // The share may be download-only or blocked by the page's image policy.
-    if (!image.closest("a")) {
-      const link = document.createElement("a");
-      link.href = path;
-      link.textContent = "Download: " + (image.alt || "image");
-      image.alt = "";
-      image.replaceWith(link);
-      link.prepend(image);
+    let path;
+    try { path = decodeURIComponent(src); } catch { path = ""; }
+    const file = files[path];
+    if (!file || !/^\/files\/\d+-\d+\/[a-f0-9]{64}\?path=/.test(file.url)) {
+      if (embed) node.replaceWith(node.alt || "Image unavailable");
+      else if (src.startsWith("/")) {
+        node.removeAttribute("href");
+        node.title = "Local file unavailable";
+      }
+      continue;
     }
+    const url = origin + file.url;
+    if (!embed) {
+      node.href = url + "&download";
+      node.title = file.name;
+      continue;
+    }
+    const type = file.type.split("/")[0];
+    const label = node.alt || file.name;
+    const linked = node.closest("a");
+    if (linked) {
+      if (type === "image") {
+        node.loading = "lazy";
+        node.src = url;
+      } else node.replaceWith(label);
+      continue;
+    }
+    const card = document.createElement("span");
+    card.className = "attachment";
+    if (type === "image") {
+      const full = document.createElement("a");
+      full.href = url;
+      full.target = "_blank";
+      full.rel = "noopener";
+      const image = document.createElement("img");
+      image.alt = label;
+      image.loading = "lazy";
+      image.src = url;
+      full.append(image);
+      card.append(full);
+    } else if (type === "audio" || type === "video") {
+      const player = document.createElement(type);
+      player.controls = true;
+      player.preload = "metadata";
+      player.setAttribute("aria-label", label);
+      player.src = url;
+      card.append(player);
+    }
+    const download = document.createElement("a");
+    download.href = url + "&download";
+    download.textContent = "Download " + file.name;
+    const size = file.size < 1024 ? file.size + " B" : file.size < 1048576
+      ? Math.ceil(file.size / 1024) + " KiB" : (file.size / 1048576).toFixed(1) + " MiB";
+    card.append(download, " · " + size);
+    node.replaceWith(card);
   }
 }
+
+// Late image dimensions must not push the newest message below the viewport.
+$("#chat").addEventListener("load", e => {
+  if (following && e.target.matches(".markdown img")) latest();
+}, true);
 
 function controls() {
   if (!current) return;
@@ -99,7 +165,7 @@ function connect(sidebarOnly = false) {
       // Preserve expanded tools and text selection in unchanged completed turns.
       const next = document.createElement("template");
       next.innerHTML = state.html;
-      prepareImages(next.content);
+      prepareFiles(next.content);
       const size = next.content.children.length;
       if (earlier) history.replaceChildren(next.content);
       else {
@@ -229,6 +295,15 @@ $("#chat").onkeydown = e => {
   }
 };
 $("#chat").onclick = e => {
+  if (e.target.dataset.remoteImage) {
+    const img = document.createElement("img");
+    img.alt = e.target.nextElementSibling.textContent;
+    img.referrerPolicy = "no-referrer";
+    img.src = e.target.dataset.remoteImage;
+    e.target.nextElementSibling.focus();
+    e.target.replaceWith(img);
+    return;
+  }
   switch (e.target.id) {
     case "back": history.back(); return;
     case "latest": latest(); $("#message").focus(); return;
