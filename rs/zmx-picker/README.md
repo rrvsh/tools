@@ -30,7 +30,7 @@ It shows:
 | `n` | Create a session on the selected host |
 | `r` | Rename the selected session |
 | `m` | Move a thread to another host |
-| `x` | Delete a thread after confirmation |
+| `x` | Stop a live session after confirmation |
 | `/` | Filter sessions |
 | `R` | Refresh immediately |
 | `Esc` | Return to the opening session |
@@ -61,18 +61,16 @@ to use the terminal directly.
 
 Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
 
-## Persistent threads
+## Live threads
 
-Interactive Fish checkpoints at prompts without jobs, excluding hidden sessions.
-Closing the top-level shell with `exit` or the default Ctrl-D clears its picker
-checkpoint, not Pi history. Leaving Pi returns to Fish. Detaching, losing the
-terminal or rebooting does not request closure.
-After reboot, **Enter** on a saved row chooses where to resume. Nothing autostarts.
-**x** stops a live thread and deletes its checkpoint, not Pi history. Killing ZMX
-elsewhere leaves the checkpoint. **R** refreshes; offline rows are read-only.
+The picker lists only running sessions. Closing a terminal detaches its client.
+Exiting the top-level shell, a crash or a reboot leaves no saved picker row.
+Exiting Pi returns to Fish. Pi's own conversation history is independent.
+Unreachable hosts have no cached sessions. **R** refreshes.
 
 **m** moves even attached threads. Install the picker, Fish hooks and Pi extension
-on both hosts and restart old shells and Pi processes. The source must be able to
+on both hosts and restart old shells and Pi processes. The move handshake rejects
+older helpers before interrupting work. The source must be able to
 SSH to the destination. Choose a trusted host: it receives the full Pi conversation,
 including tool results. Home-relative paths follow the new home; other directories
 must exist at the same path. Shells restore only title and directory. Files,
@@ -93,11 +91,12 @@ request interrupted compaction again and send a follow-up to check outcomes
 and resume safe work. This can cost model credits. Jobs aren't blindly replayed
 or guaranteed to restart. Check unconfirmed continuations before retrying.
 
-## Recovery
+## Unconfirmed moves
 
-The owner stores atomic records in `~/.local/state/zmx-threads/`. Syncthing mirrors
-only name, title, ID and checkpoint time to `~/Agents/zmx-threads/<host>/`; Pi
-transcripts sync separately. Neither is a lock. Picker actions serialize, but ZMX
+The helper uses a private per-user directory under `/tmp` for live move metadata
+and locks. Temporary files may outlive a session, but only a matching live
+session can use them. Old saved files and Syncthing mirrors are left untouched.
+Picker actions serialize, but ZMX
 can't atomically check and stop a session. Don't attach or move concurrently.
 
 **Pending** means a destination may have started without acknowledging. Let the
@@ -105,4 +104,4 @@ operation finish, inspect `zmx-thread list` and history on both hosts, then reco
 any extra copy. Only when the destination neither runs nor retains a copy, clear
 the source marker with `zmx-thread keep-source SESSION DESTINATION --destination-checked`.
 This stops neither process. If the owner is lost, recover the synced transcript
-manually; cached rows and failed SSH probes don't prove the original stopped.
+manually; failed SSH probes don't prove the original stopped.

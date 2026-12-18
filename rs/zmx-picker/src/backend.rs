@@ -20,15 +20,7 @@ pub enum AgentState {
     Waiting,
     Working,
     Idle,
-    Saved,
-    Offline,
     Pending,
-}
-
-impl AgentState {
-    pub fn unavailable(self) -> bool {
-        matches!(self, Self::Saved | Self::Offline | Self::Pending)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -41,7 +33,7 @@ pub struct Session {
     pub background: usize,
     pub subagents: usize,
     pub compacting: bool,
-    pub checkpoint: String,
+    pub move_token: String,
 }
 
 #[derive(Clone, Debug)]
@@ -168,7 +160,7 @@ impl Backend {
 
     pub fn manage(&self, session: &Session, action: &str, target: Option<&str>) -> Result<()> {
         let key = &session.key;
-        let mut args = vec![action, &key.name, &session.checkpoint];
+        let mut args = vec![action, &key.name, &session.move_token];
         args.extend(target);
         let command = self.command(key, "zmx-thread", &args);
         let output = output_with_timeout(command, Duration::from_secs(100))?
@@ -286,15 +278,6 @@ fn load_host(host: String, local: bool) -> HostSnapshot {
             .arg("sh -c 'if command -v zmx-thread >/dev/null; then zmx-thread list; else env ZMX_SESSION_PREFIX= zmx list; fi'")
             .output()
     };
-    let cached = || {
-        Command::new("zmx-thread")
-            .args(["list", &host])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| parse_sessions(&host, &String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default()
-    };
     match output {
         Ok(output) if output.status.success() => HostSnapshot {
             sessions: parse_sessions(&host, &String::from_utf8_lossy(&output.stdout)),
@@ -303,13 +286,13 @@ fn load_host(host: String, local: bool) -> HostSnapshot {
             state: HostState::Reachable,
         },
         Ok(output) => HostSnapshot {
-            sessions: cached(),
+            sessions: Vec::new(),
             name: host,
             local,
             state: HostState::Unreachable(concise_error(&output)),
         },
         Err(error) => HostSnapshot {
-            sessions: cached(),
+            sessions: Vec::new(),
             name: host,
             local,
             state: HostState::Unreachable(error.to_string()),
@@ -341,7 +324,11 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         .split('\t')
         .filter_map(|field| field.split_once('='))
         .collect::<HashMap<_, _>>();
-    if fields.get("picker") == Some(&"hidden") {
+    // Older peers can still advertise non-live recovery rows.
+    if fields.get("picker") == Some(&"hidden")
+        || (fields.contains_key("saved")
+            && (fields.get("saved") != Some(&"pending") || !fields.contains_key("pid")))
+    {
         return None;
     }
     let name = fields
@@ -392,12 +379,11 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         },
         title,
         clients,
-        checkpoint: fields.get("checkpoint").unwrap_or(&"").to_string(),
-        state: match fields.get("saved").copied() {
-            Some("saved") => AgentState::Saved,
-            Some("offline") => AgentState::Offline,
-            Some("pending") => AgentState::Pending,
-            _ => state,
+        move_token: fields.get("checkpoint").unwrap_or(&"").to_string(),
+        state: if fields.get("saved") == Some(&"pending") {
+            AgentState::Pending
+        } else {
+            state
         },
         active_jobs,
     })
@@ -408,7 +394,7 @@ fn state_rank(state: AgentState) -> u8 {
         AgentState::Waiting => 0,
         AgentState::Working => 1,
         AgentState::Idle => 2,
-        AgentState::Saved | AgentState::Offline | AgentState::Pending => 3,
+        AgentState::Pending => 3,
     }
 }
 
@@ -456,6 +442,16 @@ fn concise_error(output: &Output) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_legacy_recovery_rows() {
+        let rows = parse_sessions(
+            "test",
+            "name=old\tsaved=saved\nname=remote\tsaved=offline\nname=lost\tsaved=pending\nname=live\tpid=42",
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key.name, "live");
+    }
 
     #[test]
     fn parses_titles_clients_and_fresh_agent_state() {

@@ -47,13 +47,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
         ),
         Mode::Move => {
             let session = app.selected_session().expect("move selection");
-            let verb = if session.state == AgentState::Saved {
-                "Resume"
-            } else {
-                "Move"
-            };
             let area = centered(60, app.destinations.len() as u16 + 4, frame.area());
-            let title = format!(" {verb} {} on ", session.title);
+            let title = format!(" Move {} on ", session.title);
             let border = Block::bordered().title(title).border_style(ACCENT);
             frame.render_widget(Clear, area);
             frame.render_stateful_widget(
@@ -86,11 +81,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
             let name = app
                 .selected_session()
                 .map_or("this session", |session| &session.title);
-            draw_alert_modal(
-                frame,
-                "Delete thread",
-                &format!("Delete {name}?\n\nStops the session and removes its checkpoint."),
-            );
+            draw_alert_modal(frame, "Stop session", &format!("Stop {name}?"));
         }
         Mode::TargetLost => draw_alert_modal(
             frame,
@@ -163,8 +154,8 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
     let area = block.inner(columns[0]);
     frame.render_widget(block, columns[0]);
     let split = app.rows.partition_point(|row| {
-        if let Row::Session(session) = row {
-            return session.state != AgentState::Offline;
+        if matches!(row, Row::Session(_)) {
+            return true;
         }
         matches!(
             row,
@@ -259,7 +250,7 @@ fn render_row(row: &Row) -> ListItem<'static> {
         }
         Row::Session(session) => {
             let (marker, color) = session_marker(session.state, session.active_jobs);
-            let clients = if session.state.unavailable() {
+            let clients = if session.state == AgentState::Pending {
                 format!("  {}", crate::model::state_label(session.state))
             } else if session.clients > 0 {
                 format!("  {} attached", session.clients)
@@ -287,8 +278,6 @@ fn session_marker(state: AgentState, active_jobs: usize) -> (&'static str, Color
         AgentState::Waiting => ("!", WAITING),
         AgentState::Working => ("●", WORKING),
         AgentState::Idle => ("·", MUTED),
-        AgentState::Saved => ("○", ACCENT),
-        AgentState::Offline => ("○", MUTED),
         AgentState::Pending => ("!", DANGER),
     }
 }
