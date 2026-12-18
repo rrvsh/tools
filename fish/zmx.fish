@@ -826,7 +826,7 @@ end
   end
 end
 
-# A shell can only be suspended at a prompt without background jobs.
+# Only checkpoint shells at a prompt without background jobs.
 if set -q ZMX_SESSION; and command -sq zmx-thread
   function __zmx_busy --on-event fish_preexec
     env ZMX_SESSION_PREFIX= zmx set "$ZMX_SESSION" thread_shell=busy 2>/dev/null

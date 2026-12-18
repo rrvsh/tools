@@ -63,70 +63,43 @@ Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
 
 ## Persistent threads
 
-The picker attaches to live sessions as before. A saved thread has no running
-process. Enter on a saved row chooses a host and starts a new session there.
-After a reboot, saved rows appear automatically; programs don't start until
-you resume them.
+Interactive Fish checkpoints at prompts without jobs, excluding hidden sessions.
+After reboot, **Enter** on a saved row chooses where to resume. Nothing autostarts.
+**x** stops a live thread and deletes its checkpoint, not Pi history. Killing ZMX
+elsewhere leaves the checkpoint. **R** refreshes; offline rows are read-only.
 
-- **m** moves a thread even when clients are attached. All source clients
-  disconnect after verification. Choose a trusted host: it receives the
-  full Pi conversation, including tool results. The source must be able to SSH
-  to the destination. Install the picker, Fish hooks and Pi extension on both.
-  A shell must be at a prompt with no jobs. Only its directory and title are restored.
-  Files, environment, command history, jobs and scrollback are not transferred.
-- **x** removes the checkpoint and stops a live session. It does not erase Pi
-  history. Killing ZMX outside the picker leaves the last checkpoint available.
-- **R** refreshes. Offline rows are informational, not permission to start
-  another copy. A failed SSH probe is not proof that the original stopped.
+**m** moves even attached threads. Install the picker, Fish hooks and Pi extension
+on both hosts and restart old shells and Pi processes. The source must be able to
+SSH to the destination. Choose a trusted host: it receives the full Pi conversation,
+including tool results. Home-relative paths follow the new home; other directories
+must exist at the same path. Shells restore only title and directory. Files,
+environment, command history, jobs, drafts and scrollback stay behind.
 
-New interactive Fish sessions checkpoint at the prompt. Existing shells and Pi
-processes need the new hooks before the picker can manage them. Hidden sessions
-are excluded. Pi must have a saved JSONL in its standard sessions directory.
-A move uses a private snapshot and starts Pi with `--fork` on a native PTY.
-The helper checks the new active file, original entries and waiting state before
-stopping the source. Paths under home are relative to the destination home;
-other paths must exist at the same location. A stale Pi heartbeat (over 30s)
-or changed process blocks the move.
+Idle moves make no model request. For active turns, jobs, subagents or compaction,
+confirm interruption or press Escape. An open prompt alone doesn't block moving.
+Before interruption the source checks the helper, name and directory. A private
+socket captures tool and task references, requests cancellation of background
+jobs and session-owned async runs, and aborts the turn. Failure can leave Pi
+**open but interrupted**. External effects aren't undone.
 
-## Moving active Pi work
+Pi needs a JSONL in its standard sessions directory. A changed process or heartbeat
+older than 30 seconds blocks transfer. The helper runs `pi --fork` on a native PTY
+from a private snapshot and verifies the new file, original entries and waiting
+state before disconnecting all source clients. Only after source exit does it
+request interrupted compaction again and send a follow-up to check outcomes
+and resume safe work. This can cost model credits. Jobs aren't blindly replayed
+or guaranteed to restart. Check unconfirmed continuations before retrying.
 
-An idle move sends no model request. For a running turn, background tasks,
-subagents or compaction, confirm the interruption after selecting the host.
-Escape cancels. An open prompt is not a separate blocker. Unsaved editor
-input is not transferred.
+## Recovery
 
-Before interrupting work, the source checks the destination helper, name and
-directory. It then contacts Pi over a private local socket to capture tool
-and task references, ask the registry to stop local jobs, stop session-owned
-async runs and abort the turn. A later failure can leave the source **open
-but interrupted**. An interruption does not undo external side effects.
+The owner stores atomic records in `~/.local/state/zmx-threads/`. Syncthing mirrors
+only name, title, ID and checkpoint time to `~/Agents/zmx-threads/<host>/`; Pi
+transcripts sync separately. Neither is a lock. Picker actions serialize, but ZMX
+can't atomically check and stop a session. Don't attach or move concurrently.
 
-Once the source has closed, the destination requests a new compaction if one
-was interrupted. A follow-up asks Pi to check outcomes and restart unfinished
-work only where safe. This can use model credits. It does not blindly replay
-commands or guarantee that every job will restart. If the follow-up is
-unconfirmed, inspect the destination before continuing manually.
-
-## Ownership and recovery
-
-The owner keeps an atomic JSON record per name in
-`~/.local/state/zmx-threads/`. Only name, title, ID and checkpoint time are
-mirrored to `~/Agents/zmx-threads/<host>/` through existing Syncthing.
-Pi transcripts use the existing Pi sessions sync separately. Neither synced copy
-is a distributed lock. Don't attach or run another handoff during a move.
-The helper serializes picker actions, but ZMX does not offer atomic
-compare-and-kill against an independent attach.
-
-If a move is **pending**, check `zmx-thread list` and the session history on
-both hosts. A timeout can mean the destination started without a reply. Stop
-and reconcile any extra copy first. Only after confirming the destination is
-not running or retaining another copy, on the source run:
-
-```sh
-zmx-thread keep-source SESSION DESTINATION --destination-checked
-```
-
-This clears the pending marker; it never stops either process. Do not retry
-while the original operation is still running. If the owner is permanently
-lost, recover the synced transcript manually rather than treating the cached
-row as authoritative.
+**Pending** means a destination may have started without acknowledging. Let the
+operation finish, inspect `zmx-thread list` and history on both hosts, then reconcile
+any extra copy. Only when the destination neither runs nor retains a copy, clear
+the source marker with `zmx-thread keep-source SESSION DESTINATION --destination-checked`.
+This stops neither process. If the owner is lost, recover the synced transcript
+manually; cached rows and failed SSH probes don't prove the original stopped.

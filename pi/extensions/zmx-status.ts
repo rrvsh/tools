@@ -309,12 +309,10 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       } catch {
         // A missing control endpoint must not prevent local use or idle checkpoints.
       }
-      await enqueue(async () => {
-        await new Promise<void>((resolve) => {
-          execFile("zmx-thread", ["track", ctx.sessionManager.getSessionFile() ?? "", String(pid)],
-            zmxOptions(), () => resolve());
-        });
-      });
+      await enqueue(() => new Promise<void>(resolve => {
+        const args = ["track", ctx.sessionManager.getSessionFile() ?? "", String(pid)];
+        execFile("zmx-thread", args, zmxOptions(), () => resolve());
+      }));
     });
     pi.on("session_before_compact", () => {
       compacting = true;

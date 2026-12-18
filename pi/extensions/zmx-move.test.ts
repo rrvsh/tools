@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
+import { json } from "node:stream/consumers";
 import { join } from "node:path";
 import test from "node:test";
 import { listenForMove } from "./zmx-move.ts";
@@ -40,14 +41,11 @@ function fixture(t: import("node:test").TestContext) {
     else process.env.HOME = old;
     rmSync(home, { recursive: true, force: true });
   });
-  const call = (action: string, extra = {}) => new Promise<any>((resolve, reject) => {
+  const call = (action: string, extra = {}): Promise<any> => {
     const socket = connect(join(home, ".local/state/zmx-threads/control", process.pid + ".sock"));
-    socket.on("error", reject);
-    socket.on("connect", () => socket.write(JSON.stringify({action, file, ...extra}) + "\n"));
-    let data = "";
-    socket.on("data", chunk => { data += chunk; });
-    socket.on("end", () => resolve(JSON.parse(data)));
-  });
+    socket.write(JSON.stringify({ action, file, ...extra }) + "\n");
+    return json(socket);
+  };
   return { call, events, messages, state, tools, compact: () => compact };
 }
 
