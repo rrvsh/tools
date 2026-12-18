@@ -243,7 +243,9 @@ def launch(item, data):
     # Use an actual terminal: redirected stdin breaks interactive Pi on macOS.
     # attach only runs the command on creation, never in a colliding shell.
     with tempfile.TemporaryDirectory() as directory:
-        args = ["zmx", "attach", "--labels", "thread_id=" + item["id"], name, "fish", "-il"]
+        # This bootstrap PTY drains output but cannot answer Fish's device queries.
+        args = ["zmx", "attach", "--labels", "thread_id=" + item["id"], name]
+        args.extend(["fish", "-il", "--features=no-query-term"])
         if data:
             snapshot = Path(directory) / "session.jsonl"
             snapshot.write_bytes(data)
@@ -291,7 +293,10 @@ def main(action, *args):
         return listing(*args)
     if action == "track":
         return checkpoint(os.environ["ZMX_SESSION"], *args)
-    if action in ("probe", "receive", "continue"):
+    if action == "close":
+        (shell,) = args
+        name = os.environ["ZMX_SESSION"]
+    elif action in ("probe", "receive", "continue"):
         item = json.loads(sys.stdin.buffer.readline())
         require(item.pop("target") == HOST, "Wrong destination")
         name = item["name"]
@@ -322,6 +327,12 @@ def main(action, *args):
             return print(json.dumps({k: fresh[k] for k in FORK}))
         require(path.exists(), "Checkpoint missing; refresh")
         item = json.loads(path.read_bytes())
+        if action == "close":
+            row = rows().get(name)
+            # ZMX reports the root child PID. Nested shells inherit ZMX_SESSION too.
+            if matches(item, row) and row["pid"] == shell and not item.get("pending") and not row.get("pi_pid"):
+                forget(path)
+            return
         if action == "keep-source":
             require(
                 item.get("pending") == token and targets == ["--destination-checked"],

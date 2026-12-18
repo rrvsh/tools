@@ -828,10 +828,24 @@ end
 
 # Only checkpoint shells at a prompt without background jobs.
 if set -q ZMX_SESSION; and command -sq zmx-thread
+  # fish_exit also fires on HUP and TERM. Only close a thread after an intentional exit.
+  if status is-interactive; and not bind --user ctrl-d &>/dev/null; and test "$(bind --preset ctrl-d 2>/dev/null)" = 'bind --preset ctrl-d exit'
+    bind ctrl-d 'set -g __zmx_exiting 1; commandline -f exit'
+  end
+  function __zmx_close --on-event fish_exit
+    if set -q __zmx_exiting
+      zmx-thread close "$fish_pid" 2>/dev/null
+    end
+  end
   function __zmx_busy --on-event fish_preexec
+    set -e __zmx_exiting
+    if string match -rq '^\s*(builtin\s+)?exit(\s+[+-]?\d+)?\s*;?\s*(#.*)?$' -- "$argv[1]"
+      set -g __zmx_exiting 1
+    end
     env ZMX_SESSION_PREFIX= zmx set "$ZMX_SESSION" thread_shell=busy 2>/dev/null
   end
   function __zmx_checkpoint --on-event fish_prompt
+    set -e __zmx_exiting
     if not jobs -q
       zmx-thread track 2>/dev/null
     end

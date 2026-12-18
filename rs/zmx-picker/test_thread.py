@@ -55,6 +55,40 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(thread.title_of(item, self.row | {"title": "study_thread_shell_ready"}), title)
         self.assertEqual(thread.title_of(item, self.row | {"title": "external"}), "external")
 
+    @patch.dict(thread.os.environ, ZMX_SESSION="demo")
+    def test_close_only_own_root_shell(self):
+        hint = thread.CACHE / thread.HOST / self.path.name
+        thread.main("close", "99")  # nested Fish
+        self.assertTrue(self.path.exists())
+        for change in ({"created": "101"}, {"thread_id": "other"}, {"pi_pid": "7"}):
+            self.rows.return_value = {"demo": self.row | change}
+            thread.main("close", "42")
+        self.rows.return_value = {"demo": self.row}
+        thread.save(self.item | {"pending": "peer"})
+        thread.main("close", "42")
+        self.assertTrue(self.path.exists())
+        self.assertTrue(hint.exists())
+        thread.save(self.item)
+        thread.main("close", "42")
+        self.assertFalse(self.path.exists())
+        self.assertFalse(hint.exists())
+        self.zmx.assert_not_called()
+
+    @patch("thread.pty.fork", return_value=(0, 1))
+    @patch("thread.os.chdir")
+    @patch("thread.os._exit", side_effect=SystemExit)
+    @patch("thread.os.execvp")
+    def test_bootstrap_disables_unanswered_fish_queries(self, execute, *_):
+        self.rows.return_value = {}
+        with patch.dict(thread.os.environ):
+            for data in (b"", b"transcript"):
+                with self.assertRaises(SystemExit):
+                    thread.launch(self.item, data)
+                args = execute.call_args.args[1]
+                shell = args.index("fish")
+                self.assertEqual(args[shell + 1 : shell + 3], ["-il", "--features=no-query-term"])
+                self.assertEqual("-C" in args, bool(data))
+
     def test_delete_saved(self):
         self.rows.return_value = {}
         thread.main("delete", "demo", "id:saved")

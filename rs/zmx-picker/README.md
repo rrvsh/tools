@@ -64,6 +64,9 @@ Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
 ## Persistent threads
 
 Interactive Fish checkpoints at prompts without jobs, excluding hidden sessions.
+Closing the top-level shell with `exit` or the default Ctrl-D clears its picker
+checkpoint, not Pi history. Leaving Pi returns to Fish. Detaching, losing the
+terminal or rebooting does not request closure.
 After reboot, **Enter** on a saved row chooses where to resume. Nothing autostarts.
 **x** stops a live thread and deletes its checkpoint, not Pi history. Killing ZMX
 elsewhere leaves the checkpoint. **R** refreshes; offline rows are read-only.
