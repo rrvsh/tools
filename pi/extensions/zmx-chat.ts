@@ -1,0 +1,206 @@
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, rmSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+type Turn = {
+  label: string; text: string; id?: string; start?: number; end?: number;
+  tool?: boolean; pending?: boolean; failed?: boolean;
+};
+type Block = { type: string; text?: string; name?: string };
+type Content = string | readonly Block[];
+const limit = 16000;
+
+// A lone surrogate survives JSON.stringify but cannot be decoded by serde_json.
+function bounded(text: string, max: number) {
+  const end = text.length > max && /[\uD800-\uDBFF]/.test(text[max - 1]) ? max - 1 : max;
+  return text.slice(0, end).toWellFormed();
+}
+
+function display(content: Content) {
+  const text = typeof content === "string" ? content : content.map(block => {
+    switch (block.type) {
+      case "text": return block.text;
+      case "image": return "[image]";
+      case "toolCall": return "";
+      case "thinking": case "redactedThinking": return "";
+      default: return "[unsupported content]";
+    }
+  }).filter(Boolean).join("\n");
+  return bounded(text, limit) + (text.length > limit ? "\n[truncated]" : "");
+}
+
+// Project UI content only. Never forward event objects, arguments, details or private blocks.
+export function conversation(ctx: ExtensionContext, count: number) {
+  const turns: Turn[] = [];
+  const entries = ctx.sessionManager.getBranch();
+  // Walking backwards encounters the result before its call. Keep one disclosure per ID.
+  const results = new Map<string, Turn>();
+  let budget = 350000;
+  let i = entries.length;
+  while (i && turns.length < count && budget > 0) {
+    const e = entries[--i];
+    const at = Date.parse(e.timestamp) || undefined;
+    let turn: Turn | undefined;
+    if (e.type === "message") {
+      const m = e.message;
+      if (m.role === "user" || m.role === "assistant") {
+        const text = display(m.content);
+        if (m.role === "user" && /^(<pi_subagents_|<task-notification>|\[context-breadcrumbs\]|The conversation history before this point was compacted)/.test(text.trim())) continue;
+        if (m.role === "assistant" && Array.isArray(m.content)) {
+          for (const block of [...m.content].reverse()) {
+            if (block.type !== "toolCall") continue;
+            const result = results.get(block.id);
+            if (result) {
+              result.start = at;
+              results.delete(block.id);
+            } else if (turns.length < count) {
+              turns.push({ id: block.id, label: "> " + bounded(block.name, 100), text: "",
+                tool: true, start: at, pending: true });
+            }
+          }
+          if (turns.length >= count && text) { i++; break; }
+        }
+        turn = { label: m.role === "user" ? "You" : "Pi", text };
+      } else if (m.role === "toolResult") {
+        turn = { id: m.toolCallId, label: "> " + bounded(m.toolName, 100),
+          text: display(m.content) || "[no output]", tool: true, failed: m.isError };
+        results.set(m.toolCallId, turn);
+      } else if (m.role === "bashExecution") {
+        turn = { label: "> bash", text: display(m.output) };
+      }
+    } else if (e.type === "custom_message" && e.display) {
+      turn = { label: "> " + bounded(e.customType, 100), text: display(e.content) };
+    } else if (e.type === "compaction" || e.type === "branch_summary") {
+      turn = { label: "Session", text: e.type === "compaction" ? "Compacted" : "Branch summary" };
+    }
+    if (turn?.text) {
+      budget -= turn.text.length;
+      turn.id ??= e.id;
+      turn.start ??= at;
+      turn.end = at;
+      turns.push(turn);
+    }
+  }
+  return { messages: turns.reverse(), more: i > 0 && budget > 0 && count < 256 };
+}
+
+export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
+  let close: (() => void) | undefined;
+  let update: ((liveOnly: boolean) => void) | undefined;
+  let live = "";
+  let pending = false;
+  pi.on("message_update", e => {
+    if (!update || e.message.role !== "assistant") return;
+    live = display(e.message.content);
+    update(true);
+  });
+  for (const event of ["message_end", "agent_start", "agent_settled", "session_tree", "session_compact",
+    "session_compact_failed", "ui_prompt_end", "ui_prompt_start", "session_before_compact"] as const) {
+    pi.on(event, () => {
+      if (event === "agent_start" || event === "agent_settled") pending = false;
+      if (event === "message_end" || event === "session_tree" || event === "agent_settled") live = "";
+      update?.(false);
+    });
+  }
+
+  return {
+    stop() { close?.(); close = update = undefined; live = ""; pending = false; },
+    start(ctx: ExtensionContext, name: string) {
+      if (ctx.mode !== "tui" || !ctx.hasUI || process.env.PI_WEB_DISABLE === "1") return;
+      const dir = join(homedir(), ".local/state/zmx-threads/chat");
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const info = lstatSync(dir);
+      if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077))
+        throw Error("Unsafe chat directory");
+      const path = join(dir, process.pid + ".sock");
+      rmSync(path, { force: true });
+      const runtime = randomUUID();
+      const session = ctx.sessionManager.getSessionId();
+      const sent = new Map<string, string>();
+      const clients = new Set<Socket>();
+      const viewers = new Map<Socket, number>();
+      let active = true;
+      let timer: NodeJS.Timeout | undefined;
+      let full = false;
+      let revision = 0;
+      const valid = () => active && ctx.sessionManager.getSessionId() === session;
+      const busy = () => blocked() || pending || !ctx.isIdle() || ctx.hasPendingMessages();
+      const snapshot = (count: number) => ({ ...conversation(ctx, count), busy: busy(), live, revision });
+
+      // Don't await a browser or make a slow reader part of the model's critical path.
+      update = liveOnly => {
+        if (!viewers.size) return;
+        full ||= !liveOnly;
+        if (timer) return;
+        timer = setTimeout(() => {
+          timer = undefined;
+          if (!valid()) return;
+          revision++;
+          const frames = new Map<number, string>();
+          for (const [client, count] of viewers) {
+            try {
+              if (client.writableLength > 4_000_000) { client.destroy(); continue; }
+              if (!frames.has(count)) frames.set(count, JSON.stringify(full ? snapshot(count) : { live, revision }) + "\n");
+              client.write(frames.get(count)!);
+            } catch { client.destroy(); }
+          }
+          full = false;
+        }, 80);
+        timer.unref();
+      };
+
+      const server = createServer(socket => {
+        clients.add(socket);
+        socket.once("close", () => { clients.delete(socket); viewers.delete(socket); });
+        socket.on("error", () => socket.destroy());
+        socket.setTimeout(4000, () => socket.destroy());
+        let data = "";
+        socket.setEncoding("utf8");
+        socket.on("data", chunk => {
+          data += chunk;
+          if (data.length > 65536) return socket.destroy();
+          if (!data.includes("\n")) return;
+          socket.removeAllListeners("data");
+          const reply = (result: object) => socket.end(JSON.stringify(result) + "\n");
+          try {
+            const req = JSON.parse(data);
+            if (!valid()) return socket.destroy();
+            if (req.op === "identify") return reply({ name, runtime });
+            if (req.runtime !== runtime) return socket.destroy();
+            if (req.op === "watch") {
+              const count = req.count;
+              if (!Number.isInteger(count) || count < 1 || count > 256) return socket.destroy();
+              socket.setTimeout(0);
+              viewers.set(socket, count);
+              socket.write(JSON.stringify(snapshot(count)) + "\n");
+              return;
+            }
+            const { key, text } = req;
+            if (req.op !== "send" || typeof key !== "string" || !/^[a-f0-9]{32}$/.test(key) ||
+                typeof text !== "string" || !text.trim() || text.length > 8000) return socket.destroy();
+            if (sent.has(key)) return reply({ accepted: sent.get(key) === text });
+            if (busy()) return reply({ accepted: false });
+            pending = true;
+            try { pi.sendUserMessage(text, { expandPromptTemplates: false }); }
+            catch { pending = false; return reply({ accepted: false }); }
+            sent.set(key, text);
+            if (sent.size > 128) sent.delete(sent.keys().next().value!);
+            update?.(false);
+            return reply({ accepted: true });
+          } catch { socket.destroy(); }
+        });
+      });
+      server.on("error", () => server.close());
+      server.listen(path).unref();
+      close = () => {
+        active = false;
+        clearTimeout(timer);
+        for (const client of clients) client.destroy();
+        server.close();
+      };
+    },
+  };
+}

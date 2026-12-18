@@ -506,14 +506,7 @@ impl App {
     }
 }
 
-pub fn state_label(state: AgentState) -> &'static str {
-    match state {
-        AgentState::Waiting => "waiting",
-        AgentState::Working => "working",
-        AgentState::Idle => "idle",
-        AgentState::Pending => "pending",
-    }
-}
+pub use crate::backend::state_label;
 
 #[cfg(test)]
 mod tests {
@@ -534,6 +527,8 @@ mod tests {
             subagents: 0,
             compacting: false,
             move_token: String::new(),
+            pi_pid: None,
+            chat: None,
         }
     }
 

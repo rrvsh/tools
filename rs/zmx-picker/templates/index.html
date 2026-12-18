@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyCacheSize":0}'>
+<title>{{ name }} / Pi</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/htmx.js"></script>
+<script defer src="/app.js"></script>
+</head>
+<body hx-history="false">
+<main>
+  <aside aria-label="Session picker">
+    <header>
+      <h1><span>Pi</span> Sessions</h1>
+      <span class="host">{{ name }}</span>
+    </header>
+    <label class="filter" for="filter">
+      Filter
+      <input type="search" id="filter" aria-label="Filter sessions" placeholder="Title, host, state" autocomplete="off" spellcheck="false">
+    </label>
+    <a class="skip" href="#message" hidden>Skip to message</a>
+    <div id="picker-notice" role="status"></div>
+    <nav aria-label="Pi sessions" hx-target="#chat" hx-sync="this:replace">{{ sidebar|safe }}</nav>
+    <div class="keys"><span>↑↓ Move</span><span>Enter Open</span><span>Esc Filter</span></div>
+  </aside>
+  <section id="chat" aria-label="Conversation"></section>
+  <div id="empty">
+    <h2>Open a Pi session</h2>
+    <p>Choose a live session or filter by title, host or state.</p>
+    <button>Filter sessions</button>
+  </div>
+</main>
+</body>
+</html>

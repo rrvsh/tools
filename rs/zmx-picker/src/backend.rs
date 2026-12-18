@@ -8,14 +8,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug, Eq, Hash)]
 pub struct SessionKey {
     pub host: String,
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Copy, Debug, Eq)]
 pub enum AgentState {
     Waiting,
     Working,
@@ -23,7 +24,35 @@ pub enum AgentState {
     Pending,
 }
 
-#[derive(Clone, Debug)]
+impl Session {
+    pub fn label(&self) -> &'static str {
+        state_label(self.state)
+    }
+    pub fn marker(&self) -> &'static str {
+        self.state.marker(self.active_jobs)
+    }
+}
+
+impl HostSnapshot {
+    pub fn live_count(&self) -> usize {
+        self.sessions.iter().filter(|s| s.chat.is_some()).count()
+    }
+}
+
+impl AgentState {
+    pub fn marker(self, jobs: usize) -> &'static str {
+        if jobs > 0 {
+            return "◆";
+        }
+        match self {
+            Self::Waiting | Self::Pending => "!",
+            Self::Working => "●",
+            Self::Idle => "·",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub struct Session {
     pub key: SessionKey,
     pub title: String,
@@ -34,16 +63,18 @@ pub struct Session {
     pub subagents: usize,
     pub compacting: bool,
     pub move_token: String,
+    pub pi_pid: Option<u32>,
+    pub chat: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub enum HostState {
     Connecting,
     Reachable,
     Unreachable(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub struct HostSnapshot {
     pub name: String,
     pub local: bool,
@@ -105,7 +136,9 @@ impl Backend {
             let host = host.clone();
             let tx = tx.clone();
             thread::spawn(move || {
-                let _ = tx.send(load_host(host, local));
+                let snapshot = crate::registry_snapshot(&host, local)
+                    .unwrap_or_else(|| load_host(host, local));
+                let _ = tx.send(snapshot);
             });
         }
         rx
@@ -265,19 +298,23 @@ fn join_pipe(reader: JoinHandle<io::Result<Vec<u8>>>, stream: &'static str) -> R
         .with_context(|| format!("could not read child {stream}"))
 }
 
-fn load_host(host: String, local: bool) -> HostSnapshot {
-    let output = if local {
+pub fn load_host(host: String, local: bool) -> HostSnapshot {
+    let run = |command: Command| {
+        output_with_timeout(command, Duration::from_secs(6))
+            .and_then(|out| out.context("discovery timed out"))
+    };
+    let mut command = if local {
         Command::new("zmx-thread")
-            .arg("list")
-            .stderr(Stdio::piped())
-            .output()
     } else {
         Command::new("ssh")
-            .args(ssh_options(false))
-            .arg(&host)
-            .arg("sh -c 'if command -v zmx-thread >/dev/null; then zmx-thread list; else env ZMX_SESSION_PREFIX= zmx list; fi'")
-            .output()
     };
+    if local {
+        command.arg("list");
+    } else {
+        command.args(ssh_options(false)).arg(&host)
+            .arg("sh -c 'if command -v zmx-thread >/dev/null; then zmx-thread list; else env ZMX_SESSION_PREFIX= zmx list; fi'");
+    }
+    let output = run(command);
     match output {
         Ok(output) if output.status.success() => HostSnapshot {
             sessions: parse_sessions(&host, &String::from_utf8_lossy(&output.stdout)),
@@ -379,6 +416,15 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         },
         title,
         clients,
+        pi_pid: fields
+            .get("pi_pid")
+            .and_then(|s| s.parse().ok())
+            .filter(|pid| {
+                *pid > 0
+                    && heartbeat.is_some_and(|t| t <= now + 5)
+                    && matches!(state, AgentState::Working | AgentState::Waiting)
+            }),
+        chat: None,
         move_token: fields.get("checkpoint").unwrap_or(&"").to_string(),
         state: if fields.get("saved") == Some(&"pending") {
             AgentState::Pending
@@ -387,6 +433,15 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
         },
         active_jobs,
     })
+}
+
+pub fn state_label(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Waiting => "waiting",
+        AgentState::Working => "working",
+        AgentState::Idle => "idle",
+        AgentState::Pending => "pending",
+    }
 }
 
 fn state_rank(state: AgentState) -> u8 {
@@ -398,7 +453,7 @@ fn state_rank(state: AgentState) -> u8 {
     }
 }
 
-fn ssh_options(tty: bool) -> Vec<&'static str> {
+pub fn ssh_options(tty: bool) -> Vec<&'static str> {
     let mut options = vec![
         "-o",
         "BatchMode=yes",
@@ -466,6 +521,21 @@ mod tests {
         assert_eq!(session.clients, 2);
         assert_eq!(session.state, AgentState::Waiting);
         assert_eq!(session.active_jobs, 2);
+    }
+
+    #[test]
+    fn only_live_pi_processes_are_bridge_candidates() {
+        for (pid, heartbeat, expected) in [
+            ("20", 100, Some(20)),
+            ("0", 100, None),
+            ("bad", 100, None),
+            ("20", 89, None),
+            ("20", 126, None),
+        ] {
+            let line =
+                format!("name=test\tpi_state=waiting\tpi_pid={pid}\tpi_heartbeat={heartbeat}");
+            assert_eq!(parse_session("test", &line, 120).unwrap().pi_pid, expected);
+        }
     }
 
     #[test]

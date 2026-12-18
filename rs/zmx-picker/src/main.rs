@@ -1,4 +1,4 @@
-mod backend;
+use zmx_picker::backend;
 mod model;
 mod ui;
 
