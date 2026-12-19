@@ -4,6 +4,13 @@
 audit:
   /Library/Developer/CommandLineTools/usr/bin/python3 scripts/audit-darwin.py
 
+# Sample macOS Secure Input. Exit 0 for stable state, 1 if changed or unavailable.
+secure-input:
+  /Library/Developer/CommandLineTools/usr/bin/python3 -B scripts/secure-input.py
+
+test-secure-input:
+  /Library/Developer/CommandLineTools/usr/bin/python3 -B scripts/secure-input.test.py
+
 watch-site:
   bacon run -- --manifest-path rs/Cargo.toml --package site
 
