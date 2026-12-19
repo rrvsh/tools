@@ -104,7 +104,12 @@ impl Backend {
         if !output.status.success() {
             bail!("hostname -s failed");
         }
-        let local_host = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Ok(Self::with_local_host(
+            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        ))
+    }
+
+    pub(crate) fn with_local_host(local_host: String) -> Self {
         let configured =
             std::env::var("ZMX_PICKER_HOSTS").unwrap_or_else(|_| "alpha,kikir,nemesis".to_owned());
         let mut hosts = vec![local_host.clone()];
@@ -117,7 +122,11 @@ impl Backend {
                 hosts.push(host.to_owned());
             }
         }
-        Ok(Self { local_host, hosts })
+        Self { local_host, hosts }
+    }
+
+    pub(crate) fn has_host(&self, host: &str) -> bool {
+        self.hosts.iter().any(|known| known == host)
     }
 
     pub fn local_host(&self) -> &str {
@@ -361,13 +370,23 @@ fn parse_sessions(host: &str, output: &str) -> Vec<Session> {
 }
 
 fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
-    let fields = line
-        .trim()
+    let fields = session_fields(line).flatten().collect();
+    session_from_fields(host, &fields, now)
+}
+
+pub(crate) fn session_fields(line: &str) -> impl Iterator<Item = Option<(&str, &str)>> {
+    line.trim()
         .trim_start_matches('→')
         .trim()
         .split('\t')
-        .filter_map(|field| field.split_once('='))
-        .collect::<HashMap<_, _>>();
+        .map(|field| field.split_once('='))
+}
+
+pub(crate) fn session_from_fields(
+    host: &str,
+    fields: &HashMap<&str, &str>,
+    now: u64,
+) -> Option<Session> {
     // Older peers can still advertise non-live recovery rows.
     if fields.get("picker") == Some(&"hidden")
         || (fields.contains_key("saved")
