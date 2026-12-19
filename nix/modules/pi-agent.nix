@@ -24,6 +24,8 @@ let
         cfg.modules.homeManager.pi-agent
         {
           home.file = {
+            ".pi/agent/skills/musicgrabber/SKILL.md".source =
+              projectRoot + "/agents/skills/musicgrabber/SKILL.md";
             ".pi/agent/skills/pr-babysit/SKILL.md".source = projectRoot + "/agents/skills/pr-babysit/SKILL.md";
             ".pi/agent/skills/zmx/SKILL.md".source = projectRoot + "/agents/skills/zmx/SKILL.md";
             ".pi/agent/skills/zmx/scripts/kill-current.sh".source =
