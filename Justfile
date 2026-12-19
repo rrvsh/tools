@@ -67,6 +67,13 @@ verify-system host revision:
 test-verify-system:
   bash scripts/verify-system.test.sh
 
+# Inspect bounded local Linux journal windows without elevating privileges.
+previous-boot:
+  @python3 -B scripts/previous-boot.py
+
+test-previous-boot:
+  python3 -B scripts/previous-boot.test.py
+
 # checks
 
 nice: format lint
