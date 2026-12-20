@@ -93,6 +93,28 @@ class ThreadTests(unittest.TestCase):
                 self.assertEqual(args[shell + 1 : shell + 3], ["-il", "--features=no-query-term"])
                 self.assertEqual("-C" in args, bool(data))
 
+    @patch("thread.pty.fork", return_value=(0, 1))
+    @patch("thread.os.chdir")
+    @patch("thread.os._exit", side_effect=SystemExit)
+    @patch("thread.os.execvp", side_effect=OSError)
+    def test_picker_scope_failure_never_retries_unprotected(self, execute, *_):
+        self.rows.return_value = {}
+        name = "demo $HOME"
+        attach = ["zmx", "attach", "--labels", "thread_id=" + self.item["id"], name,
+                  "fish", "-il", "--features=no-query-term"]
+        runner = "/bin/systemd-run"
+        scope = [runner, "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--"]
+        for prefix in (scope, []):
+            with self.subTest(prefix=prefix), patch.dict(thread.os.environ, clear=True):
+                if prefix:
+                    thread.os.environ["ZMX_PICKER_SYSTEMD_RUN"] = runner
+                execute.reset_mock()
+                with self.assertRaises(SystemExit):
+                    thread.launch(dict(self.item, name=name), None)
+                args = prefix + attach
+                execute.assert_called_once_with(args[0], args)
+                self.assertNotIn("ZMX_PICKER_SYSTEMD_RUN", thread.os.environ)
+
     def test_recheck_before_kill(self):
         for changed in [{"pid": "43"}, {"clients": "1"}, {"thread_shell": "busy"}]:
             self.rows.side_effect = [{"demo": self.row}, {"demo": self.row | changed}]
