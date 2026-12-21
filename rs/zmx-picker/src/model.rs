@@ -1,6 +1,8 @@
 use std::{sync::mpsc::Sender, thread};
 
-use crate::backend::{AgentState, Backend, HostSnapshot, HostState, Session, SessionKey};
+use crate::backend::{
+    AgentState, Backend, CreationError, HostSnapshot, HostState, Session, SessionKey, SessionPlan,
+};
 
 #[derive(Clone, Debug)]
 pub enum Row {
@@ -42,7 +44,7 @@ pub enum Mode {
 
 #[derive(Clone, Debug)]
 pub enum Outcome {
-    Open { key: SessionKey, launch_pi: bool },
+    Open(SessionPlan),
     Rename { key: SessionKey, title: String },
     Kill(SessionKey),
     Manage(&'static str, Option<String>),
@@ -231,26 +233,19 @@ impl App {
     }
 
     pub fn submit_new(&mut self, launch_pi: bool) -> Option<Outcome> {
-        let name = self.input.trim();
-        if name.is_empty() {
-            self.status = "Session name cannot be empty.".to_owned();
-            return None;
-        }
-        let host = self.selected_host();
-        if self
-            .sessions()
-            .any(|s| s.key.host == host && s.key.name == name && s.state == AgentState::Pending)
-        {
-            self.status = "Move unconfirmed. Inspect both hosts first.".into();
-            return None;
-        }
-        Some(Outcome::Open {
-            key: SessionKey {
-                host,
-                name: name.to_owned(),
-            },
+        match SessionPlan::new(
+            &self.selected_host(),
+            &self.input,
             launch_pi,
-        })
+            self.sessions(),
+            None,
+        ) {
+            Ok(plan) => Some(Outcome::Open(plan)),
+            Err(CreationError::Invalid(message) | CreationError::Conflict(message)) => {
+                self.status = message.into();
+                None
+            }
+        }
     }
 
     pub fn submit(&mut self) -> Option<Outcome> {
@@ -295,10 +290,7 @@ impl App {
                     None
                 }
                 RowKey::Session(_) if self.selected_session()?.state == AgentState::Pending => None,
-                RowKey::Session(key) => Some(Outcome::Open {
-                    key,
-                    launch_pi: false,
-                }),
+                RowKey::Session(key) => Some(Outcome::Open(SessionPlan::attach(key))),
             },
         }
     }
@@ -321,10 +313,7 @@ impl App {
                 self.sessions()
                     .any(|s| &s.key == key && s.state != AgentState::Pending)
             })
-            .map_or(Outcome::Quit, |key| Outcome::Open {
-                key,
-                launch_pi: false,
-            })
+            .map_or(Outcome::Quit, |key| Outcome::Open(SessionPlan::attach(key)))
     }
 
     pub fn request_preview(
@@ -527,6 +516,7 @@ mod tests {
             subagents: 0,
             compacting: false,
             move_token: String::new(),
+            pi_creation: None,
             pi_pid: None,
             chat: None,
         }
@@ -549,13 +539,37 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_p_rejects_existing_and_pending_rows_but_enter_can_still_attach() {
+        let mut app = app();
+        app.begin_new();
+        app.input = " one ".into();
+        assert!(app.submit_new(true).is_none());
+        assert!(app.status.contains("taken"));
+        assert!(matches!(
+            app.submit(),
+            Some(Outcome::Open(SessionPlan {
+                launch_pi: false,
+                ..
+            }))
+        ));
+        app.snapshots[0].sessions[0].state = AgentState::Pending;
+        assert!(app.submit_new(true).is_none());
+        assert!(app.status.contains("Move unconfirmed"));
+        app.snapshots.push(other_host());
+        app.input = "new".into();
+        assert!(
+            matches!(app.submit_new(true), Some(Outcome::Open(plan)) if plan.key.host == "kikir" && plan.launch_pi)
+        );
+    }
+
+    #[test]
     fn only_move_to_another_live_host() {
         let mut app = app();
         app.snapshots[0].sessions[0].move_token = "live".into();
         app.refresh_rows(false);
         app.begin_move();
         assert_eq!(app.mode, Mode::Normal);
-        assert!(matches!(app.submit(), Some(Outcome::Open { .. })));
+        assert!(matches!(app.submit(), Some(Outcome::Open(_))));
         app.snapshots[0].sessions[0].state = AgentState::Pending;
         app.refresh_rows(false);
         assert!(app.submit().is_none());
@@ -699,7 +713,7 @@ mod tests {
         app.insert('x');
         assert!(matches!(
             app.submit(),
-            Some(Outcome::Open { key, launch_pi: false }) if key.host == "alpha" && key.name == "x"
+            Some(Outcome::Open(SessionPlan { key, launch_pi: false })) if key.host == "alpha" && key.name == "x"
         ));
     }
 
@@ -780,7 +794,7 @@ mod tests {
         app.replace_snapshots(snapshots);
         assert!(matches!(
             app.submit(),
-            Some(Outcome::Open { key, launch_pi: false }) if key.host == "kikir" && key.name == "x"
+            Some(Outcome::Open(SessionPlan { key, launch_pi: false })) if key.host == "kikir" && key.name == "x"
         ));
     }
 

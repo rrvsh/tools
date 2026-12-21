@@ -15,6 +15,7 @@ use axum::{
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::os::unix::fs::FileTypeExt;
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -28,7 +29,7 @@ use tokio::{
     time::{interval, timeout},
 };
 use zmx_picker::{
-    backend::{HostSnapshot, HostState},
+    backend::{CreationError, HostSnapshot, HostState},
     tailnet,
 };
 
@@ -68,7 +69,7 @@ struct Turn {
 
 impl Turn {
     fn markdown(&self) -> String {
-        markdown::to_html_with_options(&self.text, &markdown::Options::gfm()).unwrap_or_default()
+        crate::streaming::render(&self.text, false)
     }
 }
 
@@ -88,7 +89,7 @@ struct Frame {
     revision: u64,
     busy: bool,
     queue: Value,
-    live: String,
+    preview: String,
     #[serde(skip)]
     html: Arc<String>,
 }
@@ -97,6 +98,8 @@ type Subscriptions = Arc<Mutex<HashMap<(String, u16), watch::Receiver<Frame>>>>;
 #[derive(Clone)]
 struct Web {
     registry: Registry,
+    tls_domain: Option<String>,
+    site_domain: Option<String>,
     chats: Subscriptions,
 }
 
@@ -127,6 +130,14 @@ impl Web {
         });
         chats.insert(key.clone(), rx.clone());
         let active = self.chats.clone();
+        let site_origin = self
+            .site_domain
+            .as_ref()
+            .map(|domain| format!("https://{}.{domain}:8446", host.name));
+        let origin = match &self.tls_domain {
+            Some(domain) => format!("https://{}.{domain}:8445", host.name),
+            None => format!("http://{}:8444", host.name),
+        };
         tokio::spawn(async move {
             let run = async {
                 let (mut pipe, mut data) =
@@ -134,12 +145,29 @@ impl Web {
                 loop {
                     let html = if data["messages"].is_array() {
                         let mut history: History = serde_json::from_value(data.clone())?;
+                        if let Some(files) = history.files.as_object_mut() {
+                            for file in files.values_mut() {
+                                if let (Some(base), Some(url)) =
+                                    (&site_origin, file["site"].as_str())
+                                    && url.starts_with("/site/")
+                                {
+                                    file["preview"] = json!(format!("{base}{url}"));
+                                }
+                            }
+                        }
                         if !host.local {
-                            history.origin = format!("http://{}:8444", host.name);
+                            history.origin = origin.clone();
                         }
                         Some(Arc::new(history.render()?))
                     } else {
                         None
+                    };
+                    let live = data["live"].as_str().unwrap_or("").to_owned();
+                    let preview = if live.is_empty() {
+                        String::new()
+                    } else {
+                        tokio::task::spawn_blocking(move || crate::streaming::render(&live, true))
+                            .await?
                     };
                     tx.send_modify(|frame| {
                         if let Some(html) = html {
@@ -147,7 +175,7 @@ impl Web {
                             frame.busy = data["busy"].as_bool().unwrap_or(true);
                             frame.queue = data["queue"].take();
                         }
-                        frame.live = data["live"].as_str().unwrap_or("").to_owned();
+                        frame.preview = preview;
                         frame.revision = data["revision"].as_u64().unwrap_or_default();
                     });
                     match pipe.read().await {
@@ -206,6 +234,74 @@ async fn chat(State(web): State<Web>, Path(id): Path<String>) -> Result<Html<Str
     ))
 }
 
+type CreateResult = Result<Json<Value>, (StatusCode, &'static str)>;
+const UNCONFIRMED: (StatusCode, &str) = (
+    StatusCode::BAD_GATEWAY,
+    "Start unconfirmed. Check the host.",
+);
+
+fn creation_response(response: &Value) -> CreateResult {
+    match response["error"].as_str() {
+        Some("conflict") => Err((StatusCode::CONFLICT, "Session name taken or move pending.")),
+        Some("invalid") => Err((
+            StatusCode::BAD_REQUEST,
+            "Use a shorter, printable session name.",
+        )),
+        None if response["id"].as_str().is_some_and(|id| !id.is_empty()) => {
+            Ok(Json(json!({"id":response["id"]})))
+        }
+        _ => Err(UNCONFIRMED),
+    }
+}
+
+async fn create(
+    State(web): State<Web>,
+    Path(target): Path<String>,
+    body: Result<Json<daemon::Creation>, axum::extract::rejection::JsonRejection>,
+) -> CreateResult {
+    let Json(request) = body.map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            "Expected a creation key and session name.",
+        )
+    })?;
+    let host = web
+        .registry
+        .hosts
+        .borrow()
+        .iter()
+        .find(|h| h.name == target && matches!(h.state, HostState::Reachable))
+        .cloned()
+        .ok_or((StatusCode::NOT_FOUND, "Host unavailable."))?;
+    request.plan(&host).map_err(|error| match error {
+        CreationError::Invalid(reason) => (StatusCode::BAD_REQUEST, reason),
+        CreationError::Conflict(reason) => (StatusCode::CONFLICT, reason),
+    })?;
+    let req = json!({"op":daemon::CREATE_NAMED, "host":target, "request":request});
+    let (_, response) = daemon::open(&host, &req).await.map_err(|_| UNCONFIRMED)?;
+    creation_response(&response)
+}
+
+async fn manifest(State(web): State<Web>) -> impl IntoResponse {
+    let name = web.registry.hosts.borrow()[0].name.clone();
+    let body = json!({
+        "id":"/", "start_url":"/", "scope":"/", "name":name, "short_name":name,
+        "lang":"en", "dir":"ltr", "display":"standalone", "orientation":"any",
+        "theme_color":"#000000", "background_color":"#000000",
+        "categories":["productivity","utilities","developer"],
+        "description":format!("Private Pi sessions on {name} and your other hosts."),
+        "icons":[
+            {"src":"/icon-192.png","type":"image/png","sizes":"192x192","purpose":"any"},
+            {"src":"/icon-512.png","type":"image/png","sizes":"512x512","purpose":"any maskable"}
+        ],
+        "prefer_related_applications":false
+    });
+    (
+        [(header::CONTENT_TYPE, "application/manifest+json")],
+        body.to_string(),
+    )
+}
+
 #[derive(Deserialize)]
 struct Message {
     mode: Option<String>,
@@ -259,10 +355,13 @@ async fn events(State(web): State<Web>, Query(sel): Query<Selection>) -> Respons
     tokio::spawn(async move {
         let mut tick = interval(Duration::from_secs(3));
         let mut last = None;
+        let mut heartbeat = interval(Duration::from_secs(12));
         let mut gone = !sel.id.is_empty() && chat.is_none();
         loop {
             let event = tokio::select! {
                 _ = tx.closed() => break,
+                // SSE comment keepalives are invisible to EventSource listeners.
+                _ = heartbeat.tick() => Event::default().event("heartbeat").data("ok"),
                 _ = tick.tick() => {
                     web.registry.touch();
                     continue;
@@ -313,12 +412,32 @@ async fn events(State(web): State<Web>, Query(sel): Query<Selection>) -> Respons
     .into_response()
 }
 
-fn router(registry: Registry, authorities: Vec<String>, htmx: Vec<u8>, font: Vec<u8>) -> Router {
+fn router(
+    registry: Registry,
+    authorities: Vec<String>,
+    htmx: Vec<u8>,
+    font: Vec<u8>,
+    tls_domain: Option<String>,
+) -> Router {
+    let site_domain = tls_domain.clone().or_else(|| {
+        authorities.iter().find_map(|host| {
+            let suffix = host.strip_suffix(":8444")?.split_once('.')?.1;
+            suffix.ends_with(".ts.net").then(|| suffix.to_owned())
+        })
+    });
+    let scheme = if tls_domain.is_some() {
+        "https"
+    } else {
+        "http"
+    };
     let peers = registry
         .hosts
         .borrow()
         .iter()
-        .map(|h| format!("http://{}:8444", h.name))
+        .map(|h| match &tls_domain {
+            Some(domain) => format!("https://{}.{domain}:8445", h.name),
+            None => format!("http://{}:8444", h.name),
+        })
         .collect::<Vec<_>>()
         .join(" ");
     let mut app = Router::new()
@@ -343,11 +462,15 @@ fn router(registry: Registry, authorities: Vec<String>, htmx: Vec<u8>, font: Vec
             ),
         )
         .route("/", get(index))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/sessions/{host}", post(create))
         .route("/chat/{id}", get(chat))
         .route("/messages/{id}", post(send))
         .route("/events", get(events))
         .with_state(Web {
             registry,
+            tls_domain,
+            site_domain,
             chats: Default::default(),
         });
     for (url, ty, body) in [
@@ -362,6 +485,41 @@ fn router(registry: Registry, authorities: Vec<String>, htmx: Vec<u8>, font: Vec
             include_bytes!("../assets/style.css").to_vec(),
         ),
         ("/htmx.js", "text/javascript", htmx),
+        (
+            "/reader.js",
+            "text/javascript",
+            include_bytes!("../assets/reader.js").to_vec(),
+        ),
+        (
+            "/transcript.js",
+            "text/javascript",
+            include_bytes!("../assets/transcript.js").to_vec(),
+        ),
+        (
+            "/sw.js",
+            "text/javascript",
+            include_bytes!("../assets/sw.js").to_vec(),
+        ),
+        (
+            "/icon-32.png",
+            "image/png",
+            include_bytes!("../assets/icon-32.png").to_vec(),
+        ),
+        (
+            "/icon-180.png",
+            "image/png",
+            include_bytes!("../assets/icon-180.png").to_vec(),
+        ),
+        (
+            "/icon-192.png",
+            "image/png",
+            include_bytes!("../assets/icon-192.png").to_vec(),
+        ),
+        (
+            "/icon-512.png",
+            "image/png",
+            include_bytes!("../assets/icon-512.png").to_vec(),
+        ),
         ("/font.ttf", "font/ttf", font),
     ] {
         let body = axum::body::Bytes::from(body);
@@ -371,29 +529,57 @@ fn router(registry: Registry, authorities: Vec<String>, htmx: Vec<u8>, font: Vec
         );
     }
     app.layer(DefaultBodyLimit::max(65536))
-        .layer(middleware::from_fn_with_state((authorities, peers), guard))
+        .layer(middleware::from_fn_with_state(
+            (authorities, peers, scheme),
+            guard,
+        ))
+}
+
+// Serve rewrites Host to localhost on Unix sockets and replaces the forwarded
+// headers. Never trust these headers on the direct TCP listener.
+fn serve_authority(headers: &axum::http::HeaderMap) -> Option<&str> {
+    if headers.get(header::HOST)? != "localhost" || headers.get("x-forwarded-proto")? != "https" {
+        return None;
+    }
+    headers.get("x-forwarded-host")?.to_str().ok()
 }
 
 async fn guard(
-    State((authorities, peers)): State<(Vec<String>, String)>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State((authorities, peers, scheme)): State<(Vec<String>, String, &'static str)>,
     req: Request,
     next: Next,
 ) -> Response {
-    let allowed = matches!(addr.ip(),std::net::IpAddr::V4(ip) if tailnet(ip))
-        || (cfg!(test) && addr.ip().is_loopback());
+    // Only the private Serve socket uses the HTTPS router. Never infer trust
+    // from user-supplied X-Forwarded-* headers on the TCP listener.
+    let allowed = match req.extensions().get::<ConnectInfo<SocketAddr>>() {
+        Some(ConnectInfo(addr)) => {
+            scheme == "http"
+                && (matches!(addr.ip(), std::net::IpAddr::V4(ip) if tailnet(ip))
+                    || (cfg!(test) && addr.ip().is_loopback()))
+        }
+        None => scheme == "https",
+    };
     let h = req.headers();
-    let host = h
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+    let host = if scheme == "https" {
+        serve_authority(h)
+    } else {
+        h.get(header::HOST).and_then(|v| v.to_str().ok())
+    }
+    .unwrap_or("");
     // Reject cross-site forms and DNS rebinding even from a permitted tailnet device.
-    let origin = format!("http://{host}");
+    let origin = format!("{scheme}://{host}");
     let file = req.uri().path().starts_with("/files/")
         && matches!(*req.method(), Method::GET | Method::HEAD);
+    // A link from another site opens the app as a top-level document. Never
+    // extend this exception to frames, fetches, event streams or commands.
+    let navigation = req.method() == Method::GET
+        && req.uri().path() == "/"
+        && h.get("sec-fetch-mode").is_some_and(|v| v == "navigate")
+        && h.get("sec-fetch-dest").is_some_and(|v| v == "document");
     if !allowed
         || !authorities.iter().any(|a| a == host)
         || (!file
+            && !navigation
             && (!h
                 .get(header::ORIGIN)
                 .map_or(req.method() == Method::GET, |v| v == origin.as_str())
@@ -408,9 +594,19 @@ async fn guard(
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     if !file {
-        headers.insert(header::CONTENT_SECURITY_POLICY,format!("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https: {peers}; media-src 'self' {peers}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'").parse().unwrap());
+        headers.insert(header::CONTENT_SECURITY_POLICY,format!("default-src 'none'; worker-src 'self'; manifest-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https: {peers}; media-src 'self' {peers}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'").parse().unwrap());
     }
     res
+}
+
+fn private_listener(name: &str) -> Result<tokio::net::UnixListener> {
+    // The parent is owner-only; only the daemon holding picker-v1.sock gets here.
+    let path = zmx_picker::directory().join(name);
+    if let Ok(meta) = std::fs::symlink_metadata(&path) {
+        ensure!(meta.file_type().is_socket(), "unexpected web socket path");
+        std::fs::remove_file(&path)?;
+    }
+    Ok(tokio::net::UnixListener::bind(path)?)
 }
 
 pub async fn serve(registry: Registry) -> Result<()> {
@@ -442,23 +638,87 @@ pub async fn serve(registry: Registry) -> Result<()> {
         dns.split('.').next().unwrap().into(),
         registry.hosts.borrow()[0].name.clone(),
     ];
-    let app = router(
-        registry,
+    let htmx = std::fs::read(std::env::var("ZMX_HTMX")?)?;
+    let font = std::fs::read(std::env::var("ZMX_FONT")?)?;
+    let http = router(
+        registry.clone(),
         hosts.iter().map(|s| format!("{s}:8444")).collect(),
-        std::fs::read(std::env::var("ZMX_HTMX")?)?,
-        std::fs::read(std::env::var("ZMX_FONT")?)?,
+        htmx.clone(),
+        font.clone(),
+        None,
     );
-    axum::serve(
-        TcpListener::bind((ip, 8444)).await?,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    let listener = TcpListener::bind((ip, 8444)).await?;
+    let direct = axum::serve(
+        listener,
+        http.into_make_service_with_connect_info::<SocketAddr>(),
+    );
+    if let Some((_, domain)) = dns.split_once('.') {
+        let socket = private_listener("web-v2.sock")?;
+        let pages = private_listener("sites-v2.sock")?;
+        let authority = format!("{dns}:8446");
+        let key = registry.signing_key;
+        let sites = Router::new().route(
+            "/site/{scope}/{sig}/{token}/{*path}",
+            get(
+                move |headers: axum::http::HeaderMap,
+                      Path(params): Path<(String, String, String, String)>| async move {
+                    if serve_authority(&headers) != Some(authority.as_str()) {
+                        return Err(StatusCode::FORBIDDEN);
+                    }
+                    crate::files::site(key.ok_or(StatusCode::NOT_FOUND)?, params).await
+                },
+            ),
+        );
+        let secure = router(
+            registry,
+            vec![format!("{dns}:8445")],
+            htmx,
+            font,
+            Some(domain.to_owned()),
+        );
+        tokio::select! {
+            result = direct.into_future() => result?,
+            result = axum::serve(pages, sites.into_make_service()).into_future() => result?,
+            result = axum::serve(socket, secure.into_make_service()).into_future() => result?,
+        }
+    } else {
+        direct.await?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_confirmed_named_starts_return_a_route() {
+        for (reply, expected) in [
+            (json!({"error":"conflict"}), StatusCode::CONFLICT),
+            (json!({"error":"invalid"}), StatusCode::BAD_REQUEST),
+            (json!({"error":"unknown"}), StatusCode::BAD_GATEWAY),
+            (json!({}), StatusCode::BAD_GATEWAY),
+            (json!({"id":""}), StatusCode::BAD_GATEWAY),
+        ] {
+            assert_eq!(creation_response(&reply).unwrap_err().0, expected);
+        }
+        assert_eq!(
+            creation_response(&json!({"id":"route"})).unwrap().0,
+            json!({"id":"route"})
+        );
+    }
+
+    #[test]
+    fn unix_serve_authority_requires_proxy_headers() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::HOST, "localhost".parse().unwrap());
+        headers.insert("x-forwarded-host", "alpha.example:8445".parse().unwrap());
+        assert_eq!(serve_authority(&headers), None);
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        assert_eq!(serve_authority(&headers), Some("alpha.example:8445"));
+        headers.insert(header::HOST, "untrusted.example".parse().unwrap());
+        assert_eq!(serve_authority(&headers), None);
+    }
 
     #[test]
     fn tailnet_range() {
@@ -508,9 +768,14 @@ mod tests {
         assert_eq!(html.matches("data-discovery-incomplete").count(), 2);
         assert!(html.contains("empty <small>no chats</small>"));
         assert!(html.contains("shell <small>no chats</small>"));
-        assert!(html.contains("<h2>live</h2>"));
+        assert!(html.contains("<span>live</span>"));
         assert!(!html.contains("private"));
-        assert_eq!(html.matches("<button").count(), 1);
+        // Only reachable hosts can start Pi, even when they have no chats yet.
+        for name in ["empty", "shell", "live"] {
+            assert!(html.contains(&format!("data-host=\"{name}\"")));
+        }
+        assert_eq!(html.matches("data-host=").count(), 3);
+        assert_eq!(html.matches("data-id=").count(), 1);
         assert!(html.contains("/chat/route") && html.contains("Chat title"));
     }
 
@@ -560,6 +825,7 @@ mod tests {
             vec![addr.into()],
             std::fs::read(std::env::var("ZMX_HTMX")?)?,
             std::fs::read(std::env::var("ZMX_FONT")?)?,
+            None,
         );
         axum::serve(
             TcpListener::bind(addr).await?,

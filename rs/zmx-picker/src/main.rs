@@ -37,15 +37,21 @@ fn main() -> Result<()> {
         app.status = std::mem::take(&mut status);
         let outcome = run_tui(&mut app, backend.clone())?;
         match outcome {
-            Outcome::Open { key, launch_pi } => {
+            Outcome::Open(plan) => {
+                let key = &plan.key;
+                if plan.launch_pi
+                    && let Err(error) = backend.preflight_pi(&plan)
+                {
+                    status = error.to_string();
+                    continue;
+                }
                 if let Some(path) = &options.result_file {
-                    let action = if launch_pi { "pi\n" } else { "" };
-                    fs::write(path, format!("{}\n{}\n{action}", key.host, key.name))
+                    fs::write(path, plan.chooser_result())
                         .with_context(|| format!("could not write {}", path.display()))?;
                     return Ok(());
                 }
                 anchor = Some(key.clone());
-                if let Err(error) = backend.attach(&key, launch_pi) {
+                if let Err(error) = backend.attach(&plan) {
                     status = error.to_string();
                 }
             }
@@ -305,7 +311,7 @@ mod tests {
         assert!(handle_key(&mut app, ctrl_p).is_none());
         app.input = " demo ".into();
         assert!(matches!(handle_key(&mut app, ctrl_p),
-            Some(Outcome::Open { key, launch_pi: true }) if key.host == "local" && key.name == "demo"));
+            Some(Outcome::Open(backend::SessionPlan { key, launch_pi: true })) if key.host == "local" && key.name == "demo"));
         app.mode = Mode::Rename;
         assert!(handle_key(&mut app, ctrl_p).is_none());
     }

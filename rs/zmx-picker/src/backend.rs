@@ -16,6 +16,99 @@ pub struct SessionKey {
     pub name: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct SessionPlan {
+    pub key: SessionKey,
+    pub launch_pi: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum CreationError {
+    Invalid(&'static str),
+    Conflict(&'static str),
+}
+
+impl SessionPlan {
+    pub fn new<'a>(
+        host: &str,
+        input: &str,
+        launch_pi: bool,
+        mut sessions: impl Iterator<Item = &'a Session>,
+        retry: Option<&str>,
+    ) -> Result<Self, CreationError> {
+        use CreationError::{Conflict, Invalid};
+        let name = input.trim();
+        if name.is_empty() {
+            return Err(Invalid("Session name cannot be empty."));
+        }
+        if launch_pi {
+            if name.len() > 64 {
+                return Err(Invalid("Use at most 64 UTF-8 bytes."));
+            }
+            if matches!(name, "." | "..")
+                || name.starts_with('-')
+                || name.contains('/')
+                || input.chars().any(char::is_control)
+            {
+                return Err(Invalid(
+                    "Use a printable name without / or a leading dash, not . or ..",
+                ));
+            }
+        }
+        if let Some(session) = sessions.find(|s| s.key.host == host && s.key.name == name) {
+            if session.state == AgentState::Pending {
+                return Err(Conflict("Move unconfirmed. Inspect both hosts first."));
+            }
+            // A possible retry still has to prove ownership under the destination lock.
+            if launch_pi && (retry.is_none() || session.pi_creation.as_deref() != retry) {
+                return Err(Conflict("Session name already taken."));
+            }
+        }
+        Ok(Self {
+            key: SessionKey {
+                host: host.into(),
+                name: name.into(),
+            },
+            launch_pi,
+        })
+    }
+
+    pub fn attach(key: SessionKey) -> Self {
+        Self {
+            key,
+            launch_pi: false,
+        }
+    }
+
+    pub fn startup(&self) -> &'static [&'static str] {
+        // Fish runs Pi after login configuration and stays interactive when Pi exits.
+        if self.launch_pi {
+            &["fish", "-ilC", "pi"]
+        } else {
+            &[]
+        }
+    }
+
+    pub fn chooser_result(&self) -> String {
+        let mut result = format!("{}\n{}\n", self.key.host, self.key.name);
+        if let Some(action) = self.startup().last() {
+            result.push_str(action);
+            result.push('\n');
+        }
+        result
+    }
+
+    pub fn helper_name(&self) -> String {
+        // SSH passes a command string to the login shell (which may itself be Fish).
+        self.key
+            .name
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy, Debug, Eq)]
 pub enum AgentState {
     Waiting,
@@ -70,6 +163,8 @@ pub struct Session {
     pub subagents: usize,
     pub compacting: bool,
     pub move_token: String,
+    #[serde(default)]
+    pub pi_creation: Option<String>,
     pub pi_pid: Option<u32>,
     pub chat: Option<String>,
 }
@@ -173,22 +268,40 @@ impl Backend {
         Ok(rows[start..].join("\n"))
     }
 
-    pub fn attach(&self, key: &SessionKey, launch_pi: bool) -> Result<()> {
+    pub fn preflight_pi(&self, plan: &SessionPlan) -> Result<()> {
+        let command = self.command(&plan.key, "zmx-thread", &["check-pi", &plan.helper_name()]);
+        let output = output_with_timeout(command, Duration::from_secs(10))?
+            .context("Pi preflight timed out; check the destination.")?;
+        let reply = if output.status.success() {
+            output.stdout.as_slice()
+        } else {
+            &[]
+        };
+        check_pi_reply(reply)
+    }
+
+    pub fn attach(&self, plan: &SessionPlan) -> Result<()> {
+        let key = &plan.key;
         let mut args = vec!["attach", key.name.as_str()];
-        if launch_pi {
-            // Fish runs Pi after login configuration and stays interactive when Pi exits.
-            args.extend(["fish", "-ilC", "pi"]);
-        }
+        args.extend(plan.startup());
         let status = if key.host == self.local_host {
             Command::new("env")
                 .args(["ZMX_SESSION_PREFIX=", "zmx"])
                 .args(&args)
                 .status()
         } else {
+            let remote = if plan.launch_pi {
+                let name = plan.helper_name();
+                let mut args = vec!["attach-pi", name.as_str()];
+                args.extend(plan.startup());
+                remote_command("zmx-thread", &args)
+            } else {
+                remote_command("zmx", &args)
+            };
             Command::new("ssh")
                 .args(ssh_options(true))
                 .arg(&key.host)
-                .arg(remote_command("zmx", &args))
+                .arg(remote)
                 .status()
         }
         .with_context(|| format!("could not attach to {}/{}", key.host, key.name))?;
@@ -260,6 +373,15 @@ impl Backend {
         };
         command.stdin(Stdio::null());
         command
+    }
+}
+
+fn check_pi_reply(reply: &[u8]) -> Result<()> {
+    match reply {
+        b"pi-ready-v1\n" => Ok(()),
+        b"conflict\n" => bail!("Session name taken or move pending."),
+        b"invalid\n" => bail!("Use a shorter, printable session name."),
+        _ => bail!("Cannot verify Pi creation; check the host and update zmx-thread there."),
     }
 }
 
@@ -442,6 +564,7 @@ pub(crate) fn session_from_fields(
         },
         title,
         clients,
+        pi_creation: fields.get("pi_creation").map(|id| (*id).to_owned()),
         pi_pid: fields
             .get("pi_pid")
             .and_then(|s| s.parse().ok())
@@ -523,6 +646,63 @@ fn concise_error(output: &Output) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pi_plan_rejects_unsafe_names_and_preserves_literal_arguments() {
+        let plan = |name: &str| SessionPlan::new("alpha", name, true, std::iter::empty(), None);
+        for invalid in [
+            "",
+            "  ",
+            ".",
+            "..",
+            " --help",
+            "a/b",
+            "a\0",
+            "a\n",
+            "\tb",
+            &"é".repeat(33),
+        ] {
+            assert!(
+                matches!(plan(invalid), Err(CreationError::Invalid(_))),
+                "{invalid:?}"
+            );
+        }
+        assert!(plan(&"é".repeat(32)).is_ok());
+        let name = "Pi '$(x); =";
+        let plan = plan(&format!("  {name}  ")).unwrap();
+        assert_eq!(plan.key.name, name);
+        assert_eq!(plan.helper_name(), "50692027242878293b203d");
+        assert_eq!(plan.startup(), ["fish", "-ilC", "pi"]);
+        assert_eq!(plan.chooser_result(), format!("alpha\n{name}\npi\n"));
+        assert_eq!(
+            SessionPlan::attach(plan.key.clone()).chooser_result(),
+            format!("alpha\n{name}\n")
+        );
+        let row = parse_session("alpha", &format!("name={name}\tpi_creation=test"), 0).unwrap();
+        assert_eq!(row.key, plan.key);
+        assert_eq!(row.pi_creation.as_deref(), Some("test"));
+    }
+
+    #[test]
+    fn only_versioned_pi_preflight_allows_terminal_handoff() {
+        assert!(check_pi_reply(b"pi-ready-v1\n").is_ok());
+        for reply in [
+            "",
+            "success\n",
+            "pi-ready-v2\n",
+            "conflict\n",
+            "invalid\n",
+            "pi-ready-v1\nnoise",
+        ] {
+            assert!(check_pi_reply(reply.as_bytes()).is_err());
+        }
+        assert!(
+            check_pi_reply(b"")
+                .unwrap_err()
+                .to_string()
+                .contains("update zmx-thread")
+        );
+    }
 
     #[test]
     fn ignores_legacy_recovery_rows() {

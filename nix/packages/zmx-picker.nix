@@ -4,6 +4,7 @@
     { pkgs, ... }:
     let
       pickerTools = [
+        pkgs.fish
         pkgs.openssh
         pkgs.zmx
         pkgs.tailscale

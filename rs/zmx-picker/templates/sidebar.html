@@ -1,7 +1,11 @@
 {% for host in hosts %}
-<h2>{{ host.name }}{% if let HostState::Connecting = host.state %} <small data-discovery-incomplete>connecting</small>
-{% else if let HostState::Unreachable(_) = host.state %} <small class="error" data-discovery-incomplete>discovery unavailable</small>
-{% else if host.live_count() == 0 %} <small>no chats</small>{% endif %}</h2>
+<h2>
+{% if let HostState::Reachable = host.state %}
+<button class="host" data-host="{{ host.name }}" aria-haspopup="dialog" aria-controls="new-session" aria-label="New Pi session on {{ host.name }}"><span>{{ host.name }}{% if host.live_count() == 0 %} <small>no chats</small>{% endif %}</span><span aria-hidden="true">+</span></button>
+{% else %}
+<span class="unavailable">{{ host.name }} {% if let HostState::Unreachable(_) = host.state %}<small class="error" data-discovery-incomplete>discovery unavailable</small>{% else %}<small data-discovery-incomplete>connecting</small>{% endif %}</span>
+{% endif %}
+</h2>
 {% for row in host.sessions %}
 {% if let Some(id) = row.chat %}
 <button aria-controls="chat" aria-label="{{ row.title }} — {{ host.name }}, {{ row.label() }}{% if row.active_jobs > 0 %}, {{ row.active_jobs }} active{% endif %}"
