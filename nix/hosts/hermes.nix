@@ -59,6 +59,9 @@ in
           virtualHosts."rrv.sh" = {
             enableACME = true;
             forceSSL = true;
+            # The published post uses a hyphenated date, but the PNG was uploaded without hyphens.
+            locations."= /assets/urchin-keymap-2026-06-13.png".return =
+              "301 /assets/urchin-keymap-20260613.png";
             locations."/".proxyPass = "http://127.0.0.1:8080";
           };
         };
