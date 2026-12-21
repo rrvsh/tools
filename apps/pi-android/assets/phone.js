@@ -64,7 +64,11 @@
       resolve?.(new Response(data.body,{status:data.status}));
     } else if (stream?.token === key) {
       if (type === "turn") stream.emit("turn",JSON.stringify(transcript(data)));
-      else stream.emit("error","");
+      else if (type === "stopped") {
+        stream.emit("turn",JSON.stringify({busy:false,queue:[],preview:""}));
+        if (history.state?.settings) history.go(-2);
+        else history.back();
+      } else stream.emit("error","");
     }
   };
   window.fetch = async (path,options = {}) => {
@@ -85,7 +89,10 @@
     const button = document.createElement("button");
     button.textContent = "SSH hosts";
     button.onclick = () => Peer.configure();
-    actions.prepend(button);
+    const local = document.createElement("button");
+    local.textContent = "Local Pi";
+    local.onclick = () => Peer.localSettings();
+    actions.prepend(local,button);
     Peer.ready();
   });
 })();

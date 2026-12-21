@@ -19,6 +19,7 @@ public final class MainActivity extends Activity {
     private final Map<String,Set<String>> runtimes = new HashMap<>();
     private SharedPreferences prefs;
     private WebView web;
+    private LocalPi local;
     private Bridge watch;
     private boolean ready, active;
     private int generation;
@@ -28,6 +29,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("perseus", MODE_PRIVATE);
+        local = new LocalPi(this);
         web = new WebView(this);
         web.setBackgroundColor(0xff000000);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -98,20 +100,26 @@ public final class MainActivity extends Activity {
         if(ready) { discover(); web.evaluateJavascript("connect()",null); }
     }
     @Override public void onStop() { active=false; disconnect(); web.onPause(); super.onStop(); }
-    @Override public void onDestroy() { web.removeJavascriptInterface("Peer"); web.destroy(); super.onDestroy(); }
+    @Override public void onDestroy() { local.close(); web.removeJavascriptInterface("Peer"); web.destroy(); super.onDestroy(); }
     private void disconnect() {
-        generation++; selected="";
+        generation++; selected=""; local.leave();
         for (Bridge peer : peers.values()) peer.close();
         peers.clear(); runtimes.clear();
         if(watch!=null) watch.close(); watch=null;
     }
-    private void emit(String type,Object key,JSONObject data) {
-        if (!active) return;
+    void replyLocal(int serial,int status,String body) {
+        JSONObject result=object("status",status);
+        try { result.put("body",body); } catch(JSONException ignored) {return;}
+        emit("reply",serial,result);
+    }
+    void emit(String type,Object key,JSONObject data) {
+        if (isDestroyed() || (!active && !type.equals("reply"))) return;
         String args = new JSONArray().put(type).put(key).put(data).toString();
         web.evaluateJavascript("window.phoneReceive(...JSON.parse("+JSONObject.quote(args)+"))",null);
     }
     private void discover() {
         disconnect(); if(!active) return;
+        local.roster();
         for(String host:Bridge.NODES) {
             if(prefs.getBoolean(host,true)) startPeer(host);
             else emit("host",host,object("error","disabled"));
@@ -170,7 +178,12 @@ public final class MainActivity extends Activity {
             }).show();
     }
     public final class Phone {
-        @JavascriptInterface public String hosts() { return new JSONArray(Arrays.asList(Bridge.NODES)).toString(); }
+        @JavascriptInterface public String hosts() {
+            JSONArray hosts=new JSONArray().put("perseus");
+            for(String host:Bridge.NODES) hosts.put(host);
+            return hosts.toString();
+        }
+        @JavascriptInterface public void localSettings() {main.post(() -> {if(active) local.settings();});}
         @JavascriptInterface public void ready() { main.post(() -> {ready=true; discover();}); }
         @JavascriptInterface public void configure() { main.post(() -> {if(active) hostsDialog();}); }
         @JavascriptInterface public void exportSettings(String json) {
@@ -197,8 +210,12 @@ public final class MainActivity extends Activity {
                 if (!active) return;
                 generation=token; selected=route;
                 if(watch!=null) watch.close(); watch=null;
+                local.leave();
                 if(route.isEmpty()) return;
                 String[] parts=route.split(":",2);
+                if(parts.length==2 && parts[0].equals("perseus") && Bridge.validId(parts[1]) && count>=1 && count<=256) {
+                    local.select(parts[1],token,count); return;
+                }
                 if(parts.length!=2 || !peers.containsKey(parts[0]) || !Bridge.validId(parts[1]) || count<1 || count>256) {
                     emit("offline",token,new JSONObject()); return;
                 }
@@ -222,6 +239,22 @@ public final class MainActivity extends Activity {
                 boolean create=path.startsWith("/sessions/");
                 String route=path.substring(path.lastIndexOf('/')+1);
                 String[] parts=route.split(":",2); String host=parts[0];
+                if(host.equals("perseus")) {
+                    try {
+                        if(!active || body.length()>65536) throw new JSONException("Inactive");
+                        JSONObject msg=new JSONObject(body);
+                        String key=msg.getString("key");
+                        if(!key.matches("[a-f0-9]{32}")) throw new JSONException("Invalid key");
+                        if(create && path.equals("/sessions/perseus")) local.create(serial,msg.getString("name").trim());
+                        else {
+                            String text=msg.getString("text"), mode=msg.getString("mode");
+                            if(!path.equals("/messages/"+selected) || parts.length!=2 || !Bridge.validId(parts[1]) ||
+                                text.trim().isEmpty() || text.length()>8000 || !mode.matches("steer|followUp")) throw new JSONException("Invalid message");
+                            local.send(serial,parts[1],text,mode,key);
+                        }
+                    } catch(JSONException invalid) {reply(serial,400,"Invalid request.");}
+                    return;
+                }
                 Bridge peer=create ? peers.get(host) : watch;
                 if(!active || peer==null || peer.stopped || !peer.host.equals(host) || body.length()>65536 ||
                     (create ? !runtimes.containsKey(host) || parts.length!=1 : !selected.equals(route) || parts.length!=2 || !Bridge.validId(parts[1]))) {
@@ -241,9 +274,7 @@ public final class MainActivity extends Activity {
             });
         }
         private void reply(int serial,int status,String body) {
-            JSONObject result=object("status",status);
-            try { result.put("body",body); } catch(JSONException ignored) { return; }
-            main.post(() -> emit("reply",serial,result));
+            main.post(() -> replyLocal(serial,status,body));
         }
     }
 }

@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="sh.rrvsh.pimobile" android:versionCode="3" android:versionName="0.3.0">
+    package="sh.rrvsh.pimobile" android:versionCode="4" android:versionName="0.4.0">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Pi · Perseus" android:icon="@drawable/ic_pi"
-        android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@style/App">
         <activity android:name=".MainActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize"
