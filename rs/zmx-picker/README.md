@@ -61,6 +61,16 @@ to use the terminal directly.
 
 Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
 
+On Linux, the packaged `zmx-pickerd` gives each session it starts through
+the thread helper a separate systemd user scope. If the scope cannot start,
+creation fails rather than leaving the session tied to the picker service.
+Ordinary terminal launches do not need the user manager.
+
+Before upgrading, check `systemctl --user status zmx-pickerd.service` for
+existing ZMX processes. The first restart can still kill sessions created
+under the old service. Finish or save that work first. Detaching alone
+does not move a session out of the service.
+
 ## Pi web picker
 
 Open `http://<hostname>:8444` on the tailnet. Pick a running Pi session,

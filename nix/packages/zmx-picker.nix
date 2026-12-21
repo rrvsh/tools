@@ -34,6 +34,7 @@
                 pkgs.tailscale
               ]
             }" \
+            ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--set ZMX_PICKER_SYSTEMD_RUN ${pkgs.systemd}/bin/systemd-run"} \
             --set ZMX_HTMX "${htmx}" \
             --set ZMX_FONT "${pkgs.cozette}/share/fonts/truetype/CozetteVector.ttf"
         '';

@@ -226,7 +226,15 @@ def launch(item, data):
             try:
                 os.chdir(cwd)
                 os.environ.pop("ZMX_SESSION", None)
-                os.execvp("zmx", args)
+                # Enter a sibling scope before ZMX forks. Never retry under the picker
+                # service if scope creation fails, or its next restart could kill the session.
+                runner = os.environ.pop("ZMX_PICKER_SYSTEMD_RUN", None)
+                if runner:
+                    args = [
+                        runner, "--user", "--scope", "--quiet", "--collect",
+                        "--expand-environment=no", "--", *args,
+                    ]
+                os.execvp(args[0], args)
             finally:
                 os._exit(127)
         try:
