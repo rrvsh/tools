@@ -41,7 +41,38 @@ async def handle(proc):
     proc.exit(0)
 
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+
+
+class Model(BaseHTTPRequestHandler):
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        count = len([m for m in data['messages'] if m['role'] == 'tool'])
+        print('model request', count, flush=True)
+        steps = [('bash', {'command': 'printf on-android > proof.txt && cat proof.txt'}),
+                 ('edit', {'path': 'proof.txt', 'oldText': 'on-android', 'newText': 'edited-on-android'})]
+        if count < len(steps):
+            name, args = steps[count]
+            delta = dict(role='assistant', tool_calls=[dict(index=0, id=f'tool{count}', type='function',
+                         function=dict(name=name, arguments=json.dumps(args)))])
+            reason = 'tool_calls'
+        else:
+            delta = dict(role='assistant', content='local proof complete')
+            reason = 'stop'
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        for content, finish in [(delta, None), ({}, reason)]:
+            event = dict(id='test', object='chat.completion.chunk', created=1, model='fake',
+                         choices=[dict(index=0, delta=content, finish_reason=finish)])
+            self.wfile.write(('data: ' + json.dumps(event) + '\n\n').encode())
+        self.wfile.write(b'data: [DONE]\n\n')
+
+
 async def main():
+    model = ThreadingHTTPServer(('127.0.0.1', 18874), Model)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
     async with await asyncssh.create_server(Fixture, '127.0.0.1', 18873,
                 server_host_keys=['fixture_key'], process_factory=handle):
         await asyncio.Future()
