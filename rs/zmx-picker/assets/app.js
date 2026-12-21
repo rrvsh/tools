@@ -12,7 +12,8 @@ let retryTimer, retryDelay = 500;
 function highlight() {
   const rows = nav.querySelectorAll("button");
   for (const row of rows) row.ariaCurrent = String(row.dataset.id === current);
-  const notice = rows.length ? "" : "No live sessions.";
+  const notice = rows.length ? "" : nav.querySelector("[data-discovery-incomplete]")
+    ? "Discovery incomplete." : "No chats.";
   if ($("#picker-notice").textContent !== notice) $("#picker-notice").textContent = notice;
 }
 

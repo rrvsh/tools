@@ -27,7 +27,10 @@ use tokio::{
     sync::watch,
     time::{interval, timeout},
 };
-use zmx_picker::backend::{HostSnapshot, HostState};
+use zmx_picker::{
+    backend::{HostSnapshot, HostState},
+    tailnet,
+};
 
 #[derive(Template)]
 #[template(path = "index.html")]
@@ -310,10 +313,6 @@ async fn events(State(web): State<Web>, Query(sel): Query<Selection>) -> Respons
     .into_response()
 }
 
-fn tailnet(ip: Ipv4Addr) -> bool {
-    u32::from(ip) >> 22 == u32::from(Ipv4Addr::new(100, 64, 0, 0)) >> 22
-}
-
 fn router(registry: Registry, authorities: Vec<String>, htmx: Vec<u8>, font: Vec<u8>) -> Router {
     let peers = registry
         .hosts
@@ -473,6 +472,46 @@ mod tests {
         ] {
             assert_eq!(tailnet(ip.parse().unwrap()), valid);
         }
+    }
+
+    #[test]
+    fn sidebar_shows_every_host_but_only_chat_rows() {
+        let host = |name: &str, state| HostSnapshot {
+            name: name.into(),
+            local: false,
+            state,
+            sessions: vec![],
+        };
+        let mut hosts = [
+            host("starting", HostState::Connecting),
+            host("failed", HostState::Unreachable("private failure".into())),
+            host("empty", HostState::Reachable),
+            host("shell", HostState::Reachable),
+            host("live", HostState::Reachable),
+        ];
+        let mut row: zmx_picker::backend::Session = serde_json::from_value(json!({
+            "key":{"host":"shell", "name":"private"}, "title":"private title", "clients":0,
+            "state":"Idle", "active_jobs":0, "background":0, "subagents":0,
+            "compacting":false, "move_token":""
+        }))
+        .unwrap();
+        hosts[3].sessions.push(row.clone());
+        hosts[4].sessions.push(row.clone());
+        row.chat = Some("route".into());
+        row.title = "Chat title".into();
+        hosts[4].sessions.push(row);
+        let html = Sidebar { hosts: &hosts }.render().unwrap();
+        assert!(html.contains("starting <small data-discovery-incomplete>connecting</small>"));
+        assert!(html.contains(
+            "failed <small class=\"error\" data-discovery-incomplete>discovery unavailable</small>"
+        ));
+        assert_eq!(html.matches("data-discovery-incomplete").count(), 2);
+        assert!(html.contains("empty <small>no chats</small>"));
+        assert!(html.contains("shell <small>no chats</small>"));
+        assert!(html.contains("<h2>live</h2>"));
+        assert!(!html.contains("private"));
+        assert_eq!(html.matches("<button").count(), 1);
+        assert!(html.contains("/chat/route") && html.contains("Chat title"));
     }
 
     #[test]

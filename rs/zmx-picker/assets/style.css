@@ -37,7 +37,8 @@ h1,#picker-notice,nav h2 {padding-inline:var(--pad)}
 @keyframes blink {50% {opacity:0}}
 @media(prefers-reduced-motion:reduce) {.cursor {animation:none}}
 nav h2 {margin-top:1.25rem;color:var(--muted);text-transform:uppercase}
-nav small {text-transform:none;color:var(--error)}
+nav small {text-transform:none}
+nav small.error {color:var(--error)}
 nav button {display:grid;grid-template-columns:2ch minmax(0,1fr);align-items:center;text-align:left;width:100%;padding:.25rem var(--pad);color:white}
 nav [aria-current=true] {color:var(--gold)}
 .marker {color:var(--aqua)}

@@ -21,6 +21,12 @@ use model::{App, Mode, Outcome, PreviewMessage};
 use ratatui::{Terminal, backend::CrosstermBackend};
 
 fn main() -> Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "doctor")
+    {
+        std::process::exit(zmx_picker::doctor::run());
+    }
     let backend = Backend::discover()?;
     let options = Options::parse(&backend);
     let mut anchor = options.anchor.clone();

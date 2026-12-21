@@ -104,8 +104,10 @@ Ratatui --> private socket --> zmx-pickerd <-- HTTP + SSE <-- browser
 The daemon shares discovery. Terminal actions and previews remain direct;
 the TUI falls back to CLI discovery without a daemon. Peers run
 `zmx-pickerd peer` over multiplexed SSH and only report their local rows.
-Check noninteractive SSH and the remote PATH if a host shows in the TUI
-but has no web chats.
+The web sidebar keeps every configured host visible. **Connecting** means
+no snapshot yet; **discovery unavailable** means discovery failed, not
+necessarily that the machine is offline. **No chats** means the snapshot
+has no chat rows. Only sessions with chat routes are selectable.
 
 Only visible ZMX sessions with a fresh Pi heartbeat and matching bridge
 qualify. The extension assigns a new route on reload, resume or fork. It
@@ -126,6 +128,29 @@ it can resume. Pending web messages are shown above the editor. They live
 in memory, not across runtime reloads or process exits.
 Acceptance is not a model response. Check the conversation before retrying
 an uncertain send. Drafts live in the open page only.
+
+### Diagnose one host
+
+Run `zmx-picker doctor alpha` (or another configured short hostname, including
+this machine's `hostname -s`). This noninteractive check shares a six-second
+deadline across all probes. It requests no fleet discovery or explicit repairs.
+As part of its normal housekeeping, `zmx list` may remove stale sockets on
+the target after a refused connection.
+
+- Uptime and `ZMX_SESSION_PREFIX= zmx list` run directly or over strict,
+  noninteractive SSH. The direct list counts visible sessions and fresh Pi
+  candidates at listing time; missing metadata makes the candidate count unknown
+  or a lower bound. A failed session lookup makes the whole list incomplete.
+- **Target registry** counts observed chat routes in that host's local snapshot,
+  via its Unix socket or `zmx-pickerd peer` over SSH. This is not the caller's
+  fleet cache. Zero chats does not establish that a bridge failed.
+- **Passive HTTP** fetches only `/style.css` on port 8444, pinned to the unique
+  matching Tailscale DNS label's IPv4 address. It does not test chat health.
+
+Exit `0` means all probes returned usable results (including empty lists),
+`1` means a probe failed, timed out or returned unusable data, and `2` means
+invalid usage or an unconfigured target. If SSH is confirmed but a command
+fails, check its availability on the remote noninteractive PATH.
 
 ### Local Markdown files
 
