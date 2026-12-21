@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use futures_util::future::join_all;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
@@ -15,12 +16,58 @@ use tokio::{
     time::{sleep, timeout},
 };
 use zmx_picker::{
-    backend::{Backend, HostSnapshot, HostState, load_host, ssh_options},
+    backend::{
+        AgentState, Backend, CreationError, HostSnapshot, HostState, SessionPlan, load_host,
+        ssh_options,
+    },
     directory, socket,
 };
 
 const DEADLINE: Duration = Duration::from_secs(6);
 const MAX: u64 = 4 << 20;
+
+// An older peer must NOT treat this as the legacy random-name creation operation.
+pub const CREATE_NAMED: &str = "create-named";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Creation {
+    key: String,
+    name: String,
+}
+
+impl Creation {
+    pub fn plan(&self, host: &HostSnapshot) -> Result<SessionPlan, CreationError> {
+        if self.key.len() != 32
+            || !self
+                .key
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(CreationError::Invalid("Invalid creation key."));
+        }
+        SessionPlan::new(
+            &host.name,
+            &self.name,
+            true,
+            host.sessions.iter(),
+            Some(&self.key),
+        )
+    }
+
+    fn chat<'a>(&self, host: &'a HostSnapshot, plan: &SessionPlan, pid: u32) -> Option<&'a str> {
+        host.sessions
+            .iter()
+            .find(|s| {
+                s.key == plan.key
+                    && s.state != AgentState::Pending
+                    && s.pi_pid == Some(pid)
+                    && s.pi_creation.as_deref() == Some(&self.key)
+            })?
+            .chat
+            .as_deref()
+    }
+}
 
 // SSH runs this fixed command, never a command containing browser input.
 pub fn peer() -> Result<()> {
@@ -31,7 +78,7 @@ pub fn peer() -> Result<()> {
     let op = serde_json::from_str::<Value>(&request)?;
     ensure!(matches!(
         op["op"].as_str(),
-        Some("local" | "watch" | "send")
+        Some("local" | "watch" | "send" | CREATE_NAMED)
     ));
     socket.write_all(request.as_bytes())?;
     std::thread::spawn(|| {
@@ -144,6 +191,46 @@ impl Registry {
         *self.demand.lock().unwrap() = std::time::Instant::now();
     }
 
+    async fn create_named(&self, target: &str, request: Creation) -> Result<Value> {
+        let mut hosts = self.hosts.clone();
+        let plan = {
+            let host = &hosts.borrow()[0];
+            ensure!(host.local && host.name == target, "wrong destination");
+            match request.plan(host) {
+                Ok(plan) => plan,
+                Err(CreationError::Invalid(_)) => return Ok(json!({"error":"invalid"})),
+                Err(CreationError::Conflict(_)) => return Ok(json!({"error":"conflict"})),
+            }
+        };
+        let output = timeout(
+            Duration::from_secs(35),
+            Command::new("zmx-thread")
+                .args([CREATE_NAMED, &plan.helper_name(), &request.key])
+                .args(plan.startup())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        ensure!(output.status.success());
+        match output.stdout.as_slice() {
+            b"conflict\n" => return Ok(json!({"error":"conflict"})),
+            b"invalid\n" => return Ok(json!({"error":"invalid"})),
+            _ => {}
+        }
+        #[derive(Deserialize)]
+        struct Started {
+            pid: u32,
+        }
+        let Started { pid } = serde_json::from_slice(&output.stdout)?;
+        // A stale snapshot or a same-name replacement must never supply the route.
+        let fleet = timeout(
+            Duration::from_secs(8),
+            hosts.wait_for(|fleet| request.chat(&fleet[0], &plan, pid).is_some()),
+        )
+        .await??;
+        Ok(json!({"id":request.chat(&fleet[0], &plan, pid).context("missing bridge")?}))
+    }
+
     pub async fn handle(self, mut client: UnixStream) -> Result<()> {
         let mut line = String::new();
         timeout(
@@ -173,6 +260,14 @@ impl Registry {
                 format!("{}\n", serde_json::to_string(host)?)
             };
             client.write_all(frame.as_bytes()).await?;
+            return Ok(());
+        }
+        if op == CREATE_NAMED {
+            let request: Creation = serde_json::from_value(req["request"].clone())?;
+            let reply = self
+                .create_named(req["host"].as_str().context("target")?, request)
+                .await?;
+            client.write_all(format!("{reply}\n").as_bytes()).await?;
             return Ok(());
         }
         ensure!(matches!(op, "watch" | "send"));
@@ -262,10 +357,84 @@ async fn discover(host: &HostSnapshot) -> HostSnapshot {
 }
 
 pub async fn open(host: &HostSnapshot, request: &Value) -> Result<(Pipe, Value)> {
-    timeout(DEADLINE, async {
+    let deadline = if request["op"] == CREATE_NAMED {
+        Duration::from_secs(50)
+    } else {
+        DEADLINE
+    };
+    timeout(deadline, async {
         let mut pipe = Pipe::connect(host, request).await?;
         let first = pipe.read().await?;
         Ok((pipe, first))
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn named_creation_requires_an_explicit_name_and_fixed_protocol() {
+        assert_ne!(CREATE_NAMED, "create");
+        for bad in [
+            json!({"key":KEY}),
+            json!({"key":KEY,"name":"n","command":"arbitrary"}),
+            json!({"name":"n"}),
+        ] {
+            assert!(serde_json::from_value::<Creation>(bad).is_err());
+        }
+        let target = HostSnapshot {
+            name: "alpha".into(),
+            local: false,
+            state: HostState::Reachable,
+            sessions: vec![],
+        };
+        for bad in [
+            json!({"key":"bad","name":"n"}),
+            json!({"key":KEY.to_uppercase(),"name":"n"}),
+            json!({"key":KEY,"name":"--help"}),
+        ] {
+            assert!(matches!(
+                serde_json::from_value::<Creation>(bad)
+                    .unwrap()
+                    .plan(&target),
+                Err(CreationError::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn replay_needs_the_same_nonpending_pi_and_verified_bridge() {
+        let request = Creation {
+            key: KEY.into(),
+            name: "  study  ".into(),
+        };
+        let mut host: HostSnapshot = serde_json::from_value(json!({
+            "name":"alpha", "local":true, "state":"Reachable", "sessions":[{
+                "key":{"host":"alpha","name":"study"},"title":"study", "clients":0,
+                "state":"Waiting", "active_jobs":0,"background":0,"subagents":0,"compacting":false,
+                "move_token":"", "pi_pid":42,"chat":"route", "pi_creation":KEY
+            }]
+        }))
+        .unwrap();
+        let plan = request.plan(&host).unwrap();
+        assert_eq!(plan.startup(), ["fish", "-ilC", "pi"]);
+        assert_eq!(request.chat(&host, &plan, 42), Some("route"));
+        assert_eq!(request.chat(&host, &plan, 43), None);
+        host.sessions[0].state = AgentState::Pending;
+        assert!(matches!(
+            request.plan(&host),
+            Err(CreationError::Conflict(_))
+        ));
+        assert_eq!(request.chat(&host, &plan, 42), None);
+        host.sessions[0].state = AgentState::Waiting;
+        host.sessions[0].pi_creation = None;
+        assert!(matches!(
+            request.plan(&host),
+            Err(CreationError::Conflict(_))
+        ));
+        assert_eq!(request.chat(&host, &plan, 42), None);
+    }
 }

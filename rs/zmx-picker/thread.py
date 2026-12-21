@@ -24,7 +24,7 @@ CONTROL = HOME / ".local/state/zmx-threads/control"
 SESSIONS = HOME / ".pi/agent/sessions"
 HOST = socket.gethostname().split(".", 1)[0]
 os.environ["ZMX_SESSION_PREFIX"] = ""
-os.umask(0o077)
+ORIGINAL_UMASK = os.umask(0o077)
 FORK = ("id", "name", "daemon", "pi", "file")
 REJECTIONS = {b"collision": "Destination name taken", b"missing-directory": "Destination directory missing"}
 
@@ -48,7 +48,10 @@ def rows():
 
 
 def save(item):
-    path = record(item["name"])
+    write_record(record(item["name"]), item)
+
+
+def write_record(path, item):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         tmp.write(json.dumps(item).encode())
@@ -206,17 +209,93 @@ def verify_fork(original, copied):
     )
 
 
-def launch(item, data):
+def socket_path(name):
+    # Match ZMX's socketDir/getSocketPath, including the NUL in sockaddr_un.
+    if "ZMX_DIR" in os.environ:
+        directory = os.environ["ZMX_DIR"]
+    elif "XDG_RUNTIME_DIR" in os.environ:
+        directory = os.environ["XDG_RUNTIME_DIR"] + "/zmx"
+    else:
+        directory = os.environ.get("TMPDIR", "/tmp").rstrip("/") + f"/zmx-{os.getuid()}"
+    path = directory + "/" + name
+    return Path(path) if len(os.fsencode(path)) < (104 if sys.platform == "darwin" else 108) else None
+
+
+def pi_startup(startup):
+    require(startup == ["fish", "-ilC", "pi"], "Unsupported startup command")
+    return startup
+
+
+def creation_receipt(key):
+    require(re.fullmatch("[0-9a-f]{32}", key), "Invalid creation key")
+    return ROOT / (key + ".create")
+
+
+def create_pi(action, name, path, request):
+    address = socket_path(name)
+    if not address or len(name.encode()) > 64 or name != name.strip():
+        return "invalid"
+    if path.exists() and json.loads(path.read_bytes()).get("pending"):
+        return "conflict"
+    row = rows().get(name)
+    if action == "create-named":
+        key, *startup = request
+        receipt = creation_receipt(key)
+        pi_startup(startup)
+        if receipt.exists():
+            previous = json.loads(receipt.read_bytes())
+            if previous["name"] != name or (row and row.get("pi_creation") != key):
+                return "conflict"
+            # The creation label survives Pi exits. Only a confirmed receipt identifies the original Pi.
+            require(previous.get("daemon") and previous.get("pi") and row and row.get("pi_pid"), "Start unconfirmed")
+            if (identity(row), row["pi_pid"]) != (previous["daemon"], previous["pi"]):
+                return "conflict"
+            return confirm_pi(receipt, name, row)
+    if row:
+        return "conflict"
+    # Also catch case/normalization aliases, hidden sockets and dangling symlinks.
+    try:
+        address.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        return "conflict"
+    if action == "check-pi":
+        return "pi-ready-v1"
+    if action == "attach-pi":
+        # Standalone remote TUI: decode the name here, never in the SSH shell.
+        os.umask(ORIGINAL_UMASK)
+        return os.execvp("zmx", ["zmx", "attach", name, *pi_startup(request)])
+    # Exclusive creation binds a key across names, which have separate move locks.
+    with receipt.open("x") as file:
+        json.dump(dict(name=name), file)
+    row = launch(dict(name=name, id=key, cwd="."), None, startup=startup)
+    return confirm_pi(receipt, name, row) if row else "conflict"
+
+
+def confirm_pi(receipt, name, row):
+    write_record(receipt, dict(name=name, daemon=identity(row), pi=row["pi_pid"]))
+    return json.dumps({"pid": int(row["pi_pid"])})
+
+
+def launch(item, data, *, startup=None):
     name = item["name"]
-    require(name not in rows(), "Destination session already exists")
+    if name in rows():
+        if startup:
+            return None
+        raise ValueError("Destination session already exists")
     cwd = HOME / item["cwd"]
     require(cwd.is_dir(), "Working directory missing on destination")
     # Use an actual terminal: redirected stdin breaks interactive Pi on macOS.
     # attach only runs the command on creation, never in a colliding shell.
     with tempfile.TemporaryDirectory() as directory:
-        # This bootstrap PTY drains output but cannot answer Fish's device queries.
-        args = ["zmx", "attach", "--labels", "thread_id=" + item["id"], name]
-        args.extend(["fish", "-il", "--features=no-query-term"])
+        if startup:
+            # ZMX applies --labels even on an existing session. Only a newly created
+            # session executes start-pi, so a racing shell cannot acquire our marker.
+            args = ["zmx", "attach", name, "zmx-thread", "start-pi", item["id"], *startup]
+        else:
+            args = ["zmx", "attach", "--labels", "thread_id=" + item["id"], name]
+            args.extend(["fish", "-il", "--features=no-query-term"])
         if data:
             snapshot = Path(directory) / "session.jsonl"
             snapshot.write_bytes(data)
@@ -244,6 +323,14 @@ def launch(item, data):
                     break
                 row = rows().get(name, {})
                 path = record(name)
+                # A brand-new Pi can be ready before it persists its first JSONL.
+                # The daemon independently verifies the private chat socket.
+                if startup:
+                    if row.get("pi_pid"):
+                        require(row.get("pi_creation") == item["id"], "Unrelated Pi; inspect destination")
+                        if row.get("pi_state") == "waiting":
+                            return row
+                    continue
                 if row.get("thread_id") != item["id"] or not path.exists():
                     continue
                 fresh = json.loads(path.read_bytes())
@@ -273,6 +360,27 @@ def main(action, *args):
         info.st_uid == os.getuid() and stat.S_ISDIR(info.st_mode) and not info.st_mode & 0o077,
         "Unsafe move directory",
     )
+    if action == "start-pi":
+        key, *startup = args
+        pi_startup(startup)
+        name = os.environ["ZMX_SESSION"]
+        require(json.loads(creation_receipt(key).read_bytes())["name"] == name, "Wrong session")
+        zmx("set", name, "pi_creation=" + key)
+        # The bootstrap PTY drains output but cannot answer Fish's device queries.
+        return os.execvp(startup[0], [startup[0], "--features=no-query-term", *startup[1:]])
+    if action in ("check-pi", "attach-pi", "create-named"):
+        encoded, *request = args
+        require((action == "check-pi") == (not request), "Invalid request")
+        name = bytes.fromhex(encoded).decode()
+        try:
+            path = record(name)
+        except ValueError:
+            return print("invalid")
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = create_pi(action, name, path, request)
+            require(action != "attach-pi", "Session no longer available")
+            return print(result)
     if action == "list":
         # Legacy pickers ask for an unreachable host's cache. Never substitute local rows.
         return None if args else listing()

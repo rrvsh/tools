@@ -1,7 +1,12 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
 const nav = $("nav");
-let source, current, following = true, busy = true, count, lastSidebar;
+const picker = $("#new-session"), sessionName = $("#new-name");
+let source, current, reader, busy = true, count, lastSidebar;
+let creation, creationError, heartbeat, lastEvent = 0;
+let renderFrame, pendingFrame;
+if (window.isSecureContext && "serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => console.warn("Offline launch unavailable"));
 let keyboardOpen = false, connected = false, supportsQueue = false;
 let restore = history.state?.id;
 const drafts = new Map();
@@ -10,16 +15,21 @@ const deliveries = new Map();
 let retryTimer, retryDelay = 500;
 
 function highlight() {
-  const rows = nav.querySelectorAll("button");
+  const rows = nav.querySelectorAll("button[data-id]");
   for (const row of rows) row.ariaCurrent = String(row.dataset.id === current);
-  const notice = rows.length ? "" : nav.querySelector("[data-discovery-incomplete]")
-    ? "Discovery incomplete." : "No chats.";
+  for (const button of nav.querySelectorAll("[data-host]")) {
+    button.disabled = !!creation;
+    button.setAttribute("aria-busy", String(creation?.host === button.dataset.host));
+  }
+  const notice = creation ? "Starting Pi on " + creation.host + "…" :
+    creationError || (rows.length ? "" : nav.querySelector("[data-discovery-incomplete]")
+      ? "Discovery incomplete." : "Choose a host to start Pi.");
   if ($("#picker-notice").textContent !== notice) $("#picker-notice").textContent = notice;
 }
 
 function setStatus(state) {
   const status = $("#status");
-  $("#retry").hidden = state !== "offline";
+  $("#retry").hidden = !["offline","reconnecting"].includes(state);
   status.dataset.state = state;
   const row = nav.querySelector('[aria-current="true"]')?.dataset;
   const parts = [];
@@ -45,11 +55,6 @@ function sizeEditor() {
   box.style.height = box.scrollHeight + "px";
 }
 window.addEventListener("resize", sizeEditor);
-
-// Keep the newest turn visible as the editor grows or a mobile keyboard opens.
-const logSize = new ResizeObserver(() => {
-  if (current && following) latest();
-});
 
 // Resolve only explicit Markdown nodes, while the template is still inert.
 function prepareFiles(content) {
@@ -113,6 +118,19 @@ function prepareFiles(content) {
       continue;
     }
     const url = origin + file.url;
+    if (/^https:\/\/[a-z0-9.-]+:8446\/site\//i.test(file.preview || "")) {
+      const preview = document.createElement("a");
+      preview.href = file.preview;
+      preview.target = "_blank";
+      preview.rel = "noopener noreferrer";
+      preview.textContent = (embed ? node.alt : node.textContent) || file.name;
+      const download = document.createElement("a");
+      download.href = url + "&download";
+      download.textContent = "Download";
+      download.setAttribute("aria-label", "Download " + file.name);
+      (node.parentElement.closest("a") || node).replaceWith(preview, " · ", download);
+      continue;
+    }
     if (!embed) {
       node.href = url + "&download";
       node.title = file.name;
@@ -158,11 +176,6 @@ function prepareFiles(content) {
     node.replaceWith(card);
   }
 }
-
-// Late image dimensions must not push the newest message below the viewport.
-$("#chat").addEventListener("load", e => {
-  if (following && e.target.matches(".markdown img")) latest();
-}, true);
 
 function prepareMarkdown(content) {
   for (const table of content.querySelectorAll(".markdown table")) {
@@ -244,165 +257,272 @@ function controls() {
   if ($("#notice").textContent !== notice) $("#notice").textContent = notice;
 }
 
-function latest() {
-  if ($("#history").contains(document.activeElement)) {
-    const log = $("#log");
-    following = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
-    $("#latest").hidden = following;
-    return;
+function paint(state) {
+  const earlier = $("#earlier")?.disabled;
+  const prompt = state.html !== undefined ? reconcile(reader, state) : null;
+  if (state.preview || state.live) {
+    const group = $("#history .activity[data-running=true]");
+    if (group) activitySummary(group, false);
   }
-  following = true;
-  $("#latest").hidden = true;
-  $("#log").scrollTop = $("#log").scrollHeight;
+  renderPreview(reader.live, state);
+  connected = true;
+  busy = reader.busy = state.busy;
+  reader.count = count;
+  supportsQueue = Array.isArray(state.queue);
+  const queue = $("#queue");
+  const entries = JSON.stringify(state.queue);
+  if (queue.dataset.entries !== entries) {
+    queue.dataset.entries = entries;
+    queue.replaceChildren();
+    for (const item of state.queue || []) {
+      const line = document.createElement("div");
+      const mode = document.createElement("b");
+      mode.textContent = item.failed ? "Unconfirmed " : item.mode === "followUp" ? "↳ follow-up " : "↳ steer ";
+      line.title = item.text;
+      line.append(mode, item.text);
+      queue.append(line);
+    }
+  }
+  setStatus(busy ? "working" : "idle");
+  controls();
+  if (earlier && state.html !== undefined) reader.log.focus({preventScroll:true});
+  reader.layout(prompt);
+}
+
+// Coalesce snapshots without losing a full history frame behind a later delta.
+function schedulePaint() {
+  if (renderFrame || !pendingFrame) return;
+  renderFrame = requestAnimationFrame(() => {
+    renderFrame = null;
+    const selection = getSelection();
+    if (!selection.isCollapsed && reader.log.contains(selection.anchorNode)) return;
+    const state = pendingFrame;
+    pendingFrame = null;
+    paint(state);
+  });
+}
+document.addEventListener("selectionchange", schedulePaint);
+
+function disconnect() {
+  clearTimeout(retryTimer);
+  clearTimeout(heartbeat);
+  cancelAnimationFrame(renderFrame);
+  pendingFrame = renderFrame = retryTimer = null;
+  source?.close();
+  source = null;
+}
+
+function retry() {
+  if (retryTimer != null) return;
+  retryTimer = setTimeout(() => connect(), retryDelay);
+  retryDelay = Math.min(retryDelay * 2, 10000);
 }
 
 function connect(sidebarOnly = false) {
-  clearTimeout(retryTimer);
-  retryTimer = null;
-  source?.close();
+  disconnect();
   const stream = source = new EventSource(current && !sidebarOnly ? "/events?id=" + current + "&count=" + count : "/events");
+  const lost = () => {
+    if (source !== stream) return;
+    disconnect();
+    if (current) {
+      connected = false;
+      controls();
+      setStatus("reconnecting");
+    } else $("#picker-notice").textContent = "Reconnecting…";
+    retry();
+  };
+  const alive = () => {
+    lastEvent = Date.now();
+    clearTimeout(heartbeat);
+    heartbeat = setTimeout(lost, 36000);
+  };
+  alive();
   const on = (type, fn) => stream.addEventListener(type, e => {
-    if (source === stream) fn(e);
+    if (source !== stream) return;
+    alive();
+    fn(e);
   });
+  on("heartbeat", () => {});
+  on("error", lost);
   on("sidebar", e => {
-    const changed = lastSidebar !== e.data;
-    if (!changed && !sidebarOnly) return;
-    lastSidebar = e.data;
-    const focused = nav.contains(document.activeElement) && document.activeElement.dataset.id;
-    if (changed) {
+    const focused = nav.querySelector("button:focus")?.dataset;
+    if (lastSidebar !== e.data) {
+      lastSidebar = e.data;
       nav.innerHTML = e.data;
       htmx.process(nav);
-      highlight();
+      if (focused) {
+        const old = Array.from(nav.querySelectorAll("button")).find(b => focused.id ?
+          b.dataset.id === focused.id : b.dataset.host === focused.host);
+        (old || nav).focus({preventScroll:true});
+      }
     }
-    const selected = Array.from(nav.querySelectorAll("button")).find(row => row.dataset.id === current);
+    highlight();
+    if (!current) retryDelay = 500;
+    const selected = Array.from(nav.querySelectorAll("[data-id]")).find(row => row.dataset.id === current);
     if (selected) {
       $("#chat-title").textContent = selected.querySelector(".session-title").textContent;
       setStatus($("#status").dataset.state);
-      if (sidebarOnly && retryTimer == null) {
-        retryTimer = setTimeout(() => {
-          if (source === stream) connect();
-        }, retryDelay);
-        retryDelay = Math.min(retryDelay * 2, 10000);
-      }
+      if (sidebarOnly) retry();
     }
-    if (restore) {
-      const target = Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === restore);
+    if (restore && !picker.open) {
+      const target = Array.from(nav.querySelectorAll("[data-id]")).find(b => b.dataset.id === restore);
       if (target) { restore = null; target.click(); }
     }
-    if (focused) (Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === focused) || nav.querySelector("button") || nav).focus();
+    openCreated();
   });
   on("turn", e => {
     retryDelay = 500;
-    const state = JSON.parse(e.data);
-    const log = $("#log"), height = log.scrollHeight;
-    const earlier = $("#earlier")?.disabled;
-    if (state.html !== undefined) {
-      const history = $("#history");
-      // Preserve expanded tools and text selection in unchanged completed turns.
-      const next = document.createElement("template");
-      next.innerHTML = state.html;
-      prepareFiles(next.content);
-      prepareMarkdown(next.content);
-      groupActivity(next.content, state.busy && !state.live);
-      const expanded = new Set(Array.from(history.querySelectorAll(".activity details[open]"), d => d.dataset.key).filter(Boolean));
-      // A group can gain or lose its first item as the history window slides.
-      const visibleGroups = new Set(Array.from(history.querySelectorAll(".activity[open] details"), d => d.dataset.key).filter(Boolean));
-      const active = document.activeElement;
-      const focused = history.contains(active) && active.matches("summary") ? active.parentElement.dataset.key : null;
-      const focusGroup = active?.parentElement?.classList.contains("activity");
-      for (const row of next.content.querySelectorAll(".activity details")) {
-        if (expanded.has(row.dataset.key)) row.open = true;
-        if (visibleGroups.has(row.dataset.key)) row.closest(".activity").open = true;
-      }
-      const size = next.content.children.length;
-      if (earlier) history.replaceChildren(next.content);
-      else {
-        for (const [i, node] of Array.from(next.content.children).entries()) {
-          const old = history.children[i];
-          if (!old) history.append(node);
-          else if (old.innerHTML !== node.innerHTML || old.tagName !== node.tagName) old.replaceWith(node);
-        }
-        while (history.children.length > size) history.lastElementChild.remove();
-      }
-      if (focused && !active.isConnected) {
-        const target = Array.from(history.querySelectorAll("details")).find(row =>
-          row.dataset.key === focused && row.classList.contains("activity") === focusGroup);
-        target?.firstElementChild.focus({preventScroll:true});
-      }
-    }
-    if (state.live) {
-      const group = $("#history .activity[data-running=true]");
-      if (group) activitySummary(group, false);
-    }
-    $("#live div").textContent = state.live;
-    $("#live").hidden = !state.live;
-    connected = true;
-    busy = state.busy;
-    supportsQueue = Array.isArray(state.queue);
-    const queue = $("#queue");
-    const entries = JSON.stringify(state.queue);
-    if (queue.dataset.entries !== entries) {
-      queue.dataset.entries = entries;
-      queue.replaceChildren();
-      for (const item of state.queue || []) {
-        const line = document.createElement("div");
-        const mode = document.createElement("b");
-        mode.textContent = item.failed ? "Unconfirmed " : item.mode === "followUp" ? "↳ follow-up " : "↳ steer ";
-        line.title = item.text;
-        line.append(mode, item.text);
-        queue.append(line);
-      }
-    }
-    setStatus(busy ? "working" : "idle");
-    controls();
-    if (earlier && state.html !== undefined) {
-      log.scrollTop += log.scrollHeight - height;
-      log.focus({preventScroll:true});
-    }
-    else if (following) latest();
+    pendingFrame = {...pendingFrame, ...JSON.parse(e.data)};
+    schedulePaint();
   });
-  for (const type of ["gone","error"]) on(type, () => {
-    if (type === "gone") {
-      // Keep receiving sidebar updates even when the selected runtime vanishes.
-      stream.close();
-      connect(true);
-    }
-    if (current) {
-      connected = false;
-      busy = true;
-      controls();
-      setStatus(type === "gone" ? "offline" : "reconnecting");
-    }
+  on("gone", () => {
+    // Only a reappearance of this exact runtime can resume its conversation.
+    connected = false;
+    controls();
+    setStatus("offline");
+    connect(true);
   });
 }
 
+function resume() {
+  if (!document.hidden && (!source || Date.now() - lastEvent > 15000 || (current && !connected)))
+    connect();
+}
+window.addEventListener("online", resume);
+document.addEventListener("visibilitychange", resume);
+
+function pickerControls(notice = "", invalid = false) {
+  sessionName.readOnly = !!creation;
+  sessionName.setAttribute("aria-invalid", String(invalid));
+  $("#new-create").disabled = !!creation || !sessionName.value.trim();
+  $("#new-cancel").textContent = creation ? "Close" : "Cancel";
+  $("#new-session p").hidden = !!creation;
+  $("#new-notice").textContent = notice;
+}
+
+function showPicker(host) {
+  if (creation || picker.open) return;
+  // A preceding chat request must not navigate out of the picker.
+  htmx.trigger(nav, "htmx:abort");
+  $("#new-host").textContent = host;
+  sessionName.value = "";
+  pickerControls();
+  // Back dismisses only the picker, leaving any open conversation untouched.
+  if (!history.state?.newSession) history.pushState({id:current, newSession:host}, "");
+  picker.showModal();
+}
+
+function dismissPicker() {
+  if (!picker.open) return;
+  // Closing cannot undo a POST, but it cancels any pending navigation.
+  if (creation?.id) {
+    htmx.trigger(nav, "htmx:abort");
+    creation = null;
+    creationError = "Pi started. Check the session list.";
+    highlight();
+  }
+  picker.close("cancel");
+  if (history.state?.newSession) history.back();
+}
+
+picker.onclose = () => {
+  // Sidebar replacement and #chat history traversal can both remove the opener's focus.
+  if (picker.returnValue !== "cancel" || picker.open) return;
+  if (document.activeElement !== document.body && !picker.contains(document.activeElement)) return;
+  const host = $("#new-host").textContent;
+  const button = Array.from(nav.querySelectorAll("[data-host]:enabled")).find(b => b.dataset.host === host);
+  (button || nav).focus({preventScroll:true});
+};
+
+nav.addEventListener("click", e => {
+  const host = e.target.closest("[data-host]")?.dataset.host;
+  if (host) showPicker(host);
+});
+$("#new-cancel").onclick = dismissPicker;
+picker.oncancel = e => { e.preventDefault(); dismissPicker(); };
+sessionName.oninput = () => pickerControls();
+picker.onkeydown = e => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if ((e.key === "Enter" && e.target === sessionName) ||
+      (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "p")) {
+    e.preventDefault();
+    if (!e.repeat && !$("#new-create").disabled) sessionName.form.requestSubmit();
+  }
+};
+
+function openCreated() {
+  if (!creation?.id || creation.opening || !picker.open) return;
+  const target = Array.from(nav.querySelectorAll("[data-id]")).find(b => b.dataset.id === creation.id);
+  if (!target) return;
+  creation.opening = true;
+  target.click();
+}
+
+function creationFailed(notice, invalid = false) {
+  creation = null;
+  if (picker.open) {
+    pickerControls(notice, invalid);
+    sessionName.focus();
+  } else creationError = notice;
+  highlight();
+}
+
+sessionName.form.onsubmit = async e => {
+  e.preventDefault();
+  const name = sessionName.value.trim();
+  if (!picker.open || creation || !name) return;
+  const host = $("#new-host").textContent;
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+  const request = creation = {host};
+  creationError = "";
+  pickerControls("Starting Pi…");
+  highlight();
+  try {
+    const res = await fetch("/sessions/" + encodeURIComponent(host), {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({key,name}), signal:AbortSignal.timeout(55000)
+    });
+    if (res.status === 400 || res.status === 409) {
+      const reason = (await res.text()).trim();
+      return creationFailed(reason || "Choose another session name.", true);
+    }
+    if (!res.ok) throw Error();
+    const {id} = await res.json();
+    if (typeof id !== "string" || !id) throw Error();
+    request.id = id;
+  } catch {
+    return creationFailed("Start unconfirmed. Check " + host + " before retrying.");
+  }
+  if (!picker.open) {
+    creation = null;
+    creationError = "Pi started. Check the session list.";
+    highlight();
+    return;
+  }
+  openCreated();
+  setTimeout(() => { if (creation === request) dismissPicker(); }, 12000);
+};
+
 function select(id, push) {
   const previous = current;
-  logSize.disconnect();
+  reader?.save();
+  reader = null;
   current = id;
   retryDelay = 500;
   connected = supportsQueue = false;
-  busy = following = true;
-  count = 32;
+  busy = true;
+  count = positions.get(id)?.count || 32;
   $("main").classList.toggle("selected", !!id);
   $("aside .skip").hidden = !id;
   restore = null;
   if (push) {
-    if (history.state?.id) history.replaceState({id}, "", "#chat");
+    if (history.state?.id || history.state?.newSession) history.replaceState({id}, "", "#chat");
     else history.pushState({id}, "", "#chat");
   }
   if (id) {
     $("textarea").value = drafts.get(id)?.text || "";
     sizeEditor();
-    const log = $("#log");
-    logSize.observe(log);
-    function trackPosition() {
-      following = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
-      $("#latest").hidden = following;
-    }
-    log.onscroll = trackPosition;
-    // Expanding a tool can move the last turn offscreen without a scroll event.
-    log.addEventListener("toggle", trackPosition, true);
+    reader = new Reader(id);
     controls();
   } else $("#chat").replaceChildren();
   highlight();
@@ -427,12 +547,19 @@ document.addEventListener("click", e => {
 document.addEventListener("htmx:afterSwap", e => {
   if (e.detail.target.id === "chat") {
     const id = $("#chat header").dataset.id;
+    if (creation?.id === id) {
+      creation = null;
+      picker.close("created");
+    }
     select(id, history.state?.id !== id);
   }
 });
 window.onpopstate = e => {
-  const button = Array.from(nav.querySelectorAll("button")).find(b => b.dataset.id === e.state?.id);
-  if (button) button.click();
+  if (e.state?.newSession) { showPicker(e.state.newSession); return; }
+  if (picker.open) dismissPicker();
+  if ((e.state?.id ?? null) === (current ?? null)) return;
+  const button = Array.from(nav.querySelectorAll("[data-id]")).find(b => b.dataset.id === e.state?.id);
+  if (e.state?.id && button) button.click();
   else select(null, false);
 };
 nav.onkeydown = e => {
@@ -444,7 +571,7 @@ nav.onkeydown = e => {
   }
   if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
   e.preventDefault();
-  const rows = Array.from(nav.querySelectorAll("button"));
+  const rows = Array.from(nav.querySelectorAll("button:enabled"));
   const index = rows.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1);
   rows[index]?.focus();
 };
@@ -473,7 +600,9 @@ $("#chat").onclick = async e => {
     const target = Array.from(fragment.closest(".markdown").querySelectorAll("[data-slug]"))
       .find(h => h.dataset.slug === fragment.dataset.fragment);
     target?.focus({preventScroll:true});
+    reader.follow = false;
     target?.scrollIntoView({block:"start"});
+    reader.remember();
     return;
   }
   if (e.target.matches(".code-bar button")) {
@@ -507,7 +636,8 @@ $("#chat").onclick = async e => {
   }
   switch (e.target.id) {
     case "back": history.back(); return;
-    case "latest": $("#message").focus(); latest(); return;
+    case "gap":
+    case "latest": reader.log.focus({preventScroll:true}); reader.end(); return;
     case "retry": setStatus("reconnecting"); connect(); return;
     case "earlier": count *= 2; e.target.disabled = true; connect(); return;
   }
@@ -522,6 +652,7 @@ $("#chat").onsubmit = async e => {
   const key = previous?.text === draft.text && previous.mode === mode ? previous.key :
     Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
   const delivery = { text:draft.text, mode, key, sending:true, notice:"Sending…" };
+  if (!busy && reader.remaining <= 2) reader.sent = draft.text;
   deliveries.set(id, delivery);
   controls();
   try {
@@ -529,7 +660,10 @@ $("#chat").onsubmit = async e => {
       method:"POST", headers:{"Content-Type":"application/json"},
       body:JSON.stringify({key,mode,text:delivery.text}), signal:AbortSignal.timeout(12000)
     });
-    if (res.status === 409) delivery.notice = "Not queued. Check Pi and try again.";
+    if (res.status === 409) {
+      if (current === id) reader.sent = null;
+      delivery.notice = "Not queued. Check Pi and try again.";
+    }
     else if (res.status === 202) {
       deliveries.delete(id);
       if (drafts.get(id)?.text === delivery.text) {
@@ -547,7 +681,8 @@ $("#chat").onsubmit = async e => {
     controls();
   }
 };
-window.addEventListener("pagehide", () => source?.close());
+window.addEventListener("pagehide", disconnect);
 window.addEventListener("pageshow", e => { if (e.persisted) connect(); });
+if (history.state?.newSession) showPicker(history.state.newSession);
 highlight();
 connect();

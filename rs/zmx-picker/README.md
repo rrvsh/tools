@@ -27,7 +27,8 @@ It shows:
 | Key | Action |
 | --- | --- |
 | `Enter` | Open the selected session |
-| `n` | Create a session on the selected host |
+| `n` | Name a session on the selected host |
+| `Ctrl-P` | In the new-session dialog, create the named session and start Pi |
 | `r` | Rename the selected session |
 | `m` | Move a thread to another host |
 | `x` | Stop a live session after confirmation |
@@ -37,7 +38,11 @@ It shows:
 | `q` or `Ctrl-C` | Close the picker without attaching |
 
 Arrow keys and `j`/`k` move between sessions. `Ctrl-U` clears text in create and
-rename dialogs.
+rename dialogs. `Enter` in the new-session dialog still opens an existing
+session or creates a shell. `Ctrl-P` requires an unused name, as does web
+creation. Both trim surrounding spaces, accept printable names up to 64 UTF-8
+bytes (less for long socket directories), and reject `/`, a leading dash,
+`.` and `..`. Hidden sessions and pending moves also block creation.
 
 ## Design
 
@@ -53,6 +58,15 @@ The Fish integration starts the picker in chooser mode, then keeps ownership of
 attach, detach, startup-session cleanup, remote exit handling, and `zmx-murder`.
 The chooser writes its result to a private temporary file so the TUI can continue
 to use the terminal directly.
+
+`Ctrl-P` and the web picker share the Rust session plan (host, name, conflict
+checks and `fish -ilC pi` startup) and the destination `zmx-thread` preflight.
+Update the destination helper before using `Ctrl-P`, and both daemons for web
+creation. Incompatible peers fail closed; normal terminal open still works.
+ZMX has no atomic create-only CLI. Avoid creating the same name concurrently:
+a separate client can still win the race after the terminal check and before
+Fish attaches. The web bootstrap never sends terminal input and only marks
+ownership in a command executed on creation, not on an existing session.
 
 ## Configuration
 
@@ -73,9 +87,26 @@ does not move a session out of the service.
 
 ## Pi web picker
 
-Open `http://<hostname>:8444` on the tailnet. Pick a running Pi session,
-type a message and press Enter (↑) to send or steer. Alt+Enter (↳) queues
-a follow-up after the current task. Shift+Enter inserts a newline.
+Open `https://<node>.<tailnet>.ts.net:8445/` to install the app from the
+browser. The title and launcher name are the local hostname. Direct
+`http://<hostname>:8444` still works but cannot install the service worker.
+Offline launch offers retry, not a cached transcript or offline submissions.
+
+Select a reachable host (+) and enter a name to start Pi in a persistent
+ZMX session in that host’s home directory. The bootstrap uses a private PTY
+and disables Fish terminal queries it cannot answer. Exiting Pi leaves Fish.
+
+`POST /sessions/{host}` accepts only `key` (32 lowercase hex digits) and
+`name` in a JSON object. The key identifies a request, never the session name.
+The destination records the key under the private move directory. A retry
+with the same key and name can recover the same live Pi, not launch a second
+one. Success returns `{"id":"<verified chat route>"}`; 400 means invalid
+input and 409 means a conflict. For any other error, check the picker before
+retrying. Older peers never fall back to creating a random name.
+
+Pick a running session, type a message and press Enter (↑) to send or steer.
+Alt+Enter (↳) queues a follow-up after the current task. Shift+Enter inserts
+a newline.
 In the web picker ● means working or compacting, ◆ means only background
 jobs or subagents are running, and ! means idle or waiting.
 Escape focuses the scrollable conversation, then returns to the session
@@ -85,7 +116,19 @@ Use a new Pi session or reload the extension after installation.
 Set `PI_WEB_DISABLE=1` before starting Pi to exclude that process.
 
 **Anyone who can reach this port can read and direct the listed Pi agents,
-including remote ones.** Restrict port 8444 in tailnet policy accordingly.
+including remote ones, and start new sessions.** Restrict 8444–8446 in
+tailnet policy accordingly. On each participating host, check existing
+`tailscale serve status` routes and configure only unused HTTPS ports:
+
+```sh
+sudo tailscale serve --bg --https=8445 "unix:$HOME/.local/state/zmx-threads/web-v2.sock"
+sudo tailscale serve --bg --https=8446 "unix:$HOME/.local/state/zmx-threads/sites-v2.sock"
+```
+
+These are private Serve routes, never Funnel. The daemon accepts HTTPS proxy
+traffic only on separate Unix sockets inside its owner-only state directory.
+Use the same DNS suffix across hosts; peer attachments require the corresponding
+routes on the session host. For direct HTTP:
 The app binds the node's Tailscale IPv4 address, not a wildcard. There is no
 second login or Serve route. Host and origin checks protect browser requests,
 not against authorised tailnet clients. On macOS allow the daemon's incoming
@@ -113,8 +156,13 @@ Only visible ZMX sessions with a fresh Pi heartbeat and matching bridge
 qualify. The extension assigns a new route on reload, resume or fork. It
 reads the active branch, not model context or terminal output. The daemon
 shares a subscription between viewers of the same history window; snapshots
-replace missing updates after reconnect. Only completed Pi replies render
-as GitHub Flavored Markdown. Consecutive tools and visible session events
+replace missing updates after reconnect. Streaming replies render GFM blocks and open fences as they arrive;
+the last incomplete paragraph remains plain text until settled. A final
+render reconciles formatting. Latest or End explicitly follows a running
+turn. Scrolling up, selecting text or opening a tool stops following.
+The reader keeps per-session positions in this page, not persistent storage.
+The SSE client retries interrupted connections with capped backoff and
+checks a 12-second heartbeat. Recovery never resends input. Consecutive tools and visible session events
 collapse between conversational messages. Tool names and plain output can
 still contain secrets; arguments and private reasoning are not forwarded.
 Counts and elapsed times cover the loaded activity, not the whole session.
@@ -157,7 +205,16 @@ fails, check its availability on the remote noninteractive PATH.
 In completed Pi replies, `[label](/absolute/path)` downloads a file and
 `![label](/absolute/path)` shows a preview and a download link. Use
 `%20` for spaces. Images open at full size, audio and video use native
-controls, and other types (including SVG and HTML) stay download-only.
+controls. HTML links open on a separate sandboxed site origin with a
+secondary download. Other non-media types (including SVG) stay download-only.
+
+Use a dedicated subdirectory of `~/Agents/artifacts` for each static site.
+Linking HTML there grants access to supported static files in its directory
+and children, including JS and JSON. Do not mix private data with the site.
+Elsewhere in the allowlist, only the single HTML file is exposed. Use relative
+URLs, not absolute root paths. Hidden paths, symlinks, hard links, directory
+listing, service workers and external requests are not supported. A refresh
+reads updated files; removing the entry file invalidates access while absent.
 External HTTPS images load only on request. User text, code and tool output
 never request files.
 

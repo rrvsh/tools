@@ -88,6 +88,11 @@ fn signer(key: &[u8; 32], identity: &str, path: &str) -> Signer {
     mac
 }
 
+fn site_directory(home: &Path, root: &Path) -> bool {
+    root.strip_prefix(home.join("Agents/artifacts"))
+        .is_ok_and(|path| !path.as_os_str().is_empty())
+}
+
 fn describe(home: &Path, key: &[u8; 32], path: &str) -> Option<Value> {
     let p = Path::new(path);
     if !allowed(home, p) || p.canonicalize().ok()? != p {
@@ -101,9 +106,32 @@ fn describe(home: &Path, key: &[u8; 32], path: &str) -> Option<Value> {
     let identity = format!("{}-{}", info.dev(), info.ino());
     let mac = signer(key, &identity, path).finalize().into_bytes();
     let encoded = utf8_percent_encode(path, NON_ALPHANUMERIC);
-    Some(
-        json!({"url":format!("/files/{identity}/{mac:x}?path={encoded}"),"name":p.file_name()?.to_str()?,"type":kind(p),"size":info.len()}),
-    )
+    let mut result = json!({"url":format!("/files/{identity}/{mac:x}?path={encoded}"),"name":p.file_name()?.to_str()?,"type":kind(p),"size":info.len()});
+    if matches!(
+        p.extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "html" | "htm"
+    ) {
+        // Separate capability: an existing download URL must not grant directory access.
+        let scope = if site_directory(home, p.parent()?) {
+            let parent = p.parent()?.metadata().ok()?;
+            format!("site-{}-{}", parent.dev(), parent.ino())
+        } else {
+            format!("site-file-{identity}")
+        };
+        let signature = signer(key, &scope, path).finalize().into_bytes();
+        let token = path
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let name = utf8_percent_encode(p.file_name()?.to_str()?, NON_ALPHANUMERIC);
+        result["site"] = json!(format!("/site/{scope}/{signature:x}/{token}/{name}"));
+    }
+    Some(result)
 }
 
 // Run on the session host, before the watch stream crosses SSH. No browser-supplied path is signed.
@@ -168,6 +196,142 @@ pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32]) {
         }
     }
     frame["files"] = Value::Object(files);
+}
+
+// Each site is rooted at the linked HTML file's directory. Open components
+// relative to pinned directory descriptors so a symlink swap cannot escape it.
+fn open_site(
+    home: &Path,
+    key: &[u8; 32],
+    scope: &str,
+    signature: &str,
+    token: &str,
+    relative: &str,
+) -> Option<(File, &'static str)> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let decode = |hex: &str| {
+        if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
+            return None;
+        }
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+            .collect::<Option<Vec<_>>>()
+    };
+    if token.len() > 8192
+        || signature.len() != 64
+        || relative.len() > 4096
+        || !scope.starts_with("site-")
+    {
+        return None;
+    }
+    let path = String::from_utf8(decode(token)?).ok()?;
+    signer(key, scope, &path)
+        .verify_slice(&decode(signature)?)
+        .ok()?;
+    let entry = Path::new(&path);
+    if !allowed(home, entry) {
+        return None;
+    }
+    let root = entry.parent()?;
+    let mut file = File::open(home).ok()?;
+    let open = |dir: &File, part: &str, flags| {
+        if part.is_empty() || part.starts_with('.') || part.contains(['/', '\\']) {
+            return None;
+        }
+        let name = std::ffi::CString::new(part).ok()?;
+        // SAFETY: the descriptor is borrowed for openat; a successful result
+        // is a fresh descriptor transferred exactly once to File.
+        let fd = unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | flags,
+            )
+        };
+        if fd < 0 {
+            return None;
+        }
+        Some(unsafe { File::from_raw_fd(fd) })
+    };
+    for part in root.strip_prefix(home).ok()?.iter() {
+        file = open(&file, part.to_str()?, libc::O_DIRECTORY)?;
+    }
+    let entry_name = entry.file_name()?.to_str()?;
+    let entry_file = open(&file, entry_name, 0)?;
+    let meta = entry_file.metadata().ok()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return None;
+    }
+    // Only dedicated site directories allow replacing the entry or reading siblings.
+    if site_directory(home, root) {
+        let info = file.metadata().ok()?;
+        if scope != format!("site-{}-{}", info.dev(), info.ino()) {
+            return None;
+        }
+    } else if relative != entry_name || scope != format!("site-file-{}-{}", meta.dev(), meta.ino())
+    {
+        return None;
+    }
+    if relative == entry_name {
+        return Some((entry_file, "text/html; charset=utf-8"));
+    }
+    let resource = Path::new(relative);
+    let mime = match resource
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "svg" => "image/svg+xml",
+        "wasm" => "application/wasm",
+        "json" => "application/json",
+        "html" | "htm" => "text/html; charset=utf-8",
+        _ => kind(resource),
+    };
+    if mime == "application/octet-stream" {
+        return None;
+    }
+    let mut parts = relative.split('/').peekable();
+    while let Some(part) = parts.next() {
+        file = open(
+            &file,
+            part,
+            if parts.peek().is_some() {
+                libc::O_DIRECTORY
+            } else {
+                0
+            },
+        )?;
+    }
+    let meta = file.metadata().ok()?;
+    (meta.is_file() && meta.nlink() == 1).then_some((file, mime))
+}
+
+pub async fn site(
+    key: [u8; 32],
+    (scope, sig, token, path): (String, String, String, String),
+) -> Result<Response, StatusCode> {
+    let (file, ty) = tokio::task::spawn_blocking(move || {
+        open_site(&std::env::home_dir()?, &key, &scope, &sig, &token, &path)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    let stream = ReaderStream::new(tokio::fs::File::from_std(file));
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE,ty)
+        .header(header::CACHE_CONTROL,"private, no-store")
+        .header(header::X_CONTENT_TYPE_OPTIONS,"nosniff")
+        .header(header::REFERRER_POLICY,"no-referrer")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN,"null")
+        .header(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        .body(Body::from_stream(stream)).unwrap())
 }
 
 pub async fn serve(
@@ -265,6 +429,64 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn html_capabilities_stay_in_the_artifact_directory() {
+        let home = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("picker-site-{}", std::process::id()));
+        let dir = home.join("Agents/artifacts/page");
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let index = dir.join("index.html");
+        std::fs::write(&index, "demo").unwrap();
+        std::fs::write(dir.join("assets/demo.js"), "ok").unwrap();
+        std::os::unix::fs::symlink("assets", dir.join("alias")).unwrap();
+        let key = [1; 32];
+        let file = describe(&home, &key, index.to_str().unwrap()).unwrap();
+        let url = file["site"]
+            .as_str()
+            .unwrap()
+            .split('/')
+            .collect::<Vec<_>>();
+        let open = |path| open_site(&home, &key, url[2], url[3], url[4], path);
+        assert!(open("index.html").is_some());
+        assert!(open("assets/demo.js").is_some());
+        for path in [
+            "../demo.js",
+            "alias/demo.js",
+            ".env",
+            "assets/../index.html",
+            "/index.html",
+        ] {
+            assert!(open(path).is_none());
+        }
+        assert!(open_site(&home, &[2; 32], url[2], url[3], url[4], "index.html").is_none());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn standalone_site_does_not_follow_replacements() -> Result<()> {
+        let home = std::env::temp_dir()
+            .canonicalize()?
+            .join(format!("picker-single-{}", std::process::id()));
+        let dir = home.join("Downloads");
+        std::fs::create_dir_all(&dir)?;
+        let entry = dir.join("report.html");
+        let other = dir.join("other.html");
+        std::fs::write(&entry, "original")?;
+        std::fs::write(&other, "replacement")?;
+        let key = [1; 32];
+        let file = describe(&home, &key, entry.to_str().unwrap()).unwrap();
+        let url: Vec<_> = file["site"].as_str().unwrap().split('/').collect();
+        let open = |path| open_site(&home, &key, url[2], url[3], url[4], path);
+        assert!(open("report.html").is_some());
+        assert!(open("other.html").is_none());
+        std::fs::rename(other, entry)?;
+        assert!(open("report.html").is_none());
+        std::fs::remove_dir_all(home)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn signed_files_are_scoped_and_seekable() -> Result<()> {
         let home = std::env::temp_dir()

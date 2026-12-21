@@ -2,6 +2,8 @@
 mod daemon;
 #[path = "../files.rs"]
 mod files;
+#[path = "../streaming.rs"]
+mod streaming;
 #[path = "../web.rs"]
 mod web;
 
