@@ -12,7 +12,10 @@ class Reader {
     this.live = this.log.querySelector("#live");
     this.space = this.log.querySelector("#space");
     this.latest = document.querySelector("#latest");
-    this.saved = positions.get(id);
+    this.saved = window.piSettings?.values?.rememberPosition === false ? null : positions.get(id);
+    // Keep expanded history only while the configured starting size is unchanged.
+    this.initialTurns = window.piSettings?.values?.initialTurns || 32;
+    this.count = this.saved?.initialTurns === this.initialTurns ? this.saved.count : this.initialTurns;
     this.follow = false;
     this.ready = false;
     this.top = 0;
@@ -21,8 +24,11 @@ class Reader {
     });
     for (const element of [this.log, this.history, this.live]) this.observer.observe(element);
     this.log.addEventListener("scroll", () => {
+      const prefs = window.piSettings?.values;
       if (!this.ready) return;
       if (this.log.scrollTop < this.top - 1) this.follow = false;
+      else if (prefs?.followAtBottom && this.busy && this.remaining <= 2 && this.log.scrollTop > this.top + 1)
+        this.follow = true;
       this.remember();
     });
     this.log.addEventListener("wheel", e => {
@@ -53,10 +59,10 @@ class Reader {
 
   save() {
     this.observer.disconnect();
-    if (!this.ready) return;
+    if (!this.ready || window.piSettings?.values?.rememberPosition === false) return;
     // No detached DOM references or conversation text in navigation state.
     positions.delete(this.id);
-    positions.set(this.id, {anchor:this.anchor, top:this.top, count:this.count});
+    positions.set(this.id, {anchor:this.anchor, top:this.top, count:this.count, initialTurns:this.initialTurns});
     if (positions.size > 64) positions.delete(positions.keys().next().value);
   }
 
@@ -75,7 +81,8 @@ class Reader {
 
   remember() {
     this.top = this.log.scrollTop;
-    this.latest.hidden = this.remaining <= 2;
+    const latest = window.piSettings?.values?.showLatest;
+    this.latest.hidden = latest === "never" || (latest !== "always" && this.remaining <= 2);
     const y = this.log.getBoundingClientRect().top;
     const rows = [...this.history.children, this.live];
     const row = rows.find(el => !el.hidden && el.dataset.key && el.getBoundingClientRect().bottom > y + 2);
@@ -120,6 +127,7 @@ class Reader {
 
   end() {
     this.follow = this.busy;
+    this.promptFloor = null;
     this.space.style.height = "0px";
     this.log.scrollTop = this.log.scrollHeight;
     this.remember();
@@ -133,13 +141,21 @@ class Reader {
       this.ready = true;
       target = this.saved ? this.destination(this.saved.anchor) ?? Math.min(this.saved.top, bottom) : bottom;
     } else if (prompt) {
-      this.follow = false;
-      target = log.scrollTop + prompt.getBoundingClientRect().top - log.getBoundingClientRect().top
-        - 12 + Math.max(0, prompt.offsetHeight - log.clientHeight + 96);
+      const prefs = window.piSettings?.values || {};
+      this.follow = !!prefs.followReply;
+      this.promptFloor = this.follow ? prompt : null;
+      const start = log.scrollTop + prompt.getBoundingClientRect().top - log.getBoundingClientRect().top;
+      const free = log.clientHeight - prompt.offsetHeight;
+      if (prefs.afterSend === "bottom") target = bottom;
+      else if (prefs.afterSend === "preserve") target = this.destination(this.anchor) ?? Math.min(this.top, bottom);
+      else if (prefs.afterSend === "center" && free > 0) target = start - free / 2;
+      else target = start - Math.min(prefs.promptOffset ?? 12, log.clientHeight / 2)
+        + (prefs.longPrompt === "show-start" ? 0 : Math.max(0, 96 - free));
     } else if (this.disclosure?.summary.isConnected) {
       target = log.scrollTop + this.disclosure.summary.getBoundingClientRect().top - this.disclosure.y;
     } else if (this.follow) {
-      target = bottom;
+      // Consume the space under an anchored prompt before following the live edge.
+      target = this.promptFloor?.isConnected ? Math.max(bottom, this.destination(this.anchor) ?? bottom) : bottom;
     } else {
       target = this.destination(this.anchor) ?? Math.min(this.top, bottom);
     }

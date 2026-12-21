@@ -11,8 +11,22 @@
 }
 * {box-sizing:border-box}
 [hidden] {display:none!important}
-body {margin:0;background:#000;color:#fff;font:1.375rem/1.3 Cozette,monospace;overflow-wrap:anywhere}
-main {display:grid;grid-template-columns:24ch minmax(0,1fr);height:100dvh}
+html {font-size:var(--textScale,100%)}
+body {margin:0;background:#000;color:#fff;font:1.375rem/var(--lineHeight,1.3) Cozette,monospace;overflow-wrap:anywhere}
+[data-font=system] body {font-family:system-ui,sans-serif}
+[data-font=monospace] body {font-family:monospace}
+[data-accent=aqua] {--gold:var(--aqua)}
+[data-accent=white] {--gold:white}
+[data-accent=coral] {--gold:#ffa790}
+[data-blink=false] .cursor {animation:none}
+[data-show-markers=false] .marker,[data-show-queue=false] #queue,[data-tools=hidden] #history .activity {display:none}
+[data-show-markers=false] nav button[data-id] {grid-template-columns:minmax(0,1fr)}
+[data-wrap-code=true] .markdown pre {white-space:pre-wrap;overflow-wrap:anywhere}
+[data-wrap-tables=true] .markdown table {table-layout:fixed;width:100%;overflow-wrap:anywhere}
+.picker-heading {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.picker-heading button {padding-inline:var(--pad)}
+#chat header [data-settings] {margin-left:auto;flex:none;padding-left:1ch}
+main {display:grid;grid-template-columns:min(var(--sidebarWidth,24ch),42vw) minmax(0,1fr);height:100dvh}
 aside,#chat {min-height:0;min-width:0;display:flex;flex-direction:column}
 h1,h2,p {margin:0}
 h1,h2,strong,small,code,pre {font:inherit}
@@ -63,8 +77,8 @@ nav button:not([data-state=working])[data-jobs="0"][data-agents="0"][data-compac
 #history,#live,form {max-width:var(--measure)}
 #earlier {display:block;margin:0 auto 1rem}
 article,details {padding-inline:var(--pad)}
-article+article,#history:not(:empty)+#live {margin-top:.75rem}
-.user {background:var(--panel);border-left:3px solid var(--gold);padding:.5rem var(--pad) .5rem calc(var(--pad) - 3px)}
+article+article,#history:not(:empty)+#live {margin-top:var(--messageGap,.75rem)}
+.user {background:var(--panel);border-left:var(--userEdge,3px) solid var(--gold);padding:.5rem var(--pad) .5rem calc(var(--pad) - var(--userEdge,3px))}
 .user div,.partial,details div {white-space:pre-wrap}
 article+details,details+article {margin-top:.625rem}
 summary {width:fit-content;max-width:100%;padding:.5rem 1ch .5rem 0;color:var(--muted)}
@@ -97,11 +111,11 @@ details div {background:var(--panel);color:var(--muted);padding:.75rem 1rem;marg
 .markdown li:has(>input[type=checkbox]) {list-style:none}
 .code-bar {display:flex;align-items:center;justify-content:space-between;padding-left:1rem;color:var(--aqua);margin-top:.75em}
 .code-bar button {padding:0 1rem;min-height:40px;color:var(--gold)}
-.markdown pre {overflow:auto;padding:.75rem 1rem;tab-size:4;margin-top:0}
+.markdown pre {overflow:auto;padding:.75rem 1rem;tab-size:var(--tabSize,4);margin-top:0}
 .markdown pre code {color:white;padding:0}
 .markdown img,.attachment video,.attachment audio {display:block;max-width:100%;height:auto}
 .attachment {display:block;margin:.75rem 0;color:var(--muted);overflow-wrap:anywhere}
-.attachment :is(img,video) {max-height:65dvh;object-fit:contain;object-position:left}
+.markdown img,.attachment video {max-height:var(--mediaHeight,65dvh);object-fit:contain;object-position:left}
 .attachment audio {width:min(100%,32rem);height:44px}
 .attachment a:has(img) {display:block;width:fit-content;max-width:100%}
 .attachment a,.markdown button[data-remote-image] {display:inline-block;padding:.4rem 0}
@@ -131,7 +145,7 @@ footer {padding:0 var(--pad) max(1rem,env(safe-area-inset-bottom))}
 #queue div {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #queue b {font:inherit;color:var(--gold)}
 .editor {position:relative;background:var(--panel)}
-textarea {width:100%;field-sizing:content;min-height:44px;max-height:30dvh;resize:none;display:block;padding:.5rem 48px .5rem var(--pad);caret-color:var(--gold)}
+textarea {width:100%;field-sizing:content;min-height:44px;max-height:var(--editorHeight,30dvh);resize:none;display:block;padding:.5rem 48px .5rem var(--pad);caret-color:var(--gold)}
 .editor.queueable textarea {padding-right:92px}
 .editor button {position:absolute;bottom:0;right:0;width:44px;height:44px;opacity:0;pointer-events:none}
 #follow {right:44px}

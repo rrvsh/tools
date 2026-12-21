@@ -98,6 +98,7 @@ type Subscriptions = Arc<Mutex<HashMap<(String, u16), watch::Receiver<Frame>>>>;
 #[derive(Clone)]
 struct Web {
     registry: Registry,
+    settings: crate::settings::Store,
     tls_domain: Option<String>,
     site_domain: Option<String>,
     chats: Subscriptions,
@@ -343,9 +344,21 @@ struct Selection {
     count: u16,
 }
 
+pub fn settings_schema() -> Value {
+    serde_json::from_str(include_str!("../settings.json")).expect("valid embedded Pi Web schema")
+}
+
+fn settings_response(web: &Web, mut snapshot: Value) -> Json<Value> {
+    snapshot["host"] = json!(web.registry.hosts.borrow()[0].name);
+    snapshot["schema"] = settings_schema();
+    Json(snapshot)
+}
+
 async fn events(State(web): State<Web>, Query(sel): Query<Selection>) -> Response {
     let mut hosts = web.registry.hosts.clone();
     hosts.mark_changed();
+    let mut settings = web.settings.subscribe();
+    settings.mark_changed();
     let mut chat = if sel.id.is_empty() {
         None
     } else {
@@ -365,6 +378,11 @@ async fn events(State(web): State<Web>, Query(sel): Query<Selection>) -> Respons
                 _ = tick.tick() => {
                     web.registry.touch();
                     continue;
+                }
+                result = settings.changed() => {
+                    if result.is_err() { break; }
+                    let current = settings.borrow_and_update();
+                    Event::default().event("settings").data(current["revision"].to_string())
                 }
                 result = hosts.changed() => {
                     if result.is_err() { break; }
@@ -414,6 +432,7 @@ async fn events(State(web): State<Web>, Query(sel): Query<Selection>) -> Respons
 
 fn router(
     registry: Registry,
+    settings: crate::settings::Store,
     authorities: Vec<String>,
     htmx: Vec<u8>,
     font: Vec<u8>,
@@ -467,13 +486,43 @@ fn router(
         .route("/chat/{id}", get(chat))
         .route("/messages/{id}", post(send))
         .route("/events", get(events))
+        .route(
+            "/settings",
+            get(|State(web): State<Web>| async move {
+                let mut rx = web.settings.subscribe();
+                let ready = rx.wait_for(|value| value["revision"] != "");
+                match timeout(Duration::from_secs(3), ready).await {
+                    Ok(Ok(snapshot)) => settings_response(&web, snapshot.clone()).into_response(),
+                    _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                }
+            })
+            .post(
+                |State(web): State<Web>, Json(request): Json<Value>| async move {
+                    web.settings
+                        .save(request)
+                        .await
+                        .map(|snapshot| settings_response(&web, snapshot))
+                },
+            ),
+        )
         .with_state(Web {
+            settings,
             registry,
             tls_domain,
             site_domain,
             chats: Default::default(),
         });
     for (url, ty, body) in [
+        (
+            "/settings.js",
+            "text/javascript",
+            include_bytes!("../assets/settings.js").to_vec(),
+        ),
+        (
+            "/settings.css",
+            "text/css",
+            include_bytes!("../assets/settings.css").to_vec(),
+        ),
         (
             "/app.js",
             "text/javascript",
@@ -609,7 +658,7 @@ fn private_listener(name: &str) -> Result<tokio::net::UnixListener> {
     Ok(tokio::net::UnixListener::bind(path)?)
 }
 
-pub async fn serve(registry: Registry) -> Result<()> {
+pub async fn serve(registry: Registry, settings: crate::settings::Store) -> Result<()> {
     let output = timeout(
         Duration::from_secs(5),
         tokio::process::Command::new("tailscale")
@@ -642,6 +691,7 @@ pub async fn serve(registry: Registry) -> Result<()> {
     let font = std::fs::read(std::env::var("ZMX_FONT")?)?;
     let http = router(
         registry.clone(),
+        settings.clone(),
         hosts.iter().map(|s| format!("{s}:8444")).collect(),
         htmx.clone(),
         font.clone(),
@@ -671,6 +721,7 @@ pub async fn serve(registry: Registry) -> Result<()> {
         );
         let secure = router(
             registry,
+            settings,
             vec![format!("{dns}:8445")],
             htmx,
             font,
@@ -817,21 +868,41 @@ mod tests {
     #[ignore = "requires an isolated daemon, test HOME and browser"]
     async fn browser_fixture() -> Result<()> {
         let home = std::env::home_dir().unwrap();
-        ensure!(home.join(".picker-test").is_file() && home.starts_with(std::env::temp_dir()));
+        ensure!(
+            home.join(".picker-test").is_file()
+                && home
+                    .canonicalize()?
+                    .starts_with(std::env::temp_dir().canonicalize()?)
+        );
         let registry = Registry::start(zmx_picker::backend::Backend::discover()?);
         let addr = "127.0.0.1:18448";
+        let settings = crate::settings::Store::start(settings_schema());
+        // Exercise Serve proxy semantics without a real tailnet or certificate.
+        let proxy = router(
+            registry.clone(),
+            settings.clone(),
+            vec!["fixture.test:8445".to_owned()],
+            Vec::new(),
+            Vec::new(),
+            Some("test".to_owned()),
+        );
+        let listener = TcpListener::bind(addr).await?;
+        let socket = tokio::net::UnixListener::bind(home.join("proxy.sock"))?;
         let app = router(
             registry,
+            settings,
             vec![addr.into()],
             std::fs::read(std::env::var("ZMX_HTMX")?)?,
             std::fs::read(std::env::var("ZMX_FONT")?)?,
             None,
         );
-        axum::serve(
-            TcpListener::bind(addr).await?,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await?;
+        tokio::select! {
+            result = axum::serve(socket, proxy.into_make_service()).into_future() => result?,
+            result = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            ).into_future() => result?,
+        }
         Ok(())
     }
 }

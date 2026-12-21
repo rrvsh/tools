@@ -1,0 +1,258 @@
+{
+  "afterSend": {
+    "group": "Reading",
+    "label": "After sending",
+    "default": "top",
+    "options": [
+      "top",
+      "center",
+      "bottom",
+      "preserve"
+    ]
+  },
+  "promptOffset": {
+    "group": "Reading",
+    "label": "Prompt top margin (px)",
+    "default": 12,
+    "min": 0,
+    "max": 96
+  },
+  "longPrompt": {
+    "group": "Reading",
+    "label": "Long prompts",
+    "default": "show-end",
+    "options": [
+      "show-end",
+      "show-start"
+    ]
+  },
+  "followReply": {
+    "group": "Reading",
+    "label": "Follow new output after sending",
+    "default": false
+  },
+  "followAtBottom": {
+    "group": "Reading",
+    "label": "Resume following at the bottom",
+    "default": false
+  },
+  "rememberPosition": {
+    "group": "Reading",
+    "label": "Restore position when reopening a chat",
+    "default": true
+  },
+  "initialTurns": {
+    "group": "Reading",
+    "label": "Initial history size",
+    "default": 32,
+    "min": 32,
+    "max": 256
+  },
+  "showLatest": {
+    "group": "Reading",
+    "label": "Show Latest",
+    "default": "when-behind",
+    "options": [
+      "when-behind",
+      "always",
+      "never"
+    ]
+  },
+  "enter": {
+    "group": "Composer",
+    "label": "Enter when idle",
+    "default": "send",
+    "options": [
+      "send",
+      "newline"
+    ]
+  },
+  "busyEnter": {
+    "group": "Composer",
+    "label": "Enter while working",
+    "default": "steer",
+    "options": [
+      "steer",
+      "follow-up",
+      "newline"
+    ]
+  },
+  "afterSubmit": {
+    "group": "Composer",
+    "label": "Focus after sending",
+    "default": "composer",
+    "options": [
+      "composer",
+      "reader",
+      "dismiss"
+    ]
+  },
+  "openFocus": {
+    "group": "Composer",
+    "label": "Focus when opening a chat",
+    "default": "automatic",
+    "options": [
+      "automatic",
+      "reader",
+      "composer"
+    ]
+  },
+  "editorHeight": {
+    "group": "Composer",
+    "label": "Maximum height (% of screen)",
+    "default": 30,
+    "min": 10,
+    "max": 60
+  },
+  "showQueue": {
+    "group": "Composer",
+    "label": "Show queued messages",
+    "default": true
+  },
+  "streaming": {
+    "group": "Transcript",
+    "label": "Streaming replies",
+    "default": "progressive",
+    "options": [
+      "progressive",
+      "final-only"
+    ]
+  },
+  "tools": {
+    "group": "Transcript",
+    "label": "New tool groups",
+    "default": "collapsed",
+    "options": [
+      "collapsed",
+      "expanded",
+      "hidden"
+    ]
+  },
+  "wrapCode": {
+    "group": "Transcript",
+    "label": "Wrap long code lines",
+    "default": false
+  },
+  "tabSize": {
+    "group": "Transcript",
+    "label": "Code tab width",
+    "default": 4,
+    "min": 1,
+    "max": 8
+  },
+  "wrapTables": {
+    "group": "Transcript",
+    "label": "Wrap long table cells",
+    "default": false
+  },
+  "mediaHeight": {
+    "group": "Transcript",
+    "label": "Media height limit (% of screen)",
+    "default": 65,
+    "min": 20,
+    "max": 95
+  },
+  "messageGap": {
+    "group": "Transcript",
+    "label": "Message spacing (px)",
+    "default": 12,
+    "min": 0,
+    "max": 48
+  },
+  "sidebarWidth": {
+    "group": "Navigation",
+    "label": "Desktop sidebar width (characters)",
+    "default": 24,
+    "min": 16,
+    "max": 42
+  },
+  "showMarkers": {
+    "group": "Navigation",
+    "label": "Show activity markers",
+    "default": true
+  },
+  "showUnavailable": {
+    "group": "Navigation",
+    "label": "Show unavailable hosts",
+    "default": true
+  },
+  "showEmpty": {
+    "group": "Navigation",
+    "label": "Show empty hosts",
+    "default": true
+  },
+  "sessionOrder": {
+    "group": "Navigation",
+    "label": "Sessions within each host",
+    "default": "original",
+    "options": [
+      "original",
+      "alphabetical",
+      "working-first"
+    ]
+  },
+  "showActivity": {
+    "group": "Navigation",
+    "label": "Show job and subagent counts",
+    "default": true
+  },
+  "font": {
+    "group": "Appearance",
+    "label": "Typeface",
+    "default": "cozette",
+    "options": [
+      "cozette",
+      "monospace",
+      "system"
+    ]
+  },
+  "textScale": {
+    "group": "Appearance",
+    "label": "Text size (%)",
+    "default": 100,
+    "min": 80,
+    "max": 150
+  },
+  "lineHeight": {
+    "group": "Appearance",
+    "label": "Line height (%)",
+    "default": 130,
+    "min": 105,
+    "max": 200
+  },
+  "measure": {
+    "group": "Appearance",
+    "label": "Content width (characters)",
+    "default": 100,
+    "min": 40,
+    "max": 180
+  },
+  "accent": {
+    "group": "Appearance",
+    "label": "Accent",
+    "default": "gold",
+    "options": [
+      "gold",
+      "aqua",
+      "white",
+      "coral"
+    ]
+  },
+  "userEdge": {
+    "group": "Appearance",
+    "label": "User message edge (px)",
+    "default": 3,
+    "min": 0,
+    "max": 8
+  },
+  "blink": {
+    "group": "Appearance",
+    "label": "Blink the cursor",
+    "default": true
+  },
+  "finishNotice": {
+    "group": "Notifications",
+    "label": "Show completion in background tab title",
+    "default": false
+  }
+}

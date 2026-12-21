@@ -2,6 +2,8 @@
 mod daemon;
 #[path = "../files.rs"]
 mod files;
+#[path = "../settings.rs"]
+mod settings;
 #[path = "../streaming.rs"]
 mod streaming;
 #[path = "../web.rs"]
@@ -48,9 +50,11 @@ async fn main() -> Result<()> {
     let listener = UnixListener::bind(socket())?;
     let registry = daemon::Registry::start(Backend::discover()?);
     let web = registry.clone();
+    // HTTP and HTTPS must serialize edits through the same store, even after retries.
+    let settings = settings::Store::start(web::settings_schema());
     tokio::spawn(async move {
         loop {
-            if let Err(error) = web::serve(web.clone()).await {
+            if let Err(error) = web::serve(web.clone(), settings.clone()).await {
                 eprintln!("picker web unavailable: {error}");
             }
             sleep(Duration::from_secs(10)).await;

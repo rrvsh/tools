@@ -85,6 +85,62 @@ existing ZMX processes. The first restart can still kill sessions created
 under the old service. Finish or save that work first. Detaching alone
 does not move a session out of the service.
 
+## Pi Web settings
+
+**Settings** changes the interface host shown in the dialog. It does not change
+the host running the selected Pi session. Two browsers connected to Alpha
+share Alpha's settings, including when one is reading a Nemesis chat. Both
+the HTTP and HTTPS interfaces use the same file. No browser storage or sync
+service is needed.
+
+From lowest to highest priority:
+
+1. Built-in values and accepted ranges in [settings.json](settings.json).
+2. `webDefaults` in [the picker module](../../nix/modules/zmx-picker.nix).
+   Rebuild to change these. Nix supplies a read-only JSON file to the daemon.
+3. `~/.config/pi-web/settings.json` on the interface host. This is a plain
+   JSON object of overrides, not a copy of the registry or the export envelope.
+
+```json
+{
+  "afterSend": "center",
+  "busyEnter": "follow-up",
+  "wrapCode": true
+}
+```
+
+An explicit value stays pinned even if it matches today's default. Reset
+removes the key. To promote a setting, put it in `webDefaults`, rebuild, then
+reset that key on the host. To copy settings between hosts use the editor's
+versioned export and review the replacement before importing.
+
+Any client allowed to direct Pi can change interface preferences for all
+viewers on that host. External editors can change the file with no browser
+open. Use a private directory, write a regular file with mode 0600 and rename
+it into place. Do not edit concurrently with a browser save: stale browser
+revisions are rejected, but a separate writer can still race the final rename.
+An invalid file blocks saves until repaired. The service keeps its last valid
+values; on startup it falls back to valid defaults.
+
+Display settings apply live. Prompt positioning applies to the next idle
+send at the bottom, not to a queued message. Enter shortcuts are fixed for
+the lifetime of each draft. Shift+Enter always adds a line; when Enter adds
+a line, Ctrl+Enter sends. Opening focus and history size apply on the next
+open. Tool expansion affects new groups. Completion notices change the title
+of a background tab for the selected chat, not the OS notification center.
+
+To exercise the settings API without a live picker, run from this package in
+the dev shell. Set `ZMX_HTMX` and `ZMX_FONT` to the paths in the packaged
+`zmx-pickerd` wrapper. The fixture uses a temporary home, no remote hosts,
+loopback port 18448 and a private Unix socket. Add `--browser` to keep the
+fixture running for manual testing.
+
+```sh
+fixture=$(cargo test --locked --no-run --bin zmx-pickerd --message-format=json |
+  jq -r 'select(.executable != null and .profile.test).executable')
+python3 tests/settings_http.py "$fixture"
+```
+
 ## Pi web picker
 
 Open `https://<node>.<tailnet>.ts.net:8445/` to install the app from the

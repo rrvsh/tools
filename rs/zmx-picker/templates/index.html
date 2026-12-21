@@ -22,6 +22,8 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
 <link rel="preload" href="/font.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/settings.css">
+<script defer src="/settings.js"></script>
 <script defer src="/htmx.js"></script>
 <script defer src="/reader.js"></script>
 <script defer src="/transcript.js"></script>
@@ -30,13 +32,16 @@
 <body hx-history="false">
 <main>
   <aside aria-label="Session picker">
-    <h1>{{ name }}<span aria-hidden="true">&gt;<span class="cursor">_</span></span></h1>
+    <div class="picker-heading"><h1>{{ name }}<span aria-hidden="true">&gt;<span class="cursor">_</span></span></h1>
+      <button type="button" data-settings aria-haspopup="dialog">Settings</button>
+    </div>
     <a class="skip" href="#message" hidden>Skip to message</a>
     <div id="picker-notice" role="status"></div>
     <nav tabindex="-1" aria-label="Pi sessions" hx-target="#chat" hx-sync="this:replace">{{ sidebar|safe }}</nav>
   </aside>
   <section id="chat" aria-label="Conversation"></section>
 </main>
+<dialog id="settings" aria-label="Pi Web settings"></dialog>
 <dialog id="new-session" aria-labelledby="new-title">
   <form>
     <h2 id="new-title">New session <span id="new-host"></span></h2>

@@ -1,0 +1,43 @@
+#settings {
+  width:84ch;max-width:calc(100% - 2rem);max-height:90dvh;
+  border:0;padding:0 var(--pad) var(--pad);background:var(--panel);color:inherit;
+  overscroll-behavior:contain;scroll-padding-top:4rem;scrollbar-color:#647171 transparent;
+  container-type:inline-size;
+}
+#settings::backdrop {background:#000c}
+#settings header,#settings .settings-actions {display:flex;align-items:center;gap:0 2ch}
+#settings header {position:sticky;top:0;z-index:1;background:var(--panel);justify-content:space-between;padding-block:.25rem}
+#settings h2 {color:var(--gold)}
+#settings h3 {margin:1rem 0 .25rem;color:var(--aqua);font:inherit}
+#settings button {min-width:44px}
+#settings .settings-actions {flex-wrap:wrap}
+#settings [role=status],#settings small {color:var(--muted)}
+#settings [role=alert] {color:var(--error)}
+#settings input:not([type=checkbox]),#settings select {
+  min-width:0;min-height:44px;width:100%;padding:.25rem 1ch;
+  border:0;border-radius:0;background:black;color:inherit;font:inherit;caret-color:var(--gold);
+}
+#settings input[type=search] {margin-top:.5rem;appearance:none}
+#settings input[type=number]:invalid {color:var(--error)}
+#settings input[type=checkbox] {width:1.1em;height:1.1em;margin:0;accent-color:var(--gold);cursor:pointer}
+#settings fieldset {min-width:0;padding:0;margin:0;border:0}
+#settings .setting {
+  display:grid;grid-template-columns:minmax(0,1fr) 17ch auto;
+  align-items:center;gap:0 1ch;padding-block:.5rem;
+}
+#settings label {display:block;min-height:44px}
+#settings small {display:block}
+#settings ul {padding-left:2ch}
+#settings li {margin-block:.5rem}
+@container (max-width:65ch) {
+  #settings .setting {grid-template-columns:minmax(0,1fr) auto;row-gap:.25rem}
+  #settings label {grid-column:1/-1}
+}
+@media(max-width:46rem) {
+  #settings {
+    width:100%;max-width:none;height:100dvh;max-height:none;
+    padding-inline:max(var(--pad),env(safe-area-inset-left)) max(var(--pad),env(safe-area-inset-right));
+    padding-bottom:max(var(--pad),env(safe-area-inset-bottom));
+  }
+  #settings header {padding-top:max(.25rem,env(safe-area-inset-top))}
+}
