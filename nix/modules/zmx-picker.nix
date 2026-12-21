@@ -21,6 +21,28 @@ in
       let
         picker = cfg.packages.${pkgs.stdenv.hostPlatform.system}.zmx-picker;
         daemon = "${picker}/bin/zmx-pickerd";
+        # Only the defaults belong in the store. The daemon owns mutable overrides.
+        webDefaults = {
+          afterSend = "preserve";
+          followAtBottom = true;
+          promptOffset = 12;
+          busyEnter = "steer";
+        };
+        schema = builtins.fromJSON (builtins.readFile ../../rs/zmx-picker/settings.json);
+        valid =
+          name: value:
+          let
+            field = schema.${name};
+          in
+          if field ? options then
+            builtins.elem value field.options
+          else if field ? min then
+            builtins.isInt value && value >= field.min && value <= field.max
+          else
+            builtins.isBool value;
+        defaults =
+          assert lib.all (name: valid name webDefaults.${name}) (builtins.attrNames webDefaults);
+          pkgs.writeText "pi-web-defaults.json" (builtins.toJSON webDefaults);
         # User services don't read the shell profile. Keep host-specific guest entries.
         hosts = config.home.sessionVariables.ZMX_PICKER_HOSTS;
       in
@@ -31,7 +53,10 @@ in
           enable = true;
           config = {
             ProgramArguments = [ daemon ];
-            EnvironmentVariables.ZMX_PICKER_HOSTS = hosts;
+            EnvironmentVariables = {
+              ZMX_PICKER_HOSTS = hosts;
+              ZMX_WEB_DEFAULTS = toString defaults;
+            };
             KeepAlive = true;
             ThrottleInterval = 10;
           };
@@ -45,6 +70,7 @@ in
             ExecStart = daemon;
             Environment = [
               "ZMX_PICKER_HOSTS=${hosts}"
+              "ZMX_WEB_DEFAULTS=${defaults}"
               "SSH_AUTH_SOCK=%t/ssh-agent"
             ];
             Restart = "always";

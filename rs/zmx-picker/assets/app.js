@@ -14,6 +14,60 @@ const drafts = new Map();
 const deliveries = new Map();
 let retryTimer, retryDelay = 500;
 
+const pageTitle = document.title;
+let lastPreview;
+
+function arrangeSidebar() {
+  const prefs = window.piSettings.values;
+  for (const heading of nav.querySelectorAll("h2")) {
+    const rows = [];
+    for (let row = heading.nextElementSibling; row?.matches("[data-id]"); row = row.nextElementSibling) {
+      row.dataset.original ??= String(rows.length);
+      rows.push(row);
+    }
+    heading.hidden = heading.querySelector(".unavailable") ? prefs.showUnavailable === false :
+      !rows.length && prefs.showEmpty === false;
+    const working = row => row.dataset.state === "working" || row.dataset.compacting === "true";
+    rows.sort((a, b) => {
+      if (prefs.sessionOrder === "alphabetical") return a.querySelector(".session-title").textContent.localeCompare(b.querySelector(".session-title").textContent);
+      if (prefs.sessionOrder === "working-first" && working(a) !== working(b))
+        return working(a) ? -1 : 1;
+      return a.dataset.original - b.dataset.original;
+    });
+    let previous = heading;
+    for (const row of rows) {
+      if (previous.nextElementSibling !== row) previous.after(row);
+      previous = row;
+    }
+  }
+}
+
+function applyPreferences() {
+  const p = window.piSettings.values;
+  const root = document.documentElement;
+  for (const key of ["font","accent","blink","wrapCode","wrapTables","showMarkers","showQueue","tools"])
+    root.dataset[key] = p[key];
+  for (const [key, unit] of Object.entries({
+    sidebarWidth:"ch", measure:"ch", editorHeight:"dvh", mediaHeight:"dvh", userEdge:"px",
+    messageGap:"px", tabSize:"", textScale:"%"
+  })) root.style.setProperty("--" + key, p[key] + unit);
+  root.style.setProperty("--lineHeight", String(p.lineHeight / 100));
+  if (!p.rememberPosition) positions.clear();
+  if (!p.finishNotice) document.title = pageTitle;
+  arrangeSidebar();
+  highlight();
+  if (!reader) return;
+  if (lastPreview) renderPreview(reader.live, lastPreview);
+  controls();
+  sizeEditor();
+  setStatus($("#status").dataset.state);
+  if (reader.ready) reader.layout();
+}
+window.addEventListener("pi-settings", applyPreferences);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) document.title = pageTitle;
+});
+
 function highlight() {
   const rows = nav.querySelectorAll("button[data-id]");
   for (const row of rows) row.ariaCurrent = String(row.dataset.id === current);
@@ -21,9 +75,10 @@ function highlight() {
     button.disabled = !!creation;
     button.setAttribute("aria-busy", String(creation?.host === button.dataset.host));
   }
+  const canStart = nav.querySelector("h2:not([hidden]) [data-host]");
   const notice = creation ? "Starting Pi on " + creation.host + "…" :
-    creationError || (rows.length ? "" : nav.querySelector("[data-discovery-incomplete]")
-      ? "Discovery incomplete." : "Choose a host to start Pi.");
+    creationError || (rows.length ? "" : nav.querySelector("h2:not([hidden]) [data-discovery-incomplete]")
+      ? "Discovery incomplete." : canStart ? "Choose a host to start Pi." : "No visible hosts. Check Settings.");
   if ($("#picker-notice").textContent !== notice) $("#picker-notice").textContent = notice;
 }
 
@@ -39,8 +94,8 @@ function setStatus(state) {
   else {
     if (row?.compacting === "true") parts.push("Compacting");
     else if (state === "working") parts.push("Working…");
-    if (+row?.jobs) parts.push(row.jobs + (row.jobs === "1" ? " job" : " jobs"));
-    if (+row?.agents) parts.push(row.agents + (row.agents === "1" ? " subagent" : " subagents"));
+    if (window.piSettings.values.showActivity !== false && +row?.jobs) parts.push(row.jobs + (row.jobs === "1" ? " job" : " jobs"));
+    if (window.piSettings.values.showActivity !== false && +row?.agents) parts.push(row.agents + (row.agents === "1" ? " subagent" : " subagents"));
   }
   const text = parts.join(" · ");
   if (status.textContent !== text) status.textContent = text;
@@ -238,6 +293,16 @@ setInterval(() => {
   if (group && busy) activitySummary(group, true);
 }, 1000);
 
+function shortcuts(draft) {
+  const prefs = draft?.keys ?? window.piSettings.values;
+  const enter = (busy ? prefs.busyEnter : prefs.enter) || "newline";
+  return {
+    enter,
+    send: enter === "newline" ? "Ctrl+Enter" : enter === "follow-up" ? "Alt+Enter" : "Enter",
+    queue: enter === "follow-up" ? "Enter" : "Alt+Enter"
+  };
+}
+
 function controls() {
   if (!current) return;
   const draft = drafts.get(current);
@@ -251,7 +316,11 @@ function controls() {
   }
   $("#send").disabled = disabled;
   $("#send").ariaLabel = canQueue ? "Steer" : "Send";
-  $("#send").title = $("#send").ariaLabel + " (Enter)";
+  const {send: primary, queue: queued} = shortcuts(draft);
+  $("#send").title = $("#send").ariaLabel + " (" + primary + ")";
+  $("#follow").title = "Queue follow-up (" + queued + ")";
+  $("#shortcut").textContent = primary + " to " + $("#send").ariaLabel.toLowerCase() + ". " +
+    (canQueue ? queued + " queues a follow-up. " : "") + "Shift+Enter inserts a newline. Escape focuses message history.";
   $("#follow").disabled = disabled || !canQueue;
   const notice = delivery?.notice || "";
   if ($("#notice").textContent !== notice) $("#notice").textContent = notice;
@@ -264,7 +333,8 @@ function paint(state) {
     const group = $("#history .activity[data-running=true]");
     if (group) activitySummary(group, false);
   }
-  renderPreview(reader.live, state);
+  lastPreview = {preview:state.preview, live:state.live};
+  renderPreview(reader.live, lastPreview);
   connected = true;
   busy = reader.busy = state.busy;
   reader.count = count;
@@ -343,6 +413,7 @@ function connect(sidebarOnly = false) {
     fn(e);
   });
   on("heartbeat", () => {});
+  on("settings", () => window.piSettings.refresh());
   on("error", lost);
   on("sidebar", e => {
     const focused = nav.querySelector("button:focus")?.dataset;
@@ -350,6 +421,7 @@ function connect(sidebarOnly = false) {
       lastSidebar = e.data;
       nav.innerHTML = e.data;
       htmx.process(nav);
+      arrangeSidebar();
       if (focused) {
         const old = Array.from(nav.querySelectorAll("button")).find(b => focused.id ?
           b.dataset.id === focused.id : b.dataset.host === focused.host);
@@ -364,15 +436,22 @@ function connect(sidebarOnly = false) {
       setStatus($("#status").dataset.state);
       if (sidebarOnly) retry();
     }
-    if (restore && !picker.open) {
+    if (restore && !picker.open && !$("#settings").open) {
       const target = Array.from(nav.querySelectorAll("[data-id]")).find(b => b.dataset.id === restore);
       if (target) { restore = null; target.click(); }
     }
     openCreated();
   });
+  // Background tabs can suspend animation frames. Observe transitions on the
+  // stream, not in paint(), and never announce a reconnect's first snapshot.
+  let wasBusy = false;
   on("turn", e => {
     retryDelay = 500;
-    pendingFrame = {...pendingFrame, ...JSON.parse(e.data)};
+    const frame = JSON.parse(e.data);
+    if (wasBusy && !frame.busy && document.hidden && window.piSettings.values.finishNotice)
+      document.title = "Done · " + pageTitle;
+    wasBusy = frame.busy;
+    pendingFrame = {...pendingFrame, ...frame};
     schedulePaint();
   });
   on("gone", () => {
@@ -401,7 +480,7 @@ function pickerControls(notice = "", invalid = false) {
 }
 
 function showPicker(host) {
-  if (creation || picker.open) return;
+  if (creation || picker.open || $("#settings").open) return;
   // A preceding chat request must not navigate out of the picker.
   htmx.trigger(nav, "htmx:abort");
   $("#new-host").textContent = host;
@@ -507,11 +586,11 @@ function select(id, push) {
   const previous = current;
   reader?.save();
   reader = null;
+  lastPreview = null;
   current = id;
   retryDelay = 500;
   connected = supportsQueue = false;
   busy = true;
-  count = positions.get(id)?.count || 32;
   $("main").classList.toggle("selected", !!id);
   $("aside .skip").hidden = !id;
   restore = null;
@@ -520,18 +599,20 @@ function select(id, push) {
     else history.pushState({id}, "", "#chat");
   }
   if (id) {
-    $("textarea").value = drafts.get(id)?.text || "";
+    $("#message").value = drafts.get(id)?.text || "";
     sizeEditor();
     reader = new Reader(id);
+    count = reader.count;
     controls();
   } else $("#chat").replaceChildren();
   highlight();
   connect();
   if (!id) {
-    const rows = Array.from(nav.querySelectorAll("button"));
+    const rows = Array.from(nav.querySelectorAll("button")).filter(row => !row.closest("[hidden]"));
     (rows.find(row => row.dataset.id === previous) || rows[0] || nav).focus();
   }
-  else if (keyboardOpen) $("#message").focus();
+  else if (window.piSettings.values.openFocus === "composer" ||
+      (keyboardOpen && window.piSettings.values.openFocus !== "reader")) $("#message").focus();
   else $("#log").focus({preventScroll:true});
   keyboardOpen = false;
 }
@@ -571,25 +652,33 @@ nav.onkeydown = e => {
   }
   if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
   e.preventDefault();
-  const rows = Array.from(nav.querySelectorAll("button:enabled"));
+  const rows = Array.from(nav.querySelectorAll("button:enabled")).filter(row => !row.closest("[hidden]"));
   const index = rows.indexOf(e.target) + (e.key === "ArrowDown" ? 1 : -1);
   rows[index]?.focus();
 };
 $("#chat").oninput = e => {
   if (!e.target.matches("textarea")) return;
   sizeEditor();
-  drafts.set(current, { text: e.target.value });
+  if (e.target.value) {
+    // An edit in another browser must not turn a newline into a send mid-draft.
+    const {enter, busyEnter} = window.piSettings.values;
+    const keys = drafts.get(current)?.keys ?? (enter ? {enter, busyEnter} : {enter:"newline", busyEnter:"newline"});
+    drafts.set(current, {text:e.target.value, keys});
+  } else drafts.delete(current);
   controls();
 };
 $("#chat").onkeydown = e => {
-  if (e.isComposing || !current) return;
+  if (e.isComposing || !current || $("#settings").open) return;
   if (e.key === "Escape" && !e.repeat) {
     if (e.target.closest("#log")) history.back();
     else $("#log").focus({preventScroll:true});
   }
   if (e.target.id === "message" && e.key === "Enter" && !e.shiftKey) {
+    const keys = shortcuts(drafts.get(current));
+    const chord = e.altKey ? "Alt+Enter" : e.ctrlKey || e.metaKey ? "Ctrl+Enter" : "Enter";
+    if (chord === "Enter" && keys.enter === "newline") return;
     e.preventDefault();
-    const action = e.altKey && busy ? $("#follow") : $("#send");
+    const action = busy && chord === keys.queue ? $("#follow") : $("#send");
     if (!e.repeat && !action.disabled) e.target.form.requestSubmit(action);
   }
 };
@@ -639,14 +728,17 @@ $("#chat").onclick = async e => {
     case "gap":
     case "latest": reader.log.focus({preventScroll:true}); reader.end(); return;
     case "retry": setStatus("reconnecting"); connect(); return;
-    case "earlier": count *= 2; e.target.disabled = true; connect(); return;
+    case "earlier": count = Math.min(256, count * 2); e.target.disabled = true; connect(); return;
   }
 };
 $("#chat").onsubmit = async e => {
   e.preventDefault();
   const id = current, draft = drafts.get(id), previous = deliveries.get(id);
   if (!draft || previous?.sending || $("#send").disabled) return;
-  $("#message").focus();
+  const focus = window.piSettings.values.afterSubmit;
+  if (focus === "reader") $("#log").focus({preventScroll:true});
+  else if (focus === "dismiss") document.activeElement?.blur();
+  else $("#message").focus();
   // randomUUID requires HTTPS; getRandomValues also works over tailnet HTTP.
   const mode = e.submitter?.id === "follow" ? "followUp" : "steer";
   const key = previous?.text === draft.text && previous.mode === mode ? previous.key :
@@ -684,5 +776,6 @@ $("#chat").onsubmit = async e => {
 window.addEventListener("pagehide", disconnect);
 window.addEventListener("pageshow", e => { if (e.persisted) connect(); });
 if (history.state?.newSession) showPicker(history.state.newSession);
+if (window.piSettings.values.afterSend) applyPreferences();
 highlight();
 connect();

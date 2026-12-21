@@ -24,7 +24,7 @@ function patchBlocks(container, next) {
 }
 
 function renderPreview(live, state) {
-  live.hidden = !state.preview && !state.live;
+  live.hidden = window.piSettings?.values?.streaming === "final-only" || (!state.preview && !state.live);
   const container = live.firstElementChild;
   if (live.hidden) {
     container.replaceChildren();
@@ -68,6 +68,11 @@ function reconcile(reader, state) {
   const oldRows = Array.from(history.children).filter(el => el.dataset.key);
   const incoming = Array.from(next.content.children).filter(el => el.dataset.key);
   const existing = new Map(oldRows.map(el => [el.dataset.key, el]));
+  if (window.piSettings?.values?.tools === "expanded") {
+    for (const row of incoming) {
+      if (row.matches(".activity") && !existing.has(row.dataset.key)) row.open = true;
+    }
+  }
   const first = incoming[0]?.dataset.key.startsWith("legacy:") ? -1 :
     oldRows.findIndex(el => el.dataset.key === incoming[0]?.dataset.key);
   // The server sends a sliding window. Preserve already loaded rows before

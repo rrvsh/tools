@@ -45,5 +45,30 @@ for (const [first, second] of [[20, 1200], [1200, 20]]) {
   check(legacy.top === 1100 && legacy.space.offsetHeight === 0, 'legacy row swaps stay within real content');
 }
 legacy.save();
+window.piSettings = { values: {promptOffset: 15, rememberPosition: false} };
+for (const [mode, expected] of [['top', 385], ['center', 350], ['bottom', 300], ['preserve', 280]]) {
+  window.piSettings.values.afterSend = mode;
+  const current = new Reader(mode);
+  reconcile(current, {html: '<article data-key="first" style="height:400px"></article>'});
+  current.layout();
+  reconcile(current, {html: '<article data-key="first" style="height:400px"></article><article data-key="new" style="height:20px"></article>'});
+  current.layout(current.history.lastElementChild);
+  check(current.top === expected, 'prompt placement: ' + mode);
+  current.save();
+  check(!positions.has(mode), 'remember position off');
+}
+window.piSettings.values = {initialTurns:32, rememberPosition:true};
+const opened = new Reader("sized");
+opened.count = 64;
+opened.layout();
+opened.save();
+const expanded = new Reader("sized");
+check(expanded.count === 64, 'expanded history retained on ordinary reopen');
+expanded.layout();
+expanded.save();
+window.piSettings.values.initialTurns = 128;
+const resized = new Reader("sized");
+check(resized.count === 128 && resized.saved.anchor, 'new initial size takes priority without discarding anchor');
+resized.save();
 result.textContent = 'PASS';
 </script>
