@@ -112,10 +112,10 @@ function sizeEditor() {
 window.addEventListener("resize", sizeEditor);
 
 // Resolve only explicit Markdown nodes, while the template is still inert.
-function prepareFiles(content) {
+function prepareFiles(content, stream) {
   const meta = content.querySelector("template[data-files]");
-  const files = JSON.parse(meta?.dataset.files || "null") || {};
-  const origin = meta?.dataset.origin || "";
+  const files = stream?.preview_files || JSON.parse(meta?.dataset.files || "null") || {};
+  const origin = stream?.preview_origin || meta?.dataset.origin || "";
   meta?.remove();
   for (const article of content.querySelectorAll(".markdown")) {
     const used = new Set();
@@ -164,11 +164,13 @@ function prepareFiles(content) {
     }
     const file = files[path];
     if (!file || !/^\/files\/\d+-\d+\/[a-f0-9]{64}\?path=/.test(file.url)) {
-      if (embed) node.replaceWith((node.alt || "Image") + " (unavailable)");
+      // Older peers only sign completed history. Keep the label inert until then.
+      const suffix = stream && path.startsWith("/") ? "" : " (unavailable)";
+      if (embed) node.replaceWith((node.alt || "Image") + suffix);
       else {
         node.removeAttribute("href");
         node.setAttribute("aria-disabled", "true");
-        node.append(" (unavailable)");
+        node.append(suffix);
       }
       continue;
     }
@@ -333,7 +335,8 @@ function paint(state) {
     const group = $("#history .activity[data-running=true]");
     if (group) activitySummary(group, false);
   }
-  lastPreview = {preview:state.preview, live:state.live};
+  const {preview, live, preview_files, preview_origin} = state;
+  lastPreview = {preview, live, preview_files, preview_origin};
   renderPreview(reader.live, lastPreview);
   connected = true;
   busy = reader.busy = state.busy;

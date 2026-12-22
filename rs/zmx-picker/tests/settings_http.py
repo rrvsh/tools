@@ -115,6 +115,35 @@ with tempfile.TemporaryDirectory(prefix='pi-fixture-', dir='/tmp') as tmp:
         path.unlink()
         await_snapshot(lambda s: s['effective']['promptOffset'] == 24)
         print('PASS: guarded HTTP + proxy, conflicts, external edits, invalid file, reset', flush=True)
+        # No completed message is ever sent. Both links must work from the live frame.
+        stream = http.client.HTTPConnection('127.0.0.1:18448', timeout=5)
+        stream.request('GET', '/events?id=demo&count=32')
+        events = stream.getresponse()
+        assert events.status == 200
+        for _ in range(40):
+            line = events.readline()
+            assert line, 'stream ended before preview'
+            if line.strip() != b'event: turn':
+                continue
+            frame = json.loads(events.readline().split(b':', 1)[1])
+            if frame['revision'] == 2:
+                break
+        else:
+            raise AssertionError('missing live preview')
+        events.close()
+        stream.close()
+        assert frame['busy'] and '<img ' in frame['preview'] and 'Open demo' in frame['preview']
+        assert frame['preview_origin'] == ''
+        links = frame['preview_files']
+        site = home / 'Agents/artifacts/demo'
+        assert links[str(site / 'index.html')]['site'].startswith('/site/')
+        image = links[str(site / 'example image.png')]
+        conn = http.client.HTTPConnection('127.0.0.1:18448', timeout=4)
+        conn.request('GET', image['url'])
+        res = conn.getresponse()
+        assert res.status == 200 and res.read() == (site / 'example image.png').read_bytes()
+        conn.close()
+        print('PASS: streaming signed image and site before completion', flush=True)
         if '--browser' in sys.argv:
             print('Disposable browser fixture: http://127.0.0.1:18448/  home:', home, flush=True)
             server.wait(timeout=900)

@@ -135,19 +135,30 @@ fn describe(home: &Path, key: &[u8; 32], path: &str) -> Option<Value> {
 }
 
 // Run on the session host, before the watch stream crosses SSH. No browser-supplied path is signed.
-pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32]) {
-    let Some(messages) = frame["messages"].as_array_mut() else {
-        return;
-    };
+pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32], previous: &Value) {
+    if let Some(messages) = frame["messages"].as_array() {
+        let replies = messages
+            .iter()
+            .filter(|m| m["label"] == "Pi")
+            .filter_map(|m| m["text"].as_str());
+        frame["files"] = references(replies, home, key, &Value::Null);
+    }
+    // The Pi bridge supplies only assistant text in live. Never look up a URL
+    // supplied by the browser or reuse the completed history as preview grants.
+    if let Some(live) = frame["live"].as_str().filter(|s| !s.is_empty()) {
+        frame["preview_files"] = references([live], home, key, previous);
+    }
+}
+
+fn references<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    home: &Path,
+    key: &[u8; 32],
+    previous: &Value,
+) -> Value {
     let mut files = serde_json::Map::new();
-    for message in messages {
-        if message["label"] != "Pi" {
-            continue;
-        }
-        let Some(text) = message["text"]
-            .as_str()
-            .filter(|s| s.contains("](") || s.contains("]:"))
-        else {
+    for text in texts {
+        if !text.contains("](") && !text.contains("]:") {
             continue;
         };
         let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
@@ -189,13 +200,16 @@ pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32]) {
                 continue;
             };
             if !files.contains_key(path.as_ref())
-                && let Some(file) = describe(home, key, &path)
+                && let Some(file) = previous
+                    .get(path.as_ref())
+                    .cloned()
+                    .or_else(|| describe(home, key, &path))
             {
                 files.insert(path.into_owned(), file);
             }
         }
     }
-    frame["files"] = Value::Object(files);
+    Value::Object(files)
 }
 
 // Each site is rooted at the linked HTML file's directory. Open components
@@ -501,14 +515,27 @@ mod tests {
         let key = [33; 32];
         let link = format!("![sample]({})", path.replace(' ', "%20"));
         let mut frame = json!({"messages":[{"label":"You","text":link},{"label":"Pi","text":format!("`{link}`")}]});
-        annotate(&mut frame, &home, &key);
+        annotate(&mut frame, &home, &key, &Value::Null);
         assert_eq!(frame["files"], json!({}));
+        let mut partial = json!({"live":link.trim_end_matches(')')});
+        annotate(&mut partial, &home, &key, &Value::Null);
+        assert_eq!(partial["preview_files"], json!({}));
+        let mut live = json!({"live":link});
+        annotate(&mut live, &home, &key, &Value::Null);
+        assert!(live.get("files").is_none());
         frame["messages"][1]["text"] = link.into();
-        annotate(&mut frame, &home, &key);
+        annotate(&mut frame, &home, &key, &Value::Null);
+        assert_eq!(live["preview_files"], frame["files"]);
+        let mut next = json!({"live":format!("{} more",live["live"].as_str().unwrap())});
+        annotate(&mut next, &home, &[0; 32], &live["preview_files"]);
+        assert_eq!(next["preview_files"], frame["files"]);
+        next["live"] = json!("no references");
+        annotate(&mut next, &home, &key, &live["preview_files"]);
+        assert_eq!(next["preview_files"], json!({}));
         for prefix in ["[Download][R]", "![Preview][r]", "![r][]"] {
             let url = path.replace(' ', "%20");
             let mut reference = json!({"messages":[{"label":"Pi","text":format!("{prefix}\n\n[r]: {url}\n[r]: /missing")} ]});
-            annotate(&mut reference, &home, &key);
+            annotate(&mut reference, &home, &key, &Value::Null);
             assert_eq!(reference["files"], frame["files"]);
         }
         let file = &frame["files"][path];

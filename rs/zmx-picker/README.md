@@ -258,11 +258,13 @@ fails, check its availability on the remote noninteractive PATH.
 
 ### Local Markdown files
 
-In completed Pi replies, `[label](/absolute/path)` downloads a file and
+In streaming and completed Pi replies, `[label](/absolute/path)` downloads a file and
 `![label](/absolute/path)` shows a preview and a download link. Use
 `%20` for spaces. Images open at full size, audio and video use native
 controls. HTML links open on a separate sandboxed site origin with a
 secondary download. Other non-media types (including SVG) stay download-only.
+
+Older session hosts may leave links inactive until the reply finishes.
 
 Use a dedicated subdirectory of `~/Agents/artifacts` for each static site.
 Linking HTML there grants access to supported static files in its directory

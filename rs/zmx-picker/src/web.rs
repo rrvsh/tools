@@ -90,6 +90,8 @@ struct Frame {
     busy: bool,
     queue: Value,
     preview: String,
+    preview_files: Value,
+    preview_origin: String,
     #[serde(skip)]
     html: Arc<String>,
 }
@@ -144,9 +146,8 @@ impl Web {
                 let (mut pipe, mut data) =
                     daemon::open(&host, &json!({"op":"watch","runtime":id,"count":count})).await?;
                 loop {
-                    let html = if data["messages"].is_array() {
-                        let mut history: History = serde_json::from_value(data.clone())?;
-                        if let Some(files) = history.files.as_object_mut() {
+                    for field in ["files", "preview_files"] {
+                        if let Some(files) = data.get_mut(field).and_then(Value::as_object_mut) {
                             for file in files.values_mut() {
                                 if let (Some(base), Some(url)) =
                                     (&site_origin, file["site"].as_str())
@@ -156,6 +157,10 @@ impl Web {
                                 }
                             }
                         }
+                    }
+                    let preview_files = data["preview_files"].take();
+                    let html = if data["messages"].is_array() {
+                        let mut history: History = serde_json::from_value(data.clone())?;
                         if !host.local {
                             history.origin = origin.clone();
                         }
@@ -177,6 +182,10 @@ impl Web {
                             frame.queue = data["queue"].take();
                         }
                         frame.preview = preview;
+                        frame.preview_files = preview_files;
+                        if !host.local {
+                            frame.preview_origin.clone_from(&origin);
+                        }
                         frame.revision = data["revision"].as_u64().unwrap_or_default();
                     });
                     match pipe.read().await {
@@ -874,7 +883,66 @@ mod tests {
                     .canonicalize()?
                     .starts_with(std::env::temp_dir().canonicalize()?)
         );
-        let registry = Registry::start(zmx_picker::backend::Backend::discover()?);
+        std::fs::create_dir_all(zmx_picker::directory())?;
+        let mut registry = Registry::start(zmx_picker::backend::Backend::discover()?);
+        // Exercise the real watch pipe with a synthetic assistant, never a user session.
+        let session: zmx_picker::backend::Session = serde_json::from_value(json!({
+            "key":{"host":"alpha","name":"demo"},"title":"Streaming demo","clients":0,
+            "state":"Idle","active_jobs":0,"background":0,"subagents":0,
+            "compacting":false,"move_token":"","pi_pid":1,"chat":"demo"
+        }))?;
+        let (_fleet, hosts) = watch::channel(vec![HostSnapshot {
+            name: "alpha".into(),
+            local: true,
+            state: HostState::Reachable,
+            sessions: vec![session],
+        }]);
+        registry.hosts = hosts;
+        let picker = tokio::net::UnixListener::bind(zmx_picker::socket())?;
+        let daemon = registry.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = picker.accept().await {
+                tokio::spawn(daemon.clone().handle(client));
+            }
+        });
+        let dir = home.join("Agents/artifacts/demo");
+        std::fs::create_dir_all(&dir)?;
+        let entry = dir.join("index.html");
+        std::fs::write(&entry, "<title>Demo</title>")?;
+        let image = dir.join("example image.png");
+        std::fs::write(&image, include_bytes!("../assets/icon-180.png"))?;
+        let live = format!(
+            "Here is the preview.\n\n![Example]({})\n\n[Open demo]({})",
+            image.display().to_string().replace(' ', "%20"),
+            entry.display(),
+        );
+        let chat = zmx_picker::directory().join("chat");
+        std::fs::create_dir_all(&chat)?;
+        let bridge = tokio::net::UnixListener::bind(chat.join("1.sock"))?;
+        tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+            while let Ok((stream, _)) = bridge.accept().await {
+                let live = live.clone();
+                tokio::spawn(async move {
+                    let mut stream = BufReader::new(stream);
+                    let mut request = String::new();
+                    stream.read_line(&mut request).await?;
+                    if serde_json::from_str::<Value>(&request)?["op"] == "watch" {
+                        for frame in [
+                            json!({"messages":[],"more":false,"live":"","revision":1,"busy":true,"queue":[]}),
+                            json!({"live":live,"revision":2}),
+                        ] {
+                            stream
+                                .get_mut()
+                                .write_all(format!("{frame}\n").as_bytes())
+                                .await?;
+                        }
+                        stream.read_line(&mut request).await?;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                });
+            }
+        });
         let addr = "127.0.0.1:18448";
         let settings = crate::settings::Store::start(settings_schema());
         // Exercise Serve proxy semantics without a real tailnet or certificate.

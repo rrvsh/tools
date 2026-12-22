@@ -285,6 +285,7 @@ impl Registry {
         {
             let home = std::env::home_dir().context("home")?;
             let mut input = BufReader::new(bridge);
+            let mut previous = Value::Null;
             loop {
                 let mut frame = String::new();
                 let mut bounded = (&mut input).take(MAX);
@@ -294,14 +295,24 @@ impl Registry {
                     result=bounded.read_line(&mut frame)=>if result? == 0 {break;},
                 }
                 ensure!(frame.ends_with('\n'));
-                if frame.contains("\"messages\":") {
+                if frame.contains("\"messages\":") || frame.contains("](") || frame.contains("]:") {
                     let dir = home.clone();
-                    frame = tokio::task::spawn_blocking(move || -> Result<String> {
+                    (frame, previous) = tokio::task::spawn_blocking(move || -> Result<_> {
                         let mut data: Value = serde_json::from_str(&frame)?;
-                        crate::files::annotate(&mut data, &dir, &key);
-                        Ok(format!("{data}\n"))
+                        crate::files::annotate(&mut data, &dir, &key, &previous);
+                        let mut output = format!("{data}\n");
+                        // Oversized metadata must not break the bounded watch pipe.
+                        if output.len() as u64 > MAX {
+                            data.as_object_mut()
+                                .context("watch frame")?
+                                .remove("preview_files");
+                            output = format!("{data}\n");
+                        }
+                        Ok((output, data["preview_files"].take()))
                     })
                     .await??;
+                } else {
+                    previous = Value::Null;
                 }
                 client.write_all(frame.as_bytes()).await?;
             }
