@@ -18,7 +18,7 @@
   }
 
   const header = add(dialog, "header");
-  const title = add(header, "h2", {id:"settings-title", textContent:"Settings"});
+  const title = add(header, "h2", {id:"settings-title", className:"wire", textContent:"Settings"});
   dialog.setAttribute("aria-labelledby", title.id);
   button(header, "Close", dismiss).autofocus = true;
   add(dialog, "p", {textContent:"Changes apply to every browser using this interface host."});
@@ -64,7 +64,7 @@
     list.replaceChildren();
     for (const [key, spec] of Object.entries(schema)) {
       if (!groups.has(spec.group)) {
-        const section = add(list, "section");
+        const section = add(list, "section", {className:"scope"});
         add(section, "h3", {textContent:spec.group});
         groups.set(spec.group, section);
       }
@@ -131,8 +131,10 @@
       reset.disabled = inherited && !editing.has(key);
       const range = input.type === "number" ? ` · ${input.min}–${input.max}` : "";
       input.ariaInvalid = String(!input.validity.valid);
-      detail.textContent = `Default: ${snapshot.defaults[key]} · Effective: ${snapshot.effective[key]} ` +
-        (Object.hasOwn(snapshot.overrides, key) ? "(override)" : "(inherited)") + range +
+      // The control already shows its value. Only repeat the effective value during an edit.
+      const source = inherited ? "Inherited" : "Default: " + snapshot.defaults[key];
+      const effective = editing.has(key) || value !== snapshot.effective[key] ? " · Effective: " + snapshot.effective[key] : "";
+      detail.textContent = source + effective + range +
         (input.validity.valid ? "" : " · Enter a whole number in range or reset.");
     }
   }

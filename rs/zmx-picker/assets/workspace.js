@@ -136,28 +136,49 @@
       if (!palette.contains(document.activeElement)) hide();
     }, 180);
   }
+  let group;
+  function section(label) {
+    group = document.createElement('section');
+    group.className = 'scope';
+    const title = document.createElement('h3');
+    title.textContent = label;
+    group.append(title);
+    palette.append(group);
+  }
   function command(label, run, current = false) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = label;
     if (current) button.setAttribute('aria-current', 'true');
     button.onclick = () => { hide(); run(); };
-    palette.append(button);
+    group.append(button);
     return button;
   }
   function show(trigger, keyboard) {
     hide();
     opener = trigger;
     trigger.setAttribute('aria-expanded', 'true');
-    palette.replaceChildren();
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = 'e.g. music';
+    search.setAttribute('aria-label', 'Filter surfaces and actions');
+    search.autocomplete = 'off';
+    const empty = document.createElement('p');
+    empty.textContent = 'No matches';
+    empty.hidden = true;
+    empty.setAttribute('role','status');
+    palette.replaceChildren(search, empty);
+    section('Workspace');
     command('work', () => activate(null), !active);
     for (const global of [true, false]) {
+      if (!global) section('Conversation');
       for (const site of surfaces.values()) {
         if (site.global !== global || (!global && site.owner !== selected && site !== active)) continue;
-        const label = `${global ? '' : '↳ '}${site.label} · ${site.host}`;
+        const label = `${site.label} · ${site.host}`;
         command(label, () => activate(site), site === active).title = site.name;
       }
     }
+    section('Actions');
     command('open site or media…', () => {
       dialog.querySelector('p').textContent = '';
       urlInput.value = '';
@@ -195,7 +216,7 @@
       external.rel = 'noopener noreferrer';
       external.textContent = 'open separately ↗';
       external.onclick = hide;
-      palette.append(external);
+      group.append(external);
       command('close surface', () => {
         const site = active;
         activate(null);
@@ -213,8 +234,18 @@
         save({url:site.url, before:registration(site), after:null});
       });
     }
+    search.oninput = () => {
+      const query = search.value.trim().toLowerCase();
+      for (const item of palette.querySelectorAll('button,a'))
+        item.hidden = !item.textContent.toLowerCase().includes(query);
+      for (const section of palette.querySelectorAll('section'))
+        section.hidden = !section.querySelector(':is(button,a):not([hidden])');
+      empty.hidden = !!palette.querySelector('section:not([hidden])');
+    };
+    search.oninput();
     palette.hidden = false;
-    if (keyboard) palette.querySelector('[aria-current=true]').focus();
+    palette.scrollTop = 0;
+    if (keyboard) search.focus({preventScroll:true});
   }
   function prompt(container) {
     const trigger = document.createElement('button');
@@ -228,7 +259,7 @@
     trigger.onpointerleave = leave;
     trigger.onclick = e => {
       if (e.pointerType === 'touch' && !palette.hidden) hide();
-      else show(trigger, true);
+      else show(trigger, e.pointerType !== 'touch');
     };
     trigger.onkeydown = e => {
       if (e.key === 'ArrowDown' || e.key === 'Enter') {
@@ -236,19 +267,27 @@
         if (!e.repeat) show(trigger, true);
       }
     };
-    container.replaceChildren(trigger);
+    container?.replaceChildren(trigger);
+    return trigger;
   }
   prompt(heading);
   prompt(shell.querySelector('#surface-prompt'));
   palette.onpointerenter = () => clearTimeout(closeTimer);
   palette.onpointerleave = leave;
   palette.onkeydown = e => {
+    if (e.isComposing) return;
+    const items = [...palette.querySelectorAll(':is(a, button:enabled):not([hidden])')];
+    if (e.key === 'Enter' && e.target.matches('input')) {
+      e.preventDefault();
+      if (!e.repeat && e.target.value.trim()) items[0]?.click();
+      return;
+    }
     if (e.key === 'Enter' && e.target.matches('button:enabled')) {
       e.preventDefault();
       if (!e.repeat) e.target.click();
       return;
     }
-    const items = [...palette.querySelectorAll('a, button:enabled')];
+    items.unshift(palette.querySelector('input'));
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       items[(items.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
@@ -263,8 +302,10 @@
       e.preventDefault(); e.stopPropagation(); hide(); opener.focus();
     } else if (e.altKey && e.key === '`') {
       e.preventDefault();
-      const trigger = [...document.querySelectorAll('.surface-trigger')].find(el => el.getClientRects().length);
-      if (trigger) show(trigger, true);
+      const trigger = [...document.querySelectorAll('.surface-trigger')].find(el =>
+        el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+      if (trigger && !palette.hidden) { hide(); opener.focus(); }
+      else if (trigger) show(trigger, true);
     }
   }, true);
   function watch(site) {
@@ -274,11 +315,11 @@
   // Never reparent the iframe: moving it between containers reloads its document.
   function layout() {
     const side = !!active?.side;
-    work.inert = !!active && !side;
+    work.inert = !!active && !(side && matchMedia(wide.media).matches);
     document.body.classList.toggle('surface-open', !!active);
     document.body.classList.toggle('surface-side', side);
   }
-  wide.addEventListener('change', hide);
+  wide.addEventListener('change', () => { hide(); layout(); });
   function activate(site, remember = true) {
     hide();
     if (active) {
@@ -355,7 +396,7 @@
       (site.side && wide.matches ? heading : shell).querySelector('.surface-trigger').focus({preventScroll:true});
     } else {
       const focus = previousFocus?.isConnected ? previousFocus :
-        [...document.querySelectorAll('.surface-trigger')].find(el => el.getClientRects().length);
+        [...document.querySelectorAll('.surface-trigger')].find(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
       focus?.focus({preventScroll:true});
     }
   }
@@ -446,8 +487,18 @@
     if (event.data.state === 'ready') watch(active);
     if (['live','updating','unavailable'].includes(event.data.state)) active.status = event.data.state;
   });
-  document.addEventListener('visibilitychange', () => { if (active) watch(active); });
+  document.addEventListener('visibilitychange', () => {
+    // A background tab may have crossed the split breakpoint while suspended.
+    layout();
+    if (active) watch(active);
+  });
   window.piWorkspace = {accepts, restore, select(id) {
+    // Reuse the chat header on narrow screens instead of adding a second bar.
+    const label = document.querySelector('#chat .chat-host');
+    if (id && label && !document.querySelector('#chat .surface-trigger')) {
+      label.closest('h2').before(prompt());
+      if (label.textContent === host + ' / ') label.hidden = true;
+    }
     const row = [...document.querySelectorAll('nav [data-id]')].find(el => el.dataset.id === id);
     selected = id ? conversation(row) || 'runtime:' + id : null;
     previousFocus = null;

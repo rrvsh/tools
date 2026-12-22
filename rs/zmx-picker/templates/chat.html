@@ -1,6 +1,6 @@
 <header data-id="{{ id }}">
   <button id="back" aria-label="Back to sessions">←</button>
-  <h2>{{ host }} / <span id="chat-title">{{ title }}</span></h2>
+  <h2 class="wire"><span class="chat-label"><span class="chat-host">{{ host }} / </span><span id="chat-title">{{ title }}</span></span></h2>
   <button type="button" data-settings aria-haspopup="dialog">Settings</button>
 </header>
 <a class="skip" href="#message">Skip history</a>
@@ -18,7 +18,7 @@
     </div>
     <div id="queue" role="status"></div>
     <span id="notice" role="status"></span>
-    <div class="editor">
+    <div class="editor"><span class="prompt" aria-hidden="true">&gt;</span>
       <textarea id="message" aria-label="Message" aria-describedby="shortcut" rows="1" placeholder="Check the build…" maxlength="8000"></textarea>
       <span id="shortcut" class="sr-only">Enter sends or steers. Alt+Enter queues a follow-up. Shift+Enter adds a line. Escape focuses message history.</span>
       <button type="submit" id="follow" title="Follow up (Alt+Enter)" aria-label="Queue follow-up" disabled>↳</button>

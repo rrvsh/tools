@@ -271,7 +271,8 @@ stay download-only.
 
 Hover, tap or focus the hostname prompt and press Enter to switch surfaces.
 Alt+` opens the palette while focus is in Pi Web, not inside a sandboxed site.
-Use arrows, Enter and Escape. On wide screens choose **open beside work**
+Type to filter surfaces and actions. Use arrows to move through matching commands,
+Enter to select and Escape to return to the prompt. On wide screens choose **open beside work**
 to keep the session picker and chat visible to the left of a site. **Full page**
 returns to the single view. Narrow screens automatically use the full page.
 Drag the divider or focus it and use the arrow keys to adjust the site width
