@@ -1,0 +1,484 @@
+// Work stays mounted. A surface is a view of a file, never a copy or a Pi client.
+(() => {
+  'use strict';
+  const origins = new Set(document.currentScript.dataset.sites.split(' ').filter(Boolean));
+  const mediaOrigins = new Set(document.currentScript.dataset.media.split(' '));
+  const work = document.querySelector('main');
+  const heading = document.querySelector('.picker-heading h1');
+  const host = heading.firstChild.textContent.split('>')[0];
+  const surfaces = new Map();
+  for (const [url, label] of Object.entries(JSON.parse(document.currentScript.dataset.apps))) {
+    surfaces.set(url, {url, label, name:url, host:new URL(url).hostname.split('.')[0],
+      service:true, global:true, live:true});
+  }
+  const wide = matchMedia('(min-width: 72rem)');
+  let selected = null, active = null, previousFocus, closeTimer, opener;
+  let pending = null, width = 42, device, loaded = false, touched = false, failed = false;
+  let writes = Promise.resolve();
+  const shell = document.createElement('div');
+  shell.id = 'workspace';
+  shell.setAttribute('hx-disable', '');
+  shell.innerHTML = `<div id="surface-prompt"></div>
+    <div id="surface-palette" role="group" aria-label="Surfaces" hidden></div>
+    <div id="surface-divider" role="separator" aria-label="Site width" aria-orientation="vertical" tabindex="0" aria-valuemin="25" aria-valuemax="60" aria-valuenow="42"></div>
+    <div id="surface-pages"></div>
+    <div id="surface-error" role="status" hidden></div>
+    <dialog id="surface-add" aria-label="Open a site"><form>
+      <label>Site or media URL<input required type="url" placeholder="https://alpha.example.ts.net:8446/site/…"></label>
+      <p role="alert"></p><button>Open</button> <button type="button">Cancel</button>
+    </form></dialog>`;
+  document.body.append(shell);
+  const palette = shell.querySelector('#surface-palette');
+  const pages = shell.querySelector('#surface-pages');
+  const dialog = shell.querySelector('dialog');
+  const urlInput = dialog.querySelector('input');
+
+  function mediaKind(url) {
+    if (!mediaOrigins.has(url.origin) || url.username || url.password || url.hash ||
+        !/^\/files\/\d+-\d+\/[a-f0-9]{64}$/.test(url.pathname) ||
+        !/^\?path=[^&]+$/.test(url.search)) return null;
+    const path = url.searchParams.get('path');
+    if (!path?.startsWith('/')) return null;
+    if (/\.(png|jpe?g|webp|gif|avif)$/i.test(path)) return 'img';
+    if (/\.(flac|mp3|m4a|wav|ogg|opus)$/i.test(path)) return 'audio';
+    if (/\.(mp4|webm|mov)$/i.test(path)) return 'video';
+    return null;
+  }
+  function accepts(href) {
+    try {
+      const url = new URL(href);
+      return !!mediaKind(url) || origins.has(url.origin) && !url.username && !url.password && !url.search &&
+        /^\/site\/site-(?:local-|file-)?\d+-\d+\/[a-f0-9]{64}\/[a-f0-9]+\/[^/]+$/i.test(url.pathname);
+    } catch { return false; }
+  }
+
+  const divider = shell.querySelector('#surface-divider');
+  const error = shell.querySelector('#surface-error');
+  function resize(value) {
+    width = Math.min(60, Math.max(25, Math.round(value)));
+    document.body.style.setProperty('--site-width', width + 'vw');
+    divider.setAttribute('aria-valuenow', width);
+    divider.setAttribute('aria-valuetext', width + '%');
+  }
+  divider.onkeydown = event => {
+    const next = {ArrowLeft:width+2, ArrowRight:width-2, Home:25, End:60}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    resize(next);
+    save();
+  };
+  divider.onpointerdown = event => {
+    if (event.button === 0) divider.setPointerCapture(event.pointerId);
+  };
+  divider.onpointermove = event => {
+    if (divider.hasPointerCapture(event.pointerId)) resize(100 - event.clientX * 100 / innerWidth);
+  };
+  divider.onlostpointercapture = () => save();
+  divider.ondblclick = () => { resize(42); save(); };
+
+  function randomId() {
+    return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2,'0')).join('');
+  }
+  function registration(site) {
+    return {label:site.label, owner:site.global ? null : site.owner};
+  }
+  function failure(conflict) {
+    failed = true;
+    error.hidden = false;
+    error.textContent = conflict ? 'Workspace changed elsewhere. Refresh to reload.' : 'Workspace not saved. Refresh to retry.';
+  }
+  function save(edit) {
+    touched = true;
+    pending = null;
+    if (!loaded || failed) return;
+    const layout = {selected, active:active?.url || null, side:!!active?.side, width,
+      paused:[...surfaces.values()].filter(site => !site.live).map(site => site.url)};
+    const body = JSON.stringify({device, layout, edit});
+    // Serialize actions so opening, pinning and closing cannot overtake one another.
+    writes = writes.then(async () => {
+      if (failed) return;
+      const response = await fetch('/workspace', {method:'POST', headers:{'Content-Type':'application/json'},
+        body, keepalive:true, signal:AbortSignal.timeout(8000)});
+      if (!response.ok) failure(response.status === 409);
+    }).catch(() => failure(false));
+  }
+  function conversation(row) {
+    return row?.dataset.conversation ? 'pi:' + row.dataset.conversation :
+      row?.dataset.id ? 'runtime:' + row.dataset.id : null;
+  }
+  function restore() {
+    if (!pending || touched || document.querySelector('dialog[open]')) return;
+    if (pending.selected && !selected) {
+      const rows = [...document.querySelectorAll('nav [data-id]')].filter(row => conversation(row) === pending.selected);
+      // Never resume a different chat by name or guess between duplicate runtimes.
+      if (rows.length === 1 && !pending.opening && history.state?.id !== rows[0].dataset.id) {
+        pending.opening = true;
+        rows[0].click();
+      }
+      if (!pending.active || !surfaces.get(pending.active)?.global) return;
+    }
+    const site = surfaces.get(pending.active);
+    if (site && (site.global || site.owner === selected) && active !== site) {
+      site.side = pending.side;
+      activate(site, false);
+    }
+    if (!pending.selected || selected) pending = null;
+  }
+
+  function hide() {
+    clearTimeout(closeTimer);
+    palette.hidden = true;
+    opener?.setAttribute('aria-expanded', 'false');
+  }
+  function leave() {
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      if (!palette.contains(document.activeElement)) hide();
+    }, 180);
+  }
+  function command(label, run, current = false) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (current) button.setAttribute('aria-current', 'true');
+    button.onclick = () => { hide(); run(); };
+    palette.append(button);
+    return button;
+  }
+  function show(trigger, keyboard) {
+    hide();
+    opener = trigger;
+    trigger.setAttribute('aria-expanded', 'true');
+    palette.replaceChildren();
+    command('work', () => activate(null), !active);
+    for (const global of [true, false]) {
+      for (const site of surfaces.values()) {
+        if (site.global !== global || (!global && site.owner !== selected && site !== active)) continue;
+        const label = `${global ? '' : '↳ '}${site.label} · ${site.host}`;
+        command(label, () => activate(site), site === active).title = site.name;
+      }
+    }
+    command('open site or media…', () => {
+      dialog.querySelector('p').textContent = '';
+      urlInput.value = '';
+      dialog.showModal();
+      urlInput.focus();
+    });
+    if (active) {
+      if (wide.matches) command(active.side ? 'full page' : 'open beside work', () => {
+        active.side = !active.side;
+        layout();
+        save();
+        (active.side ? heading : shell).querySelector('.surface-trigger').focus({preventScroll:true});
+      });
+      if (!active.service) command(active.global ? 'keep in this conversation' : 'pin globally', () => {
+        const before = registration(active);
+        active.global = !active.global;
+        active.owner = selected;
+        save({url:active.url, before, after:registration(active)});
+        show(trigger, true);
+      }).disabled = active.global && !selected;
+      const unavailable = active.status === 'unavailable' ? ' · asset unavailable' : '';
+      if (!active.kind && !active.service) command(active.live ? 'pause live reload' + unavailable : 'resume live reload', () => {
+        active.live = !active.live;
+        watch(active);
+        save();
+      });
+      command('reload', () => {
+        if (active.kind) active.frame.querySelector('.media-error').hidden = true;
+        const target = active.kind ? active.frame.querySelector(active.kind) : active.frame;
+        target.src = target.src;
+      });
+      const external = document.createElement('a');
+      external.href = active.url;
+      external.target = '_blank';
+      external.rel = 'noopener noreferrer';
+      external.textContent = 'open separately ↗';
+      external.onclick = hide;
+      palette.append(external);
+      command('close surface', () => {
+        const site = active;
+        activate(null);
+        site.port?.close();
+        site.frame.remove();
+        site.frame = null;
+      });
+      if (!active.service) command('forget surface and saved data…', () => {
+        if (!window.confirm('Forget this surface and its saved data for every browser on this host? The original files will stay on disk.')) return;
+        const site = active;
+        activate(null, false);
+        site.port?.close();
+        site.frame.remove();
+        surfaces.delete(site.url);
+        save({url:site.url, before:registration(site), after:null});
+      });
+    }
+    palette.hidden = false;
+    if (keyboard) palette.querySelector('[aria-current=true]').focus();
+  }
+  function prompt(container) {
+    const trigger = document.createElement('button');
+    trigger.className = 'surface-trigger';
+    trigger.innerHTML = '&gt; <span class="cursor" aria-hidden="true">_</span>';
+    trigger.prepend(host);
+    trigger.setAttribute('aria-label', `${host} · surfaces`);
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', 'surface-palette');
+    trigger.onpointerenter = e => { if (e.pointerType === 'mouse' && palette.hidden) show(trigger, false); };
+    trigger.onpointerleave = leave;
+    trigger.onclick = e => {
+      if (e.pointerType === 'touch' && !palette.hidden) hide();
+      else show(trigger, true);
+    };
+    trigger.onkeydown = e => {
+      if (e.key === 'ArrowDown' || e.key === 'Enter') {
+        e.preventDefault();
+        if (!e.repeat) show(trigger, true);
+      }
+    };
+    container.replaceChildren(trigger);
+  }
+  prompt(heading);
+  prompt(shell.querySelector('#surface-prompt'));
+  palette.onpointerenter = () => clearTimeout(closeTimer);
+  palette.onpointerleave = leave;
+  palette.onkeydown = e => {
+    if (e.key === 'Enter' && e.target.matches('button:enabled')) {
+      e.preventDefault();
+      if (!e.repeat) e.target.click();
+      return;
+    }
+    const items = [...palette.querySelectorAll('a, button:enabled')];
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      items[(items.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    }
+  };
+  for (const type of ['focusin', 'pointerdown']) document.addEventListener(type, event => {
+    if (!palette.hidden && !palette.contains(event.target) && !opener.contains(event.target)) hide();
+  });
+  document.addEventListener('keydown', e => {
+    if (dialog.open || document.querySelector('dialog[open]')) return;
+    if (e.key === 'Escape' && !palette.hidden) {
+      e.preventDefault(); e.stopPropagation(); hide(); opener.focus();
+    } else if (e.altKey && e.key === '`') {
+      e.preventDefault();
+      const trigger = [...document.querySelectorAll('.surface-trigger')].find(el => el.getClientRects().length);
+      if (trigger) show(trigger, true);
+    }
+  }, true);
+  function watch(site) {
+    if (site.kind || site.service) return;
+    site.frame.contentWindow?.postMessage({type:'pi-watch',active:site === active && site.live && !document.hidden}, '*');
+  }
+  // Never reparent the iframe: moving it between containers reloads its document.
+  function layout() {
+    const side = !!active?.side;
+    work.inert = !!active && !side;
+    document.body.classList.toggle('surface-open', !!active);
+    document.body.classList.toggle('surface-side', side);
+  }
+  wide.addEventListener('change', hide);
+  function activate(site, remember = true) {
+    hide();
+    if (active) {
+      const old = active;
+      active = null;
+      old.frame.hidden = true;
+      // A hidden viewer should not keep playing without visible controls.
+      if (old.kind) old.frame.querySelector('video,audio')?.pause();
+      watch(old);
+    }
+    active = site;
+    if (site?.kind && !site.frame) {
+      const frame = document.createElement('section');
+      site.frame = frame;
+      frame.className = 'media-view';
+      frame.setAttribute('aria-label', site.label);
+      const media = document.createElement(site.kind);
+      const error = document.createElement('p');
+      error.className = 'media-error';
+      error.setAttribute('role', 'alert');
+      error.hidden = true;
+      error.textContent = 'Cannot load this file. Check the host, file and browser format support.';
+      media.onerror = () => { error.hidden = false; };
+      media.onload = media.onloadedmetadata = () => { error.hidden = true; };
+      if (site.kind === 'img') {
+        media.alt = site.label;
+        const zoom = document.createElement('button');
+        zoom.className = 'media-zoom';
+        zoom.setAttribute('aria-label','Show image at original size');
+        zoom.setAttribute('aria-pressed','false');
+        zoom.onclick = () => {
+          const original = frame.classList.toggle('original');
+          zoom.setAttribute('aria-pressed', String(original));
+          zoom.setAttribute('aria-label', original ? 'Fit image to window' : 'Show image at original size');
+        };
+        zoom.append(media);
+        frame.append(zoom);
+      } else {
+        media.controls = true;
+        media.playsInline = true;
+        media.preload = 'metadata';
+        media.setAttribute('aria-label', site.label);
+        if (site.kind === 'audio') {
+          const title = document.createElement('p');
+          title.textContent = site.label;
+          frame.append(title);
+        }
+        frame.append(media);
+      }
+      frame.append(error);
+      pages.append(frame);
+      media.src = site.url;
+    } else if (site && !site.frame) {
+      // Registration is inert: don't load every pinned website at startup.
+      const frame = document.createElement('iframe');
+      site.frame = frame;
+      frame.title = site.label;
+      frame.sandbox = site.service ? 'allow-scripts' : 'allow-scripts allow-downloads';
+      frame.referrerPolicy = 'no-referrer';
+      const url = new URL(site.url);
+      if (!site.service) {
+        site.token = randomId();
+        url.searchParams.set('workspace',site.token);
+      }
+      frame.src = url.href;
+      frame.onload = () => { if (site.frame === frame) watch(site); };
+      pages.append(frame);
+    }
+    layout();
+    if (remember) save();
+    if (site) {
+      site.frame.hidden = false;
+      watch(site);
+      (site.side && wide.matches ? heading : shell).querySelector('.surface-trigger').focus({preventScroll:true});
+    } else {
+      const focus = previousFocus?.isConnected ? previousFocus :
+        [...document.querySelectorAll('.surface-trigger')].find(el => el.getClientRects().length);
+      focus?.focus({preventScroll:true});
+    }
+  }
+  function register(href, label, owner) {
+    const url = new URL(href);
+    const kind = mediaKind(url);
+    let name = (kind ? url.searchParams.get('path') : url.pathname).split('/').pop();
+    if (!kind) try { name = decodeURIComponent(name); } catch { /* use escaped name */ }
+    const site = {kind, url:url.href, host:url.hostname.split('.')[0], label:[...(label || name)].slice(0, 200).join(''),
+      name, owner, global:!owner, live:true, status:'loading'};
+    surfaces.set(site.url, site);
+    return site;
+  }
+  function openSite(href, label) {
+    const key = new URL(href).href;
+    const existing = surfaces.get(key);
+    const before = existing ? registration(existing) : null;
+    const site = existing || register(key, label, selected);
+    // A link clicked in a split conversation replaces the right pane, not Work.
+    if (active?.side && wide.matches) site.side = true;
+    if (!site.global) {
+      site.owner = selected;
+      site.global = !selected;
+    }
+    activate(site, false);
+    save(!before || before.owner !== site.owner ? {url:key, before, after:registration(site)} : undefined);
+  }
+  document.addEventListener('click', e => {
+    const link = e.target.closest('#chat a[data-surface]');
+    if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !accepts(link.href)) return;
+    e.preventDefault();
+    previousFocus = link;
+    const player = link.closest('.attachment')?.querySelector('audio,video');
+    player?.pause();
+    openSite(link.href, link.dataset.surface || link.textContent.trim());
+    if (player && player.currentTime) {
+      const viewer = active.frame.querySelector('audio,video');
+      if (viewer) viewer.currentTime = player.currentTime;
+    }
+  });
+  dialog.querySelector('[type=button]').onclick = () => dialog.close();
+  dialog.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    if (!accepts(urlInput.value)) {
+      dialog.querySelector('p').textContent = 'Use a signed URL from a configured peer (zmx-pickerd site PATH or link PATH).';
+      return;
+    }
+    dialog.close();
+    openSite(urlInput.value);
+  };
+  // Opaque child origins all look alike. Bind the transferred port to a single
+  // mounted frame and a fresh nonce, and choose the URL here, never in the child.
+  window.addEventListener('message', event => {
+    if (event.origin !== 'null' || event.data?.type !== 'pi-state' || event.ports.length !== 1) return;
+    const site = [...surfaces.values()].find(s => !s.service && !s.kind && s.frame && event.source === s.frame.contentWindow);
+    if (!site || site.token !== event.data.token || !loaded || failed) return;
+    const [port] = event.ports;
+    site.port?.close();
+    site.port = port;
+    const frame = site.frame;
+    let busy = false;
+    port.onmessage = async ({data}) => {
+      if (busy || site.port !== port || site.frame !== frame) return;
+      const {value,revision} = data || {};
+      if ((value !== undefined && (typeof value !== 'string' || value.length > 32768)) ||
+          (revision != null && (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)))) {
+        port.postMessage({error:'Invalid state'});
+        return;
+      }
+      busy = true;
+      try {
+        // A new frame can start its first read before its registration is durable.
+        await writes;
+        if (failed || site.frame !== frame || site.port !== port) throw Error();
+        const response = await fetch('/workspace', {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({device,app:{url:site.url,value,revision}}), signal:AbortSignal.timeout(8000)});
+        if (response.status === 409) port.postMessage({error:'State changed elsewhere. Reload before saving.'});
+        else if (response.ok) port.postMessage(await response.json());
+        else throw Error();
+      } catch { port.postMessage({error:'Storage unavailable'}); }
+      finally { busy = false; }
+    };
+  });
+
+  // Lifecycle hints cannot ask Pi to execute commands or navigate.
+  window.addEventListener('message', event => {
+    if (!active || active.service || active.kind || event.source !== active.frame.contentWindow || event.origin !== 'null' || event.data?.type !== 'pi-site') return;
+    if (event.data.state === 'ready') watch(active);
+    if (['live','updating','unavailable'].includes(event.data.state)) active.status = event.data.state;
+  });
+  document.addEventListener('visibilitychange', () => { if (active) watch(active); });
+  window.piWorkspace = {accepts, restore, select(id) {
+    const row = [...document.querySelectorAll('nav [data-id]')].find(el => el.dataset.id === id);
+    selected = id ? conversation(row) || 'runtime:' + id : null;
+    previousFocus = null;
+    hide();
+    if (pending && pending.selected === selected) { restore(); return; }
+    if (active && !(active.global && active.side && wide.matches && id)) activate(null, false);
+    if (loaded) save();
+  }};
+
+  (async () => {
+    // Only an opaque layout selector is browser-local, never file grants or settings.
+    device = localStorage.getItem('pi.workspace.device');
+    if (!/^[0-9a-f]{32}$/.test(device || '')) {
+      device = randomId();
+      localStorage.setItem('pi.workspace.device', device);
+    }
+    const response = await fetch('/workspace', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({device}), signal:AbortSignal.timeout(8000)});
+    if (!response.ok) throw Error();
+    const snapshot = await response.json();
+    for (const [url, record] of Object.entries(snapshot.sites)) {
+      if (!accepts(url) || surfaces.has(url)) continue;
+      const site = register(url, record.label, record.owner);
+      site.live = !snapshot.layout?.paused.includes(url);
+    }
+    loaded = true;
+    if (touched) { failure(true); return; }
+    pending = snapshot.layout;
+    if (!pending) return;
+    resize(pending.width);
+    if (selected && selected !== pending.selected) { pending = null; return; }
+    restore();
+  })().catch(() => failure(false));
+})();

@@ -38,6 +38,9 @@ use zmx_picker::{
 struct Index<'a> {
     name: &'a str,
     sidebar: String,
+    sites: String,
+    media: String,
+    apps: String,
 }
 
 #[derive(Template)]
@@ -90,6 +93,8 @@ struct Frame {
     busy: bool,
     queue: Value,
     preview: String,
+    preview_files: Value,
+    preview_origin: String,
     #[serde(skip)]
     html: Arc<String>,
 }
@@ -101,6 +106,8 @@ struct Web {
     settings: crate::settings::Store,
     tls_domain: Option<String>,
     site_domain: Option<String>,
+    frames: String,
+    media: String,
     chats: Subscriptions,
 }
 
@@ -135,6 +142,12 @@ impl Web {
             .site_domain
             .as_ref()
             .map(|domain| format!("https://{}.{domain}:8446", host.name));
+        #[cfg(test)]
+        let site_origin = if self.frames == "http://127.0.0.1:18449" {
+            Some(self.frames.clone())
+        } else {
+            site_origin
+        };
         let origin = match &self.tls_domain {
             Some(domain) => format!("https://{}.{domain}:8445", host.name),
             None => format!("http://{}:8444", host.name),
@@ -144,9 +157,8 @@ impl Web {
                 let (mut pipe, mut data) =
                     daemon::open(&host, &json!({"op":"watch","runtime":id,"count":count})).await?;
                 loop {
-                    let html = if data["messages"].is_array() {
-                        let mut history: History = serde_json::from_value(data.clone())?;
-                        if let Some(files) = history.files.as_object_mut() {
+                    for field in ["files", "preview_files"] {
+                        if let Some(files) = data.get_mut(field).and_then(Value::as_object_mut) {
                             for file in files.values_mut() {
                                 if let (Some(base), Some(url)) =
                                     (&site_origin, file["site"].as_str())
@@ -156,6 +168,10 @@ impl Web {
                                 }
                             }
                         }
+                    }
+                    let preview_files = data["preview_files"].take();
+                    let html = if data["messages"].is_array() {
+                        let mut history: History = serde_json::from_value(data.clone())?;
                         if !host.local {
                             history.origin = origin.clone();
                         }
@@ -177,6 +193,10 @@ impl Web {
                             frame.queue = data["queue"].take();
                         }
                         frame.preview = preview;
+                        frame.preview_files = preview_files;
+                        if !host.local {
+                            frame.preview_origin.clone_from(&origin);
+                        }
                         frame.revision = data["revision"].as_u64().unwrap_or_default();
                     });
                     match pipe.read().await {
@@ -204,17 +224,36 @@ impl Web {
     }
 }
 
-async fn index(State(web): State<Web>) -> Html<String> {
+#[derive(Clone)]
+struct AppOrigins(String);
+
+async fn index(State(web): State<Web>) -> Response {
     web.registry.touch();
+    let frames = web.frames.clone();
+    let apps = tokio::task::spawn_blocking(move || {
+        std::env::home_dir()
+            .map(|home| crate::workspace::services(&home, &frames))
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default();
     let hosts = web.registry.hosts.borrow();
-    Html(
+    let mut response = Html(
         Index {
             name: &hosts[0].name,
             sidebar: Sidebar { hosts: &hosts }.render().unwrap(),
+            sites: web.frames.clone(),
+            media: web.media.clone(),
+            apps: json!(apps).to_string(),
         }
         .render()
         .unwrap(),
     )
+    .into_response();
+    response
+        .extensions_mut()
+        .insert(AppOrigins(apps.into_keys().collect::<Vec<_>>().join(" ")));
+    response
 }
 
 async fn chat(State(web): State<Web>, Path(id): Path<String>) -> Result<Html<String>, StatusCode> {
@@ -459,6 +498,31 @@ fn router(
         })
         .collect::<Vec<_>>()
         .join(" ");
+    let media = authorities
+        .iter()
+        .map(|name| format!("{scheme}://{name}"))
+        .chain(peers.split_whitespace().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let frames = site_domain
+        .as_deref()
+        .map(|domain| {
+            registry
+                .hosts
+                .borrow()
+                .iter()
+                .map(|host| format!("https://{}.{domain}:8446", host.name))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "'none'".to_owned());
+    #[cfg(test)]
+    let frames = if authorities == ["127.0.0.1:18448"] {
+        "http://127.0.0.1:18449".to_owned()
+    } else {
+        frames
+    };
     let mut app = Router::new()
         .route(
             "/files/{identity}/{signature}",
@@ -486,6 +550,9 @@ fn router(
         .route("/chat/{id}", get(chat))
         .route("/messages/{id}", post(send))
         .route("/events", get(events))
+        .route("/workspace", post(|State(web): State<Web>, Json(request): Json<crate::workspace::Request>| async move {
+            crate::workspace::handle(request, web.frames, web.media).await
+        }))
         .route(
             "/settings",
             get(|State(web): State<Web>| async move {
@@ -510,9 +577,21 @@ fn router(
             registry,
             tls_domain,
             site_domain,
+            frames: frames.clone(),
+            media,
             chats: Default::default(),
         });
     for (url, ty, body) in [
+        (
+            "/workspace.js",
+            "text/javascript",
+            include_bytes!("../assets/workspace.js").to_vec(),
+        ),
+        (
+            "/workspace.css",
+            "text/css",
+            include_bytes!("../assets/workspace.css").to_vec(),
+        ),
         (
             "/settings.js",
             "text/javascript",
@@ -579,7 +658,7 @@ fn router(
     }
     app.layer(DefaultBodyLimit::max(65536))
         .layer(middleware::from_fn_with_state(
-            (authorities, peers, scheme),
+            (authorities, peers, frames, scheme),
             guard,
         ))
 }
@@ -594,7 +673,7 @@ fn serve_authority(headers: &axum::http::HeaderMap) -> Option<&str> {
 }
 
 async fn guard(
-    State((authorities, peers, scheme)): State<(Vec<String>, String, &'static str)>,
+    State((authorities, peers, frames, scheme)): State<(Vec<String>, String, String, &'static str)>,
     req: Request,
     next: Next,
 ) -> Response {
@@ -638,12 +717,18 @@ async fn guard(
         return StatusCode::FORBIDDEN.into_response();
     }
     let mut res = next.run(req).await;
+    // Use the same validated snapshot for the document and its CSP.
+    let apps = res
+        .extensions_mut()
+        .remove::<AppOrigins>()
+        .map(|a| a.0)
+        .unwrap_or_default();
     let headers = res.headers_mut();
     headers.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     if !file {
-        headers.insert(header::CONTENT_SECURITY_POLICY,format!("default-src 'none'; worker-src 'self'; manifest-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https: {peers}; media-src 'self' {peers}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'").parse().unwrap());
+        headers.insert(header::CONTENT_SECURITY_POLICY,format!("default-src 'none'; worker-src 'self'; manifest-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' https: {peers}; media-src 'self' {peers}; frame-src {frames} {apps}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'").parse().unwrap());
     }
     res
 }
@@ -707,15 +792,34 @@ pub async fn serve(registry: Registry, settings: crate::settings::Store) -> Resu
         let pages = private_listener("sites-v2.sock")?;
         let authority = format!("{dns}:8446");
         let key = registry.signing_key;
+        let ancestors = registry
+            .hosts
+            .borrow()
+            .iter()
+            .map(|h| {
+                format!(
+                    "https://{}.{domain}:8445 http://{}:8444 http://{}.{domain}:8444",
+                    h.name, h.name, h.name
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
         let sites = Router::new().route(
             "/site/{scope}/{sig}/{token}/{*path}",
             get(
                 move |headers: axum::http::HeaderMap,
+                      Query(query): Query<HashMap<String, String>>,
                       Path(params): Path<(String, String, String, String)>| async move {
                     if serve_authority(&headers) != Some(authority.as_str()) {
                         return Err(StatusCode::FORBIDDEN);
                     }
-                    crate::files::site(key.ok_or(StatusCode::NOT_FOUND)?, params).await
+                    crate::files::site(
+                        key.ok_or(StatusCode::NOT_FOUND)?,
+                        params,
+                        &ancestors,
+                        query.contains_key("workspace"),
+                    )
+                    .await
                 },
             ),
         );
@@ -874,7 +978,93 @@ mod tests {
                     .canonicalize()?
                     .starts_with(std::env::temp_dir().canonicalize()?)
         );
-        let registry = Registry::start(zmx_picker::backend::Backend::discover()?);
+        std::fs::create_dir_all(zmx_picker::directory())?;
+        let mut registry = Registry::start(zmx_picker::backend::Backend::discover()?);
+        let key = registry.signing_key.context("missing fixture key")?;
+        // Exercise the real watch pipe with a synthetic assistant, never a user session.
+        let session = serde_json::from_value(json!({
+            "key":{"host":"alpha","name":"demo"},"title":"Surface demo","clients":0,
+            "state":"Idle","active_jobs":0,"background":0,"subagents":0,
+            "compacting":false,"move_token":"","pi_pid":1,"chat":"demo","conversation":"fixture-session"
+        }))?;
+        let (_fleet, hosts) = watch::channel(vec![HostSnapshot {
+            name: "alpha".into(),
+            local: true,
+            state: HostState::Reachable,
+            sessions: vec![session],
+        }]);
+        registry.hosts = hosts;
+        let picker = tokio::net::UnixListener::bind(zmx_picker::socket())?;
+        let daemon = registry.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = picker.accept().await {
+                tokio::spawn(daemon.clone().handle(client));
+            }
+        });
+        let dir = home.join("Agents/artifacts/demo");
+        std::fs::create_dir_all(&dir)?;
+        let entry = dir.join("index.html");
+        std::fs::write(
+            &entry,
+            r#"<!doctype html><link rel="stylesheet" href="demo.css"><button onclick="this.textContent++">0</button><script src="demo.js"></script>"#,
+        )?;
+        std::fs::write(dir.join("demo.css"), "body{background:#181818}")?;
+        std::fs::write(dir.join("demo.js"), "document.title='demo'")?;
+        let image = dir.join("example image.png");
+        std::fs::write(&image, include_bytes!("../assets/icon-180.png"))?;
+        let live = format!(
+            "Here is the preview.\n\n![Example]({})\n\n[Open demo]({})\n\n![Audio]({})\n\n![Video]({})",
+            image.display().to_string().replace(' ', "%20"),
+            entry.display(),
+            dir.join("tone.wav").display(),
+            dir.join("movie.webm").display()
+        );
+        let chat = zmx_picker::directory().join("chat");
+        std::fs::create_dir_all(&chat)?;
+        let bridge = tokio::net::UnixListener::bind(chat.join("1.sock"))?;
+        tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+            while let Ok((stream, _)) = bridge.accept().await {
+                let live = live.clone();
+                tokio::spawn(async move {
+                    let mut stream = BufReader::new(stream);
+                    let mut request = String::new();
+                    stream.read_line(&mut request).await?;
+                    if serde_json::from_str::<Value>(&request)?["op"] == "watch" {
+                        for frame in [
+                            json!({"messages":[],"more":false,"live":"","revision":1,"busy":true,"queue":[]}),
+                            json!({"live":live,"revision":2}),
+                        ] {
+                            stream
+                                .get_mut()
+                                .write_all(format!("{frame}\n").as_bytes())
+                                .await?;
+                        }
+                        stream.read_line(&mut request).await?;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                });
+            }
+        });
+        let sites = Router::new().route(
+            "/site/{scope}/{sig}/{token}/{*path}",
+            get(
+                move |Path(params), Query(q): Query<HashMap<String, String>>| async move {
+                    crate::files::site(
+                        key,
+                        params,
+                        "http://127.0.0.1:18448",
+                        q.contains_key("workspace"),
+                    )
+                    .await
+                },
+            ),
+        );
+        let pages = TcpListener::bind("127.0.0.1:18449").await?;
+        let service = TcpListener::bind("127.0.0.1:18450").await?;
+        let counter = Router::new().route("/", get(|| async {
+            Html(r#"<!doctype html><title>Counter</title><button onclick="this.textContent++">0</button>"#)
+        }));
         let addr = "127.0.0.1:18448";
         let settings = crate::settings::Store::start(settings_schema());
         // Exercise Serve proxy semantics without a real tailnet or certificate.
@@ -897,6 +1087,8 @@ mod tests {
             None,
         );
         tokio::select! {
+            result = axum::serve(pages, sites.into_make_service()).into_future() => result?,
+            result = axum::serve(service, counter.into_make_service()).into_future() => result?,
             result = axum::serve(socket, proxy.into_make_service()).into_future() => result?,
             result = axum::serve(
                 listener,

@@ -5,6 +5,8 @@ import sys
 
 source, out = map(Path, sys.argv[1:])
 index = (source / 'templates/index.html').read_text()
+# The Android app uses its own SSH bridge, not the web workspace origin.
+index = '\n'.join(line for line in index.splitlines() if not line.startswith(('<link rel="stylesheet" href="/workspace.css"', '<script defer src="/workspace.js"')))
 index = index.replace('{{ name }}', 'perseus').replace('{{ sidebar|safe }}', '')
 index = '\n'.join(line for line in index.splitlines() if not line.startswith(('<link rel="manifest', '<link rel="icon', '<link rel="apple-touch-icon', '<script defer src="/htmx.js')))
 index = index.replace('<script defer src="/settings.js">', '''<script defer src="/markdown.js"></script>

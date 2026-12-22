@@ -251,7 +251,7 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
           try {
             const req = JSON.parse(data);
             if (!valid()) return socket.destroy();
-            if (req.op === "identify") return reply({ name, runtime });
+            if (req.op === "identify") return reply({ name, runtime, session });
             if (req.runtime !== runtime) return socket.destroy();
             if (req.op === "watch") {
               const count = req.count;

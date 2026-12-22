@@ -167,6 +167,9 @@ pub struct Session {
     pub pi_creation: Option<String>,
     pub pi_pid: Option<u32>,
     pub chat: Option<String>,
+    // Stable across Pi restarts. Never use this in place of the live routing token.
+    #[serde(default)]
+    pub conversation: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -574,6 +577,7 @@ pub(crate) fn session_from_fields(
                     && matches!(state, AgentState::Working | AgentState::Waiting)
             }),
         chat: None,
+        conversation: None,
         move_token: fields.get("checkpoint").unwrap_or(&"").to_string(),
         state: if fields.get("saved") == Some(&"pending") {
             AgentState::Pending

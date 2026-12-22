@@ -1,0 +1,47 @@
+/* The same prompt is the only persistent chrome outside Work. Keep Work laid
+   out while covered so its reader, draft and selection survive a switch. */
+.surface-open main {visibility:hidden}
+.surface-open #workspace {position:fixed;inset:0;background:black;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#surface-prompt,#surface-pages {display:none}
+.surface-open :is(#surface-prompt,#surface-pages) {display:block}
+#surface-prompt {padding-left:var(--pad);width:fit-content}
+#surface-pages {flex:1;min-height:0}
+#surface-error {position:fixed;bottom:0;left:0;z-index:11;background:#000;color:var(--error);padding:0 1ch}
+#surface-divider {display:none}
+/* Media queries also apply in background tabs where resize events are deferred. */
+@media (min-width:72rem) {
+  .surface-side {--site-width:42vw}
+  .surface-side main {visibility:visible;width:calc(100% - var(--site-width))}
+  .surface-side #workspace {left:auto;width:var(--site-width)}
+  .surface-side #surface-prompt {display:none}
+  .surface-side #surface-divider {display:block;position:absolute;left:-5px;top:0;bottom:0;width:10px;cursor:col-resize;touch-action:none}
+  #surface-divider:is(:hover,:focus-visible,:active)::after {content:'';display:block;width:2px;margin:auto;height:100%;background:var(--gold)}
+  .surface-side #surface-palette {top:calc(1.25rem + 44px + env(safe-area-inset-top))}
+}
+#surface-pages iframe {display:block;border:0;width:100%;height:100%;background:black}
+#surface-pages iframe[hidden] {display:none}
+.media-view {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1rem;width:100%;height:100%;overflow:auto}
+.media-view audio {width:min(90%,64ch)}
+.media-view video,.media-zoom,.media-zoom img {display:block;width:100%;height:100%;object-fit:contain}
+.media-zoom {cursor:zoom-in;min-height:0}
+.media-view.original {display:block}
+.original .media-zoom,.original .media-zoom img {width:max-content;height:auto;cursor:zoom-out}
+.media-error {color:var(--error);padding:var(--pad)}
+#surface-palette {position:fixed;z-index:10;top:calc(env(safe-area-inset-top) + 44px);left:var(--pad);width:max-content;max-width:calc(100vw - 2 * var(--pad));max-height:calc(100dvh - 100px);overflow:auto;background:#000f;padding:.15rem 0;overscroll-behavior:contain}
+#surface-palette :is(a,button) {display:block;width:100%;padding:0 1ch;text-align:left;color:#d8d4ca;text-decoration:none;min-height:34px;line-height:1.5}
+#surface-palette :is(a,button):is(:hover,:focus-visible,[aria-current=true]) {color:var(--gold)}
+#surface-palette button:disabled {color:var(--muted)}
+#surface-prompt .surface-trigger,.picker-heading .surface-trigger {padding:0 2ch 0 0;color:var(--gold);white-space:nowrap;text-decoration:none}
+#surface-add {background:var(--panel);border:none;color:inherit;max-width:calc(100% - 2rem);width:48ch;padding:var(--pad)}
+#surface-add input {display:block;width:100%;background:#000;padding:.5rem;margin:.75rem 0}
+#surface-add p {color:var(--error)}
+#surface-add button {margin-right:2ch}
+@media (min-width:46.01rem) {
+  body:not(.surface-open) #surface-palette {top:calc(1.25rem + 44px + env(safe-area-inset-top))}
+}
+@media (max-width:46rem) {
+  body:not(.surface-open):has(main.selected) #surface-prompt {display:block;position:fixed;top:env(safe-area-inset-top);left:var(--pad);padding-left:0}
+  body:not(.surface-open) main.selected {padding-top:calc(44px + env(safe-area-inset-top))}
+  body:not(.surface-open):has(main:not(.selected)) #surface-palette {top:calc(1.25rem + 44px + env(safe-area-inset-top))}
+}
+@media (pointer:coarse) {#surface-palette :is(a,button) {min-height:44px}}

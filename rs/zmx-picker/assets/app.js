@@ -112,10 +112,10 @@ function sizeEditor() {
 window.addEventListener("resize", sizeEditor);
 
 // Resolve only explicit Markdown nodes, while the template is still inert.
-function prepareFiles(content) {
+function prepareFiles(content, stream) {
   const meta = content.querySelector("template[data-files]");
-  const files = JSON.parse(meta?.dataset.files || "null") || {};
-  const origin = meta?.dataset.origin || "";
+  const files = stream?.preview_files || JSON.parse(meta?.dataset.files || "null") || {};
+  const origin = stream?.preview_origin || meta?.dataset.origin || "";
   meta?.remove();
   for (const article of content.querySelectorAll(".markdown")) {
     const used = new Set();
@@ -133,6 +133,7 @@ function prepareFiles(content) {
     const src = node.getAttribute(embed ? "src" : "href") || "";
     if (/^https?:\/\//i.test(src)) {
       if (!embed) {
+        if (window.piWorkspace?.accepts(src)) node.dataset.surface = "";
         node.target = "_blank";
         node.rel = "noopener noreferrer";
         continue;
@@ -164,18 +165,22 @@ function prepareFiles(content) {
     }
     const file = files[path];
     if (!file || !/^\/files\/\d+-\d+\/[a-f0-9]{64}\?path=/.test(file.url)) {
-      if (embed) node.replaceWith((node.alt || "Image") + " (unavailable)");
+      // Older peers only sign completed history. Keep the label inert until then.
+      const suffix = stream && path.startsWith("/") ? "" : " (unavailable)";
+      if (embed) node.replaceWith((node.alt || "Image") + suffix);
       else {
         node.removeAttribute("href");
         node.setAttribute("aria-disabled", "true");
-        node.append(" (unavailable)");
+        node.append(suffix);
       }
       continue;
     }
     const url = origin + file.url;
-    if (/^https:\/\/[a-z0-9.-]+:8446\/site\//i.test(file.preview || "")) {
+    const surface = window.piWorkspace?.accepts(file.preview);
+    if (surface || /^https:\/\/[a-z0-9.-]+:8446\/site\//i.test(file.preview || "")) {
       const preview = document.createElement("a");
       preview.href = file.preview;
+      if (surface) preview.dataset.surface = "";
       preview.target = "_blank";
       preview.rel = "noopener noreferrer";
       preview.textContent = (embed ? node.alt : node.textContent) || file.name;
@@ -206,6 +211,7 @@ function prepareFiles(content) {
     if (type === "image") {
       const full = document.createElement("a");
       full.href = url;
+      if (window.piWorkspace?.accepts(full.href)) full.dataset.surface = label;
       full.target = "_blank";
       full.rel = "noopener";
       const image = document.createElement("img");
@@ -221,6 +227,13 @@ function prepareFiles(content) {
       player.setAttribute("aria-label", label);
       player.src = url;
       card.append(player);
+      if (window.piWorkspace?.accepts(player.src)) {
+        const open = document.createElement("a");
+        open.href = url;
+        open.dataset.surface = label;
+        open.textContent = "Open " + type;
+        card.append(open, " · ");
+      }
     }
     const download = document.createElement("a");
     download.href = url + "&download";
@@ -333,7 +346,8 @@ function paint(state) {
     const group = $("#history .activity[data-running=true]");
     if (group) activitySummary(group, false);
   }
-  lastPreview = {preview:state.preview, live:state.live};
+  const {preview, live, preview_files, preview_origin} = state;
+  lastPreview = {preview, live, preview_files, preview_origin};
   renderPreview(reader.live, lastPreview);
   connected = true;
   busy = reader.busy = state.busy;
@@ -440,6 +454,7 @@ function connect(sidebarOnly = false) {
       const target = Array.from(nav.querySelectorAll("[data-id]")).find(b => b.dataset.id === restore);
       if (target) { restore = null; target.click(); }
     }
+    if (!current && !history.state?.newSession) window.piWorkspace?.restore();
     openCreated();
   });
   // Background tabs can suspend animation frames. Observe transitions on the
@@ -588,6 +603,7 @@ function select(id, push) {
   reader = null;
   lastPreview = null;
   current = id;
+  window.piWorkspace?.select(id);
   retryDelay = 500;
   connected = supportsQueue = false;
   busy = true;

@@ -15,7 +15,10 @@ pub fn render(text: &str, live: bool) -> String {
         match last {
             Node::Code(_) if !live && block.trim() == "```" => source = before,
             Node::Paragraph(_)
-                if live && !block.trim_end_matches([' ', '\t']).ends_with("\n\n") =>
+                if live && !block.trim_end_matches([' ', '\t']).ends_with("\n\n")
+                // Let GFM resolve closed file links immediately, even when
+                // the paragraph is still growing. Raw HTML stays disabled.
+                && !block.contains("](") && !block.contains("][") =>
             {
                 // An unfinished paragraph can still become a heading or table.
                 source = before;
@@ -51,6 +54,19 @@ mod tests {
         let code = render("````rs\n```\n````\n\nafter", true);
         assert!(code.contains("```\n</code></pre>"));
         assert!(code.contains("class=\"partial\">after"));
+    }
+
+    #[test]
+    fn renders_links_before_the_paragraph_finishes() {
+        assert!(!render("![a](/tmp/a.png", true).contains("<img"));
+        let html = render(
+            "![a](/tmp/a.png) [site](/tmp/site.html) <script>bad</script>",
+            true,
+        );
+        assert!(
+            html.contains("<img src=\"/tmp/a.png\"") && html.contains("href=\"/tmp/site.html\"")
+        );
+        assert!(!html.contains("<script>"));
     }
 
     #[test]

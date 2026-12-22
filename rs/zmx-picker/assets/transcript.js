@@ -37,7 +37,7 @@ function renderPreview(live, state) {
   }
   const template = document.createElement("template");
   template.innerHTML = '<div class="markdown">' + state.preview + '</div>';
-  prepareFiles(template.content);
+  prepareFiles(template.content, state);
   prepareMarkdown(template.content);
   const next = template.content.firstElementChild;
   patchBlocks(container, next);

@@ -519,6 +519,7 @@ mod tests {
             pi_creation: None,
             pi_pid: None,
             chat: None,
+            conversation: None,
         }
     }
 

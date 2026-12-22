@@ -115,6 +115,120 @@ with tempfile.TemporaryDirectory(prefix='pi-fixture-', dir='/tmp') as tmp:
         path.unlink()
         await_snapshot(lambda s: s['effective']['promptOffset'] == 24)
         print('PASS: guarded HTTP + proxy, conflicts, external edits, invalid file, reset', flush=True)
+        # No completed message is ever sent. Both links must work from the live frame.
+        stream = http.client.HTTPConnection('127.0.0.1:18448', timeout=5)
+        stream.request('GET', '/events?id=demo&count=32')
+        events = stream.getresponse()
+        assert events.status == 200
+        for _ in range(40):
+            line = events.readline()
+            assert line, 'stream ended before preview'
+            if line.strip() != b'event: turn':
+                continue
+            frame = json.loads(events.readline().split(b':', 1)[1])
+            if frame['revision'] == 2:
+                break
+        else:
+            raise AssertionError('missing live preview')
+        events.close()
+        stream.close()
+        assert frame['busy'] and '<img ' in frame['preview'] and 'Open demo' in frame['preview']
+        assert frame['preview_origin'] == ''
+        links = frame['preview_files']
+        site = home / 'Agents/artifacts/demo'
+        assert links[str(site / 'index.html')]['preview'].startswith('http://127.0.0.1:18449/site/')
+        image = links[str(site / 'example image.png')]
+        conn = http.client.HTTPConnection('127.0.0.1:18448', timeout=4)
+        conn.request('GET', image['url'])
+        res = conn.getresponse()
+        assert res.status == 200 and res.read() == (site / 'example image.png').read_bytes()
+        conn.close()
+        print('PASS: streaming signed image and site before completion', flush=True)
+
+        def workspace(device, expected=200, origin='http://127.0.0.1:18448', **fields):
+            conn = http.client.HTTPConnection('127.0.0.1:18448', timeout=4)
+            try:
+                conn.request('POST', '/workspace', json.dumps(dict(device=device, **fields)),
+                             {'Content-Type': 'application/json', 'Origin': origin})
+                res = conn.getresponse()
+                data = res.read()
+                assert res.status == expected, (res.status, expected)
+                if expected == 200:
+                    assert 'no-store' in res.getheader('Cache-Control', '')
+                    return json.loads(data)
+            finally:
+                conn.close()
+
+        a, b = 'a' * 32, 'b' * 32
+        media = 'http://127.0.0.1:18448' + image['url']
+        media_layout = {'selected': None, 'active': media, 'side': True, 'width': 42, 'paused': []}
+        media_site = {'label': 'Image', 'owner': None}
+        workspace(a, layout=media_layout, edit={'url': media, 'before': None, 'after': media_site})
+        assert workspace(a)['layout'] == media_layout
+        workspace(a, layout={**media_layout, 'active': None}, edit={'url': media, 'before': media_site, 'after': None})
+        workspace(a, 403, origin='null')
+        workspace('../escape', 400)
+        url = links[str(site / 'index.html')]['preview']
+        record = {'label': 'Demo', 'owner': 'pi:fixture-session'}
+        layout = {'selected': record['owner'], 'active': url, 'side': True, 'width': 46, 'paused': [url]}
+        edit = {'url': url, 'before': None, 'after': record}
+        workspace(a, 400, layout=layout, edit={**edit, 'url': 'https://external.invalid/site/site-x'})
+        workspace(a, layout=layout, edit=edit)
+        path = home / '.config/pi-web/workspace-v1.json'
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert workspace(a)['layout'] == layout
+        assert workspace(b) == {'sites': {url: record}, 'layout': None}
+        pinned = {**record, 'owner': None}
+        other = {**layout, 'selected': None, 'width': 35, 'side': False, 'paused': []}
+        workspace(b, layout=other, edit={'url': url, 'before': record, 'after': pinned})
+        workspace(a, 409, layout=layout, edit=edit)
+        assert workspace(a) == {'sites': {url: pinned}, 'layout': layout}
+        assert workspace(b)['layout'] == other
+        def app(**fields):
+            return {'url': url, **fields}
+
+        assert workspace(a, app=app()) == {'revision': None, 'value': None}
+        version = workspace(a, app=app(value='["violet"]'))['revision']
+        assert workspace(b, app=app()) == {'revision': version, 'value': '["violet"]'}
+        assert 'violet' not in json.dumps(workspace(a))
+        workspace(b, 409, app=app(value='["stale"]'))
+        workspace(a, 413, app=app(value='x' * 32769, revision=version))
+        workspace(a, 404, app=app(url=url + 'other'))
+        workspace(a, 400, app=app(), layout=layout)
+        workspace(b, app=app(value='[]', revision=version))
+        workspace(b, layout={**other, 'active': None}, edit={'url': url, 'before': pinned, 'after': None})
+        assert workspace(a)['layout']['active'] is None and not workspace(a)['layout']['paused']
+        assert not workspace(a)['sites']
+        workspace(a, 404, app=app())
+        workspace(a, layout=layout, edit=edit)
+        assert workspace(a, app=app())['value'] is None
+        path.write_text('{')
+        workspace(a, 503, layout=layout)
+        assert path.read_text() == '{'
+        path.unlink()
+        path.symlink_to(defaults)
+        workspace(a, 503)
+        path.unlink()
+        print('PASS: private registry, shared pins, independent layouts, conflicts, corrupt state and symlinks', flush=True)
+        apps = path.with_name('apps.json')
+        service = 'http://127.0.0.1:18450'
+        service_layout = {**other, 'active': service}
+        workspace(a, 409, layout=service_layout)
+        apps.write_text(json.dumps({service: 'Counter', 'http://example.invalid:9100': 'Rejected'}))
+        workspace(a, layout=service_layout)
+        workspace(a, 404, app=app(url=service))
+        conn = http.client.HTTPConnection('127.0.0.1:18448', timeout=4)
+        conn.request('GET', '/')
+        res = conn.getresponse()
+        page = res.read()
+        policy = res.getheader('Content-Security-Policy')
+        assert b'Counter' in page and service in policy
+        assert b'Rejected' not in page and 'example.invalid' not in policy
+        conn.close()
+        apps.unlink()
+        workspace(a, 409, layout=service_layout)
+        workspace(a, layout={**other, 'active': None})
+        print('PASS: local service opt-in, CSP, state isolation and removal', flush=True)
         if '--browser' in sys.argv:
             print('Disposable browser fixture: http://127.0.0.1:18448/  home:', home, flush=True)
             server.wait(timeout=900)

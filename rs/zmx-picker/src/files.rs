@@ -4,6 +4,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use futures_util::{StreamExt, stream};
 use hmac::{Hmac, Mac};
 use markdown::mdast::Node;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -94,8 +95,18 @@ fn site_directory(home: &Path, root: &Path) -> bool {
 }
 
 fn describe(home: &Path, key: &[u8; 32], path: &str) -> Option<Value> {
+    if !allowed(home, Path::new(path)) {
+        return None;
+    }
+    describe_path(home, key, path, false)
+}
+
+// Only the local CLI can grant a site outside the automatic Markdown roots.
+// Sign the directory identity separately: replacing the HTML is allowed, moving
+// a different directory into place is not.
+fn describe_path(home: &Path, key: &[u8; 32], path: &str, explicit: bool) -> Option<Value> {
     let p = Path::new(path);
-    if !allowed(home, p) || p.canonicalize().ok()? != p {
+    if p.canonicalize().ok()? != p || path.len() > 4096 {
         return None;
     }
     let info = p.symlink_metadata().ok()?;
@@ -116,7 +127,20 @@ fn describe(home: &Path, key: &[u8; 32], path: &str) -> Option<Value> {
         "html" | "htm"
     ) {
         // Separate capability: an existing download URL must not grant directory access.
-        let scope = if site_directory(home, p.parent()?) {
+        let scope = if explicit {
+            let dir = p.parent()?;
+            if dir == home
+                || !dir.starts_with(home)
+                || p.strip_prefix(home)
+                    .ok()?
+                    .iter()
+                    .any(|c| c.as_encoded_bytes().starts_with(b"."))
+            {
+                return None;
+            }
+            let parent = dir.metadata().ok()?;
+            format!("site-local-{}-{}", parent.dev(), parent.ino())
+        } else if site_directory(home, p.parent()?) {
             let parent = p.parent()?.metadata().ok()?;
             format!("site-{}-{}", parent.dev(), parent.ino())
         } else {
@@ -134,20 +158,73 @@ fn describe(home: &Path, key: &[u8; 32], path: &str) -> Option<Value> {
     Some(result)
 }
 
-// Run on the session host, before the watch stream crosses SSH. No browser-supplied path is signed.
-pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32]) {
-    let Some(messages) = frame["messages"].as_array_mut() else {
-        return;
+pub fn local_link(path: &Path, site: bool) -> Result<String> {
+    let home = std::env::home_dir().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
+    let entry = if site && path.is_dir() {
+        path.join("index.html")
+    } else {
+        path.to_owned()
     };
+    let path = std::path::absolute(entry)?;
+    ensure!(
+        path.starts_with(&home)
+            && path.canonicalize()? == path
+            && !path
+                .strip_prefix(&home)?
+                .iter()
+                .any(|part| part.as_encoded_bytes().starts_with(b".")),
+        "use a real path under your home directory"
+    );
+    let file = describe_path(&home, &load_key()?, path.to_str().unwrap_or_default(), site)
+        .ok_or_else(|| {
+            anyhow::anyhow!("not a shareable regular file or dedicated site directory")
+        })?;
+    let part = file[if site { "site" } else { "url" }]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("site requires an HTML entry"))?;
+    let output = std::process::Command::new("tailscale")
+        .args(["status", "--json"])
+        .output()?;
+    let status: Value = serde_json::from_slice(&output.stdout)?;
+    let dns = status["Self"]["DNSName"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_end_matches('.');
+    ensure!(
+        output.status.success() && !dns.is_empty(),
+        "missing Tailscale hostname"
+    );
+    Ok(format!(
+        "https://{dns}:{}{part}",
+        if site { 8446 } else { 8445 }
+    ))
+}
+
+// Run on the session host, before the watch stream crosses SSH. No browser-supplied path is signed.
+pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32], previous: &Value) {
+    if let Some(messages) = frame["messages"].as_array() {
+        let replies = messages
+            .iter()
+            .filter(|m| m["label"] == "Pi")
+            .filter_map(|m| m["text"].as_str());
+        frame["files"] = references(replies, home, key, &Value::Null);
+    }
+    // The Pi bridge supplies only assistant text in live. Never look up a URL
+    // supplied by the browser or reuse the completed history as preview grants.
+    if let Some(live) = frame["live"].as_str().filter(|s| !s.is_empty()) {
+        frame["preview_files"] = references([live], home, key, previous);
+    }
+}
+
+fn references<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    home: &Path,
+    key: &[u8; 32],
+    previous: &Value,
+) -> Value {
     let mut files = serde_json::Map::new();
-    for message in messages {
-        if message["label"] != "Pi" {
-            continue;
-        }
-        let Some(text) = message["text"]
-            .as_str()
-            .filter(|s| s.contains("](") || s.contains("]:"))
-        else {
+    for text in texts {
+        if !text.contains("](") && !text.contains("]:") {
             continue;
         };
         let Ok(root) = markdown::to_mdast(text, &markdown::ParseOptions::gfm()) else {
@@ -189,13 +266,16 @@ pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32]) {
                 continue;
             };
             if !files.contains_key(path.as_ref())
-                && let Some(file) = describe(home, key, &path)
+                && let Some(file) = previous
+                    .get(path.as_ref())
+                    .cloned()
+                    .or_else(|| describe(home, key, &path))
             {
                 files.insert(path.into_owned(), file);
             }
         }
     }
-    frame["files"] = Value::Object(files);
+    Value::Object(files)
 }
 
 // Each site is rooted at the linked HTML file's directory. Open components
@@ -230,7 +310,8 @@ fn open_site(
         .verify_slice(&decode(signature)?)
         .ok()?;
     let entry = Path::new(&path);
-    if !allowed(home, entry) {
+    let explicit = scope.starts_with("site-local-");
+    if !explicit && !allowed(home, entry) {
         return None;
     }
     let root = entry.parent()?;
@@ -264,7 +345,12 @@ fn open_site(
         return None;
     }
     // Only dedicated site directories allow replacing the entry or reading siblings.
-    if site_directory(home, root) {
+    if explicit {
+        let info = file.metadata().ok()?;
+        if root == home || scope != format!("site-local-{}-{}", info.dev(), info.ino()) {
+            return None;
+        }
+    } else if site_directory(home, root) {
         let info = file.metadata().ok()?;
         if scope != format!("site-{}-{}", info.dev(), info.ino()) {
             return None;
@@ -316,6 +402,8 @@ fn open_site(
 pub async fn site(
     key: [u8; 32],
     (scope, sig, token, path): (String, String, String, String),
+    ancestors: &str,
+    live: bool,
 ) -> Result<Response, StatusCode> {
     let (file, ty) = tokio::task::spawn_blocking(move || {
         open_site(&std::env::home_dir()?, &key, &scope, &sig, &token, &path)
@@ -323,15 +411,41 @@ pub async fn site(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .ok_or(StatusCode::NOT_FOUND)?;
-    let stream = ReaderStream::new(tokio::fs::File::from_std(file));
+    // A weak validator lets the sandbox check loaded assets without reading bodies.
+    let info = file.metadata().map_err(|_| StatusCode::NOT_FOUND)?;
+    let tag = format!(
+        "W/\"{}-{}-{}-{}-{}\"",
+        info.ino(),
+        info.len(),
+        info.mtime(),
+        info.mtime_nsec(),
+        u8::from(live)
+    );
+    let body = ReaderStream::new(tokio::fs::File::from_std(file));
+    let body = if live && ty.starts_with("text/html") {
+        // Append only for workspace navigations. The original document and doctype
+        // stay intact and standalone downloads are always byte-for-byte unchanged.
+        let hook = concat!(
+            "\n<script>\n",
+            include_str!("../assets/live.js"),
+            "\n</script>"
+        );
+        Body::from_stream(body.chain(stream::once(async move {
+            Ok::<_, std::io::Error>(axum::body::Bytes::from_static(hook.as_bytes()))
+        })))
+    } else {
+        Body::from_stream(body)
+    };
     Ok(Response::builder()
         .header(header::CONTENT_TYPE,ty)
+        .header(header::ETAG,tag)
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS,"ETag")
         .header(header::CACHE_CONTROL,"private, no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS,"nosniff")
         .header(header::REFERRER_POLICY,"no-referrer")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN,"null")
-        .header(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-        .body(Body::from_stream(stream)).unwrap())
+        .header(header::CONTENT_SECURITY_POLICY,format!("sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {ancestors}"))
+        .body(body).unwrap())
 }
 
 pub async fn serve(
@@ -430,6 +544,36 @@ pub async fn serve(
 mod tests {
     use super::*;
     #[test]
+    fn explicit_site_does_not_broaden_automatic_links() -> Result<()> {
+        let home = std::env::temp_dir()
+            .canonicalize()?
+            .join(format!("picker-explicit-{}", std::process::id()));
+        let dir = home.join("Garden/demo");
+        std::fs::create_dir_all(&dir)?;
+        let entry = dir.join("index.html");
+        std::fs::write(&entry, "demo")?;
+        std::fs::write(dir.join("demo.js"), "demo")?;
+        let key = [3; 32];
+        let path = entry.to_str().unwrap();
+        assert!(describe(&home, &key, path).is_none());
+        let site = describe_path(&home, &key, path, true).unwrap();
+        let parts = site["site"]
+            .as_str()
+            .unwrap()
+            .split('/')
+            .collect::<Vec<_>>();
+        let open = |rel| open_site(&home, &key, parts[2], parts[3], parts[4], rel);
+        assert!(open("demo.js").is_some());
+        assert!(open("../outside.js").is_none());
+        std::fs::rename(&dir, home.join("moved"))?;
+        std::fs::create_dir(&dir)?;
+        std::fs::write(&entry, "replacement")?;
+        assert!(open("index.html").is_none());
+        std::fs::remove_dir_all(home)?;
+        Ok(())
+    }
+
+    #[test]
     fn html_capabilities_stay_in_the_artifact_directory() {
         let home = std::env::temp_dir()
             .canonicalize()
@@ -501,14 +645,27 @@ mod tests {
         let key = [33; 32];
         let link = format!("![sample]({})", path.replace(' ', "%20"));
         let mut frame = json!({"messages":[{"label":"You","text":link},{"label":"Pi","text":format!("`{link}`")}]});
-        annotate(&mut frame, &home, &key);
+        annotate(&mut frame, &home, &key, &Value::Null);
         assert_eq!(frame["files"], json!({}));
+        let mut partial = json!({"live":link.trim_end_matches(')')});
+        annotate(&mut partial, &home, &key, &Value::Null);
+        assert_eq!(partial["preview_files"], json!({}));
+        let mut live = json!({"live":link});
+        annotate(&mut live, &home, &key, &Value::Null);
+        assert!(live.get("files").is_none());
         frame["messages"][1]["text"] = link.into();
-        annotate(&mut frame, &home, &key);
+        annotate(&mut frame, &home, &key, &Value::Null);
+        assert_eq!(live["preview_files"], frame["files"]);
+        let mut next = json!({"live":format!("{} more",live["live"].as_str().unwrap())});
+        annotate(&mut next, &home, &[0; 32], &live["preview_files"]);
+        assert_eq!(next["preview_files"], frame["files"]);
+        next["live"] = json!("no references");
+        annotate(&mut next, &home, &key, &live["preview_files"]);
+        assert_eq!(next["preview_files"], json!({}));
         for prefix in ["[Download][R]", "![Preview][r]", "![r][]"] {
             let url = path.replace(' ', "%20");
             let mut reference = json!({"messages":[{"label":"Pi","text":format!("{prefix}\n\n[r]: {url}\n[r]: /missing")} ]});
-            annotate(&mut reference, &home, &key);
+            annotate(&mut reference, &home, &key, &Value::Null);
             assert_eq!(reference["files"], frame["files"]);
         }
         let file = &frame["files"][path];

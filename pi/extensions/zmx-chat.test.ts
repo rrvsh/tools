@@ -94,7 +94,8 @@ test("live bridge fences replacements, deduplicates and flushes large turns", as
     } finally { socket.destroy(); }
   }
   bridge.start(ctx,"demo");
-  const {runtime} = await request({op:"identify"});
+  const {runtime, session} = await request({op:"identify"});
+  assert.equal(session, current);
   const history = await request({op:"watch",runtime,count:32});
   assert.equal(history.messages.length,32);
   assert.equal(history.messages.at(-1).text.length,8000);

@@ -8,6 +8,8 @@ mod settings;
 mod streaming;
 #[path = "../web.rs"]
 mod web;
+#[path = "../workspace.rs"]
+mod workspace;
 
 use anyhow::{Result, ensure};
 use std::{
@@ -37,6 +39,19 @@ async fn main() -> Result<()> {
             && info.mode() & 0o077 == 0
             && info.uid() == fs::metadata(std::env::home_dir().unwrap())?.uid(),
         "unsafe picker directory"
+    );
+    if let Some(mode @ ("link" | "site")) = std::env::args().nth(1).as_deref() {
+        let args = std::env::args_os().collect::<Vec<_>>();
+        ensure!(args.len() == 3, "usage: zmx-pickerd {mode} PATH");
+        println!(
+            "{}",
+            files::local_link(std::path::Path::new(&args[2]), mode == "site")?
+        );
+        return Ok(());
+    }
+    ensure!(
+        std::env::args_os().len() == 1,
+        "unknown picker daemon command"
     );
     if let Ok(info) = fs::symlink_metadata(socket()) {
         ensure!(
