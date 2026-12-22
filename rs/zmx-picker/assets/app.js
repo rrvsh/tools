@@ -133,7 +133,6 @@ function prepareFiles(content, stream) {
     const src = node.getAttribute(embed ? "src" : "href") || "";
     if (/^https?:\/\//i.test(src)) {
       if (!embed) {
-        if (window.piWorkspace?.accepts(src)) node.dataset.surface = "";
         node.target = "_blank";
         node.rel = "noopener noreferrer";
         continue;
@@ -176,11 +175,9 @@ function prepareFiles(content, stream) {
       continue;
     }
     const url = origin + file.url;
-    const surface = window.piWorkspace?.accepts(file.preview);
-    if (surface || /^https:\/\/[a-z0-9.-]+:8446\/site\//i.test(file.preview || "")) {
+    if (/^https:\/\/[a-z0-9.-]+:8446\/site\//i.test(file.preview || "")) {
       const preview = document.createElement("a");
       preview.href = file.preview;
-      if (surface) preview.dataset.surface = "";
       preview.target = "_blank";
       preview.rel = "noopener noreferrer";
       preview.textContent = (embed ? node.alt : node.textContent) || file.name;
@@ -211,7 +208,6 @@ function prepareFiles(content, stream) {
     if (type === "image") {
       const full = document.createElement("a");
       full.href = url;
-      if (window.piWorkspace?.accepts(full.href)) full.dataset.surface = label;
       full.target = "_blank";
       full.rel = "noopener";
       const image = document.createElement("img");
@@ -227,13 +223,6 @@ function prepareFiles(content, stream) {
       player.setAttribute("aria-label", label);
       player.src = url;
       card.append(player);
-      if (window.piWorkspace?.accepts(player.src)) {
-        const open = document.createElement("a");
-        open.href = url;
-        open.dataset.surface = label;
-        open.textContent = "Open " + type;
-        card.append(open, " · ");
-      }
     }
     const download = document.createElement("a");
     download.href = url + "&download";
@@ -454,7 +443,6 @@ function connect(sidebarOnly = false) {
       const target = Array.from(nav.querySelectorAll("[data-id]")).find(b => b.dataset.id === restore);
       if (target) { restore = null; target.click(); }
     }
-    if (!current && !history.state?.newSession) window.piWorkspace?.restore();
     openCreated();
   });
   // Background tabs can suspend animation frames. Observe transitions on the
@@ -463,7 +451,6 @@ function connect(sidebarOnly = false) {
   on("turn", e => {
     retryDelay = 500;
     const frame = JSON.parse(e.data);
-    if (frame.surface) window.piWorkspace?.request(frame.surface);
     if (wasBusy && !frame.busy && document.hidden && window.piSettings.values.finishNotice)
       document.title = "Done · " + pageTitle;
     wasBusy = frame.busy;
@@ -604,7 +591,6 @@ function select(id, push) {
   reader = null;
   lastPreview = null;
   current = id;
-  window.piWorkspace?.select(id);
   retryDelay = 500;
   connected = supportsQueue = false;
   busy = true;

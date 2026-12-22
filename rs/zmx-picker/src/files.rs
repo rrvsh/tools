@@ -4,7 +4,6 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use futures_util::{StreamExt, stream};
 use hmac::{Hmac, Mac};
 use markdown::mdast::Node;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -95,18 +94,8 @@ fn site_directory(home: &Path, root: &Path) -> bool {
 }
 
 fn describe(home: &Path, key: &[u8; 32], path: &str) -> Option<Value> {
-    if !allowed(home, Path::new(path)) {
-        return None;
-    }
-    describe_path(home, key, path, false)
-}
-
-// Only the local CLI can grant a site outside the automatic Markdown roots.
-// Sign the directory identity separately: replacing the HTML is allowed, moving
-// a different directory into place is not.
-fn describe_path(home: &Path, key: &[u8; 32], path: &str, explicit: bool) -> Option<Value> {
     let p = Path::new(path);
-    if p.canonicalize().ok()? != p || path.len() > 4096 {
+    if !allowed(home, p) || p.canonicalize().ok()? != p {
         return None;
     }
     let info = p.symlink_metadata().ok()?;
@@ -127,20 +116,7 @@ fn describe_path(home: &Path, key: &[u8; 32], path: &str, explicit: bool) -> Opt
         "html" | "htm"
     ) {
         // Separate capability: an existing download URL must not grant directory access.
-        let scope = if explicit {
-            let dir = p.parent()?;
-            if dir == home
-                || !dir.starts_with(home)
-                || p.strip_prefix(home)
-                    .ok()?
-                    .iter()
-                    .any(|c| c.as_encoded_bytes().starts_with(b"."))
-            {
-                return None;
-            }
-            let parent = dir.metadata().ok()?;
-            format!("site-local-{}-{}", parent.dev(), parent.ino())
-        } else if site_directory(home, p.parent()?) {
+        let scope = if site_directory(home, p.parent()?) {
             let parent = p.parent()?.metadata().ok()?;
             format!("site-{}-{}", parent.dev(), parent.ino())
         } else {
@@ -158,48 +134,6 @@ fn describe_path(home: &Path, key: &[u8; 32], path: &str, explicit: bool) -> Opt
     Some(result)
 }
 
-pub fn local_link(path: &Path, site: bool) -> Result<String> {
-    let home = std::env::home_dir().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
-    let entry = if site && path.is_dir() {
-        path.join("index.html")
-    } else {
-        path.to_owned()
-    };
-    let path = std::path::absolute(entry)?;
-    ensure!(
-        path.starts_with(&home)
-            && path.canonicalize()? == path
-            && !path
-                .strip_prefix(&home)?
-                .iter()
-                .any(|part| part.as_encoded_bytes().starts_with(b".")),
-        "use a real path under your home directory"
-    );
-    let file = describe_path(&home, &load_key()?, path.to_str().unwrap_or_default(), site)
-        .ok_or_else(|| {
-            anyhow::anyhow!("not a shareable regular file or dedicated site directory")
-        })?;
-    let part = file[if site { "site" } else { "url" }]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("site requires an HTML entry"))?;
-    let output = std::process::Command::new("tailscale")
-        .args(["status", "--json"])
-        .output()?;
-    let status: Value = serde_json::from_slice(&output.stdout)?;
-    let dns = status["Self"]["DNSName"]
-        .as_str()
-        .unwrap_or_default()
-        .trim_end_matches('.');
-    ensure!(
-        output.status.success() && !dns.is_empty(),
-        "missing Tailscale hostname"
-    );
-    Ok(format!(
-        "https://{dns}:{}{part}",
-        if site { 8446 } else { 8445 }
-    ))
-}
-
 // Run on the session host, before the watch stream crosses SSH. No browser-supplied path is signed.
 pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32], previous: &Value) {
     if let Some(messages) = frame["messages"].as_array() {
@@ -208,25 +142,6 @@ pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32], previous: &Value
             .filter(|m| m["label"] == "Pi")
             .filter_map(|m| m["text"].as_str());
         frame["files"] = references(replies, home, key, &Value::Null);
-        // Never forward an unsigned path as a browser command. A missing or
-        // unsupported artifact is not an instruction to hide an existing pane.
-        if let Some(request) = frame.get_mut("surface")
-            && let Some(path) = request.get_mut("path").map(Value::take)
-        {
-            let file = path
-                .as_str()
-                .filter(|p| {
-                    Path::new(p)
-                        .parent()
-                        .is_some_and(|dir| site_directory(home, dir))
-                })
-                .and_then(|p| describe(home, key, p));
-            if let Some(file) = file {
-                request["file"] = file;
-            } else {
-                *request = Value::Null;
-            }
-        }
     }
     // The Pi bridge supplies only assistant text in live. Never look up a URL
     // supplied by the browser or reuse the completed history as preview grants.
@@ -329,8 +244,7 @@ fn open_site(
         .verify_slice(&decode(signature)?)
         .ok()?;
     let entry = Path::new(&path);
-    let explicit = scope.starts_with("site-local-");
-    if !explicit && !allowed(home, entry) {
+    if !allowed(home, entry) {
         return None;
     }
     let root = entry.parent()?;
@@ -364,12 +278,7 @@ fn open_site(
         return None;
     }
     // Only dedicated site directories allow replacing the entry or reading siblings.
-    if explicit {
-        let info = file.metadata().ok()?;
-        if root == home || scope != format!("site-local-{}-{}", info.dev(), info.ino()) {
-            return None;
-        }
-    } else if site_directory(home, root) {
+    if site_directory(home, root) {
         let info = file.metadata().ok()?;
         if scope != format!("site-{}-{}", info.dev(), info.ino()) {
             return None;
@@ -421,8 +330,6 @@ fn open_site(
 pub async fn site(
     key: [u8; 32],
     (scope, sig, token, path): (String, String, String, String),
-    ancestors: &str,
-    live: bool,
 ) -> Result<Response, StatusCode> {
     let (file, ty) = tokio::task::spawn_blocking(move || {
         open_site(&std::env::home_dir()?, &key, &scope, &sig, &token, &path)
@@ -430,41 +337,15 @@ pub async fn site(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .ok_or(StatusCode::NOT_FOUND)?;
-    // A weak validator lets the sandbox check loaded assets without reading bodies.
-    let info = file.metadata().map_err(|_| StatusCode::NOT_FOUND)?;
-    let tag = format!(
-        "W/\"{}-{}-{}-{}-{}\"",
-        info.ino(),
-        info.len(),
-        info.mtime(),
-        info.mtime_nsec(),
-        u8::from(live)
-    );
-    let body = ReaderStream::new(tokio::fs::File::from_std(file));
-    let body = if live && ty.starts_with("text/html") {
-        // Append only for workspace navigations. The original document and doctype
-        // stay intact and standalone downloads are always byte-for-byte unchanged.
-        let hook = concat!(
-            "\n<script>\n",
-            include_str!("../assets/live.js"),
-            "\n</script>"
-        );
-        Body::from_stream(body.chain(stream::once(async move {
-            Ok::<_, std::io::Error>(axum::body::Bytes::from_static(hook.as_bytes()))
-        })))
-    } else {
-        Body::from_stream(body)
-    };
+    let stream = ReaderStream::new(tokio::fs::File::from_std(file));
     Ok(Response::builder()
         .header(header::CONTENT_TYPE,ty)
-        .header(header::ETAG,tag)
-        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS,"ETag")
         .header(header::CACHE_CONTROL,"private, no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS,"nosniff")
         .header(header::REFERRER_POLICY,"no-referrer")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN,"null")
-        .header(header::CONTENT_SECURITY_POLICY,format!("sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {ancestors}"))
-        .body(body).unwrap())
+        .header(header::CONTENT_SECURITY_POLICY,"sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        .body(Body::from_stream(stream)).unwrap())
 }
 
 pub async fn serve(
@@ -562,36 +443,6 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn explicit_site_does_not_broaden_automatic_links() -> Result<()> {
-        let home = std::env::temp_dir()
-            .canonicalize()?
-            .join(format!("picker-explicit-{}", std::process::id()));
-        let dir = home.join("Garden/demo");
-        std::fs::create_dir_all(&dir)?;
-        let entry = dir.join("index.html");
-        std::fs::write(&entry, "demo")?;
-        std::fs::write(dir.join("demo.js"), "demo")?;
-        let key = [3; 32];
-        let path = entry.to_str().unwrap();
-        assert!(describe(&home, &key, path).is_none());
-        let site = describe_path(&home, &key, path, true).unwrap();
-        let parts = site["site"]
-            .as_str()
-            .unwrap()
-            .split('/')
-            .collect::<Vec<_>>();
-        let open = |rel| open_site(&home, &key, parts[2], parts[3], parts[4], rel);
-        assert!(open("demo.js").is_some());
-        assert!(open("../outside.js").is_none());
-        std::fs::rename(&dir, home.join("moved"))?;
-        std::fs::create_dir(&dir)?;
-        std::fs::write(&entry, "replacement")?;
-        assert!(open("index.html").is_none());
-        std::fs::remove_dir_all(home)?;
-        Ok(())
-    }
-
     #[test]
     fn html_capabilities_stay_in_the_artifact_directory() {
         let home = std::env::temp_dir()

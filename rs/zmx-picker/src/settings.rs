@@ -268,7 +268,7 @@ impl Worker {
 }
 
 // Pin each mutable path component; a swapped directory must not redirect a save.
-pub(crate) fn open_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
+fn open_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<File> {
     // SAFETY: dir and name outlive openat. A successful descriptor transfers once to File.
     let fd = unsafe {
         libc::openat(
@@ -292,7 +292,7 @@ fn check_owner(info: &std::fs::Metadata) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn directory(home: &Path, create: bool) -> io::Result<File> {
+fn directory(home: &Path, create: bool) -> io::Result<File> {
     let mut dir = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)

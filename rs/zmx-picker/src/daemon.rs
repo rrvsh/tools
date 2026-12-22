@@ -357,12 +357,7 @@ async fn discover(host: &HostSnapshot) -> HostSnapshot {
                     .await?;
                 let meta: Value = serde_json::from_str(&line)?;
                 ensure!(meta["name"] == s.key.name);
-                let runtime = meta["runtime"].as_str().context("runtime")?.to_owned();
-                s.conversation = meta["session"]
-                    .as_str()
-                    .filter(|s| !s.is_empty() && s.len() <= 128)
-                    .map(str::to_owned);
-                Ok::<_, anyhow::Error>(runtime)
+                Ok::<_, anyhow::Error>(meta["runtime"].as_str().context("runtime")?.to_owned())
             })
             .await;
             s.chat = result.ok().and_then(Result::ok);

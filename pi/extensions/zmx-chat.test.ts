@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -62,12 +62,11 @@ test("calls keep stable IDs as results arrive without disclosing arguments or th
 
 test("live bridge fences replacements, deduplicates and flushes large turns", async t => {
   const home = process.env.HOME!;
-  const root = realpathSync(mkdtempSync("/tmp/zmx-chat-"));
+  const root = mkdtempSync("/tmp/zmx-chat-");
   process.env.HOME = root;
   const sent: unknown[] = [];
   const events = new Map<string, (event: unknown) => void>();
-  let tool!: {name:string; execute:(id:string, args:object, signal:undefined, progress:undefined, ctx:ExtensionContext)=>Promise<unknown>};
-  const pi = { registerTool(definition:typeof tool) { tool = definition; }, on(name: string, handler: (event: unknown) => void) { events.set(name, handler); }, sendUserMessage(...args: unknown[]) { sent.push(args); } } as unknown as ExtensionAPI;
+  const pi = { on(name: string, handler: (event: unknown) => void) { events.set(name, handler); }, sendUserMessage(...args: unknown[]) { sent.push(args); } } as unknown as ExtensionAPI;
   let current = "first";
   let busy = false;
   const ctx = {
@@ -95,29 +94,10 @@ test("live bridge fences replacements, deduplicates and flushes large turns", as
     } finally { socket.destroy(); }
   }
   bridge.start(ctx,"demo");
-  const {runtime, session} = await request({op:"identify"});
-  assert.equal(session, current);
+  const {runtime} = await request({op:"identify"});
   const history = await request({op:"watch",runtime,count:32});
   assert.equal(history.messages.length,32);
   assert.equal(history.messages.at(-1).text.length,8000);
-  assert.equal(tool.name,"conversation_surface");
-  const execute = (args:object) => tool.execute("id", args, undefined, undefined, ctx);
-  const dir = join(root,"Agents/artifacts/demo");
-  mkdirSync(dir,{recursive:true});
-  const entry = join(dir,"index.html");
-  writeFileSync(entry,"demo");
-  await assert.rejects(execute({action:"show",path:join(root,"Downloads/index.html")}));
-  await assert.rejects(execute({action:"hide",path:entry}));
-  await execute({action:"show",path:entry,label:"Demo"});
-  const watch = {op:"watch",runtime,count:1};
-  const shown = (await request(watch)).surface;
-  assert.equal(shown.session,current);
-  assert.equal(shown.path,entry);
-  assert.equal((await request(watch)).surface.id,shown.id);
-  await execute({action:"hide"});
-  const hidden = (await request(watch)).surface;
-  assert.notEqual(hidden.id,shown.id);
-  assert.equal(hidden.path,undefined);
   const send = {op:"send",runtime,text:"/reload",key:"a".repeat(32)};
   busy = true;
   assert.equal((await request(send)).accepted,false);
@@ -148,13 +128,10 @@ test("live bridge fences replacements, deduplicates and flushes large turns", as
   events.get("message_start")!({message:{role:"user",content:"change"}});
   assert.deepEqual((await request({op:"watch",runtime,count:1})).queue,[{mode:"followUp",text:"later"}]);
   current = "second";
-  await assert.rejects(execute({action:"hide"}));
   assert.equal(await request(send),undefined);
   bridge.stop();
   bridge.start(ctx,"demo");
-  const next = (await request({op:"identify"})).runtime;
-  assert.notEqual(next,runtime);
-  assert.equal((await request({...watch,runtime:next})).surface,undefined);
+  assert.notEqual((await request({op:"identify"})).runtime,runtime);
   assert.equal(await request(send),undefined);
   assert.deepEqual(sent,[
     ["/reload",{deliverAs:"steer",expandPromptTemplates:false}],
