@@ -15,6 +15,20 @@
   let selected = null, active = null, previousFocus, closeTimer, opener;
   let pending = null, width = 42, device, loaded = false, touched = false, failed = false;
   let writes = Promise.resolve();
+  const panes = new Map(), seen = new Map();
+  let deferredRequest;
+  function rememberPane() {
+    if (active?.side && !active.global && selected && active.owner === selected)
+      panes.set(selected, {url:active.url, width});
+  }
+  function restorePane() {
+    const pane = panes.get(selected);
+    const site = pane && surfaces.get(pane.url);
+    if (!wide.matches || !site || site.global || site.owner !== selected) return;
+    site.side = true;
+    resize(pane.width);
+    activate(site, false, false);
+  }
   const shell = document.createElement('div');
   shell.id = 'workspace';
   shell.setAttribute('hx-disable', '');
@@ -91,7 +105,8 @@
     touched = true;
     pending = null;
     if (!loaded || failed) return;
-    const layout = {selected, active:active?.url || null, side:!!active?.side, width,
+    rememberPane();
+    const layout = {selected, panes:Object.fromEntries(panes), seen:Object.fromEntries(seen), active:active?.url || null, side:!!active?.side, width,
       paused:[...surfaces.values()].filter(site => !site.live).map(site => site.url)};
     const body = JSON.stringify({device, layout, edit});
     // Serialize actions so opening, pinning and closing cannot overtake one another.
@@ -169,7 +184,10 @@
     empty.setAttribute('role','status');
     palette.replaceChildren(search, empty);
     section('Workspace');
-    command('work', () => activate(null), !active);
+    command('work', () => {
+      if (active && !active.global) panes.delete(active.owner);
+      activate(null);
+    }, !active);
     for (const global of [true, false]) {
       if (!global) section('Conversation');
       for (const site of surfaces.values()) {
@@ -188,12 +206,14 @@
     if (active) {
       if (wide.matches) command(active.side ? 'full page' : 'open beside work', () => {
         active.side = !active.side;
+        if (!active.side && !active.global) panes.delete(active.owner);
         layout();
         save();
         (active.side ? heading : shell).querySelector('.surface-trigger').focus({preventScroll:true});
       });
       if (!active.service) command(active.global ? 'keep in this conversation' : 'pin globally', () => {
         const before = registration(active);
+        if (!active.global) panes.delete(active.owner);
         active.global = !active.global;
         active.owner = selected;
         save({url:active.url, before, after:registration(active)});
@@ -219,6 +239,7 @@
       group.append(external);
       command('close surface', () => {
         const site = active;
+        if (!site.global) panes.delete(site.owner);
         activate(null);
         site.port?.close();
         site.frame.remove();
@@ -227,6 +248,7 @@
       if (!active.service) command('forget surface and saved data…', () => {
         if (!window.confirm('Forget this surface and its saved data for every browser on this host? The original files will stay on disk.')) return;
         const site = active;
+        if (!site.global) panes.delete(site.owner);
         activate(null, false);
         site.port?.close();
         site.frame.remove();
@@ -319,8 +341,12 @@
     document.body.classList.toggle('surface-open', !!active);
     document.body.classList.toggle('surface-side', side);
   }
-  wide.addEventListener('change', () => { hide(); layout(); });
-  function activate(site, remember = true) {
+  wide.addEventListener('change', () => {
+    hide();
+    if (!active && wide.matches) restorePane();
+    layout();
+  });
+  function activate(site, remember = true, focusPrompt = true) {
     hide();
     if (active) {
       const old = active;
@@ -393,11 +419,11 @@
     if (site) {
       site.frame.hidden = false;
       watch(site);
-      (site.side && wide.matches ? heading : shell).querySelector('.surface-trigger').focus({preventScroll:true});
+      if (focusPrompt) (site.side && wide.matches ? heading : shell).querySelector('.surface-trigger').focus({preventScroll:true});
     } else {
       const focus = previousFocus?.isConnected ? previousFocus :
         [...document.querySelectorAll('.surface-trigger')].find(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
-      focus?.focus({preventScroll:true});
+      if (focusPrompt) focus?.focus({preventScroll:true});
     }
   }
   function register(href, label, owner) {
@@ -418,6 +444,7 @@
     // A link clicked in a split conversation replaces the right pane, not Work.
     if (active?.side && wide.matches) site.side = true;
     if (!site.global) {
+      if (site.owner !== selected) panes.delete(site.owner);
       site.owner = selected;
       site.global = !selected;
     }
@@ -492,7 +519,38 @@
     layout();
     if (active) watch(active);
   });
-  window.piWorkspace = {accepts, restore, select(id) {
+  function request(command) {
+    if (!selected || selected !== 'pi:' + command.session || typeof command.id !== 'string' ||
+        seen.get(selected) === command.id || failed) return;
+    if (!loaded) { deferredRequest = command; return; }
+    const url = typeof command.url === 'string' && command.url.startsWith('/files/')
+      ? location.origin + command.url : command.url;
+    if (url !== undefined && (typeof url !== 'string' || !accepts(url))) return;
+    // Remember an instruction even when the user has priority. Repeated watch
+    // snapshots must not undo a manual close, move or pin.
+    if (url && !surfaces.has(url) && [...surfaces.values()].filter(site => !site.service).length >= 128) return;
+    seen.delete(selected);
+    seen.set(selected, command.id);
+    if (seen.size > 128) seen.delete(seen.keys().next().value);
+    if (url === undefined) {
+      panes.delete(selected);
+      if (active?.owner === selected && !active.global) activate(null, false, false);
+      save();
+      return;
+    }
+    const existing = surfaces.get(url);
+    if (existing && (existing.global || existing.owner !== selected)) { save(); return; }
+    const site = existing || register(url, command.label, selected);
+    site.side = true;
+    panes.set(selected, {url, width});
+    // Keep a global surface in front. On phones avoid replacing the chat
+    // while the user is typing; the conversation palette still lists the site.
+    if (!active?.global && wide.matches) activate(site, false, false);
+    save(existing ? undefined : {url, before:null, after:registration(site)});
+  }
+  window.piWorkspace = {accepts, restore, request, select(id) {
+    rememberPane();
+    deferredRequest = undefined;
     // Reuse the chat header on narrow screens instead of adding a second bar.
     const label = document.querySelector('#chat .chat-host');
     if (id && label && !document.querySelector('#chat .surface-trigger')) {
@@ -505,6 +563,7 @@
     hide();
     if (pending && pending.selected === selected) { restore(); return; }
     if (active && !(active.global && active.side && wide.matches && id)) activate(null, false);
+    if (!active && selected) restorePane();
     if (loaded) save();
   }};
 
@@ -524,12 +583,19 @@
       const site = register(url, record.label, record.owner);
       site.live = !snapshot.layout?.paused.includes(url);
     }
+    for (const [owner, pane] of Object.entries(snapshot.layout?.panes || {}))
+      if (surfaces.get(pane.url)?.owner === owner) panes.set(owner, pane);
+    for (const [owner, id] of Object.entries(snapshot.layout?.seen || {})) seen.set(owner, id);
     loaded = true;
     if (touched) { failure(true); return; }
     pending = snapshot.layout;
-    if (!pending) return;
-    resize(pending.width);
-    if (selected && selected !== pending.selected) { pending = null; return; }
-    restore();
+    if (pending) {
+      resize(pending.width);
+      if (selected && selected !== pending.selected) {
+        pending = null;
+        restorePane();
+      } else restore();
+    }
+    if (deferredRequest) request(deferredRequest);
   })().catch(() => failure(false));
 })();

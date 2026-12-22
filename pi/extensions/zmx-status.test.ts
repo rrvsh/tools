@@ -35,6 +35,7 @@ const register = (extension: ReturnType<typeof createZmxStatusExtension>) => {
   const handlers = new Map<string, Handler>();
   const events = createEventBus();
   extension({
+    registerTool() {},
     on: (event: string, handler: Handler) => handlers.set(event, handler),
     events,
   } as unknown as ExtensionAPI);

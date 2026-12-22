@@ -289,7 +289,23 @@ revoke a signed URL.
 
 Only a random layout ID lives in browser storage. A fresh tab restores that
 browser's last conversation, active site, side view, width and paused reloads.
-Other sites load on demand. A refresh starts a new document, not a snapshot
+On wide screens, switching conversations hides the previous conversation's
+side pane without unloading it. Returning restores its page and width unless
+you chose Work, closed it or moved it to full page. A visible global side pane
+takes priority. Other sites load on demand.
+
+The Pi extension's `conversation_surface` tool takes `action: "show"` with
+an absolute HTML or media path under a dedicated `~/Agents/artifacts/`
+subdirectory and an optional label, or `action: "hide"` alone. HTML shares
+supported files under its directory; keep private files out. The session host
+signs the file. The tool cannot target another conversation, pin, forget,
+or operate a global surface. Hide keeps the page mounted. The bridge retains
+only the latest request for the running session, not a history of commands.
+Each browser layout remembers the last request per conversation (up to 128)
+so reconnecting doesn't undo a manual close. A request is not confirmation
+of display. On narrow screens use the conversation palette to open the page.
+
+A refresh starts a new document, not a snapshot
 of the site's JS state. Pi session IDs survive runtime changes; older bridge
 versions can only restore the same runtime. No chat is started automatically.
 A different interface host has a separate registry, even on the same tailnet.

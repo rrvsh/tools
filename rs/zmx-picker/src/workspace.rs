@@ -103,6 +103,17 @@ struct Layout {
     side: bool,
     width: u8,
     paused: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    panes: BTreeMap<String, Pane>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    seen: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pane {
+    url: String,
+    width: u8,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -225,6 +236,16 @@ fn access(home: &Path, request: Request, origins: &str, media: &str) -> Result<V
         if !(25..=60).contains(&view.width)
             || view.selected.as_ref().is_some_and(|s| s.len() > 160)
             || view.paused.len() > 128
+            || view.panes.len() > 128
+            || view.seen.len() > 128
+            || view
+                .seen
+                .iter()
+                .any(|(owner, id)| owner.len() > 160 || id.len() > 64)
+            || view
+                .panes
+                .values()
+                .any(|pane| !(25..=60).contains(&pane.width))
         {
             return Err(invalid);
         }
@@ -271,6 +292,17 @@ fn access(home: &Path, request: Request, origins: &str, media: &str) -> Result<V
         }
         view.paused.retain(|url| registry.sites.contains_key(url));
         registry.layouts.insert(device, view);
+        // A URL has just one owner. Pinning, moving or forgetting it must
+        // invalidate remembered panes in every layout, including stale tabs.
+        for layout in registry.layouts.values_mut() {
+            layout.panes.retain(|owner, pane| {
+                registry
+                    .sites
+                    .get(&pane.url)
+                    .and_then(|site| site.owner.as_ref())
+                    == Some(owner)
+            });
+        }
     } else {
         return Ok(json!({"sites":registry.sites,"layout":registry.layouts.get(&device)}));
     }

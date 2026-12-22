@@ -137,6 +137,9 @@ with tempfile.TemporaryDirectory(prefix='pi-fixture-', dir='/tmp') as tmp:
         links = frame['preview_files']
         site = home / 'Agents/artifacts/demo'
         assert links[str(site / 'index.html')]['preview'].startswith('http://127.0.0.1:18449/site/')
+        assert frame['surface']['url'] == links[str(site / 'index.html')]['preview']
+        assert frame['surface']['session'] == 'fixture-session'
+        assert not frame['surface'].get('path') and not frame['surface'].get('file')
         image = links[str(site / 'example image.png')]
         conn = http.client.HTTPConnection('127.0.0.1:18448', timeout=4)
         conn.request('GET', image['url'])
@@ -178,6 +181,10 @@ with tempfile.TemporaryDirectory(prefix='pi-fixture-', dir='/tmp') as tmp:
         assert path.stat().st_mode & 0o777 == 0o600
         assert workspace(a)['layout'] == layout
         assert workspace(b) == {'sites': {url: record}, 'layout': None}
+        pane = {record['owner']: {'url': url, 'width': 49}}
+        workspace(a, layout={**layout, 'panes': pane})
+        assert workspace(a)['layout']['panes'] == pane
+        workspace(a, 400, layout={**layout, 'panes': {'other': {'url': url, 'width': 100}}})
         pinned = {**record, 'owner': None}
         other = {**layout, 'selected': None, 'width': 35, 'side': False, 'paused': []}
         workspace(b, layout=other, edit={'url': url, 'before': record, 'after': pinned})

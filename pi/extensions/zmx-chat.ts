@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -98,6 +98,44 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
   let close: (() => void) | undefined;
   let update: ((liveOnly: boolean) => void) | undefined;
   let live = "";
+  let surface: { id: string; session: string; action: string; path?: string; label?: string } | undefined;
+  let currentSession: string | undefined;
+  pi.registerTool({
+    name: "conversation_surface",
+    label: "Conversation surface",
+    description: "Show or hide this conversation’s Pi Web pane. Show takes an absolute HTML or media path in a dedicated ~/Agents/artifacts subdirectory. HTML shares supported files beneath its directory. Never use a directory containing private data. Cannot pin, forget or control global surfaces.",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["show", "hide"] },
+        path: { type: "string", description: "Absolute artifact path for show" },
+        label: { type: "string", description: "Optional short title for show" },
+      },
+    },
+    executionMode: "sequential",
+    async execute(_id, params, signal, _progress, ctx) {
+      const { action, path, label } = params as { action: string; path?: string; label?: string };
+      const session = ctx.sessionManager.getSessionId();
+      if (signal?.aborted || ctx.signal?.aborted || !update || currentSession !== session)
+        throw Error("No active web bridge for this conversation.");
+      if (action === "show") {
+        const prefix = join(homedir(), "Agents/artifacts") + "/";
+        const parts = path?.slice(prefix.length).split("/");
+        if (!path?.startsWith(prefix) || !parts || parts.length < 2 ||
+            parts.some(part => !part || part.startsWith(".")) || Buffer.byteLength(path) > 4096 ||
+            !/\.(html?|png|jpe?g|webp|gif|avif|flac|mp3|m4a|wav|ogg|opus|mp4|webm|mov)$/i.test(path))
+          throw Error("Use a supported file in a dedicated artifact directory.");
+        const info = lstatSync(path);
+        if (!info.isFile() || info.nlink !== 1 || realpathSync(path) !== path)
+          throw Error("Expected a regular artifact, not a link.");
+      } else if (action !== "hide" || path !== undefined || label !== undefined) {
+        throw Error("Hide takes only an action.");
+      }
+      surface = { id: randomUUID(), session, action, path, label: label && bounded(label.trim(), 100) };
+      update(false);
+      return { content: [{ type: "text", text: "Requested " + action + " for this conversation. Browser display is not confirmed." }], details: {} };
+    },
+  });
   let compacting = false;
   let starting = false;
   let waitForIdle = false;
@@ -141,6 +179,7 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
     stop() {
       close?.();
       close = update = pump = undefined;
+      currentSession = surface = undefined;
       live = "";
       starting = compacting = waitForIdle = false;
       queue.length = 0;
@@ -156,6 +195,7 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
       rmSync(path, { force: true });
       const runtime = randomUUID();
       const session = ctx.sessionManager.getSessionId();
+      currentSession = session;
       const sent = new Map<string, string>();
       const clients = new Set<Socket>();
       const viewers = new Map<Socket, number>();
@@ -166,7 +206,7 @@ export function registerChat(pi: ExtensionAPI, blocked: () => boolean) {
       const valid = () => active && ctx.sessionManager.getSessionId() === session;
       const busy = () => blocked() || compacting || !ctx.isIdle() || ctx.hasPendingMessages();
       const snapshot = (count: number) => ({
-        ...conversation(ctx, count), busy: busy(), live, revision,
+        ...conversation(ctx, count), busy: busy(), live, revision, surface,
         queue: queue.map(({ text, mode, failed }) => ({ text, mode, failed })),
       });
 

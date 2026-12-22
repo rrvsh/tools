@@ -208,6 +208,25 @@ pub fn annotate(frame: &mut Value, home: &Path, key: &[u8; 32], previous: &Value
             .filter(|m| m["label"] == "Pi")
             .filter_map(|m| m["text"].as_str());
         frame["files"] = references(replies, home, key, &Value::Null);
+        // Never forward an unsigned path as a browser command. A missing or
+        // unsupported artifact is not an instruction to hide an existing pane.
+        if let Some(request) = frame.get_mut("surface")
+            && let Some(path) = request.get_mut("path").map(Value::take)
+        {
+            let file = path
+                .as_str()
+                .filter(|p| {
+                    Path::new(p)
+                        .parent()
+                        .is_some_and(|dir| site_directory(home, dir))
+                })
+                .and_then(|p| describe(home, key, p));
+            if let Some(file) = file {
+                request["file"] = file;
+            } else {
+                *request = Value::Null;
+            }
+        }
     }
     // The Pi bridge supplies only assistant text in live. Never look up a URL
     // supplied by the browser or reuse the completed history as preview grants.

@@ -95,6 +95,8 @@ struct Frame {
     preview: String,
     preview_files: Value,
     preview_origin: String,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    surface: Value,
     #[serde(skip)]
     html: Arc<String>,
 }
@@ -123,6 +125,12 @@ impl Web {
 
     fn subscribe(&self, id: String, count: u16) -> Option<watch::Receiver<Frame>> {
         let host = self.locate(&id)?;
+        let conversation = host
+            .sessions
+            .iter()
+            .find(|session| session.chat.as_deref() == Some(&id))?
+            .conversation
+            .clone();
         let mut chats = self.chats.lock().unwrap();
         let key = (id.clone(), count);
         if let Some(rx) = chats.get(&key) {
@@ -189,6 +197,27 @@ impl Web {
                     tx.send_modify(|frame| {
                         if let Some(html) = html {
                             frame.html = html;
+                            // Derive the origin from the subscribed peer, never the agent.
+                            let request = &data["surface"];
+                            frame.surface = Value::Null;
+                            if let Some(session) = conversation.as_deref()
+                                && request["session"] == session
+                                && let Some(command) = request["id"].as_str()
+                            {
+                                let file = &request["file"];
+                                let url = if let Some(path) = file["site"].as_str().filter(|p| p.starts_with("/site/")) {
+                                    site_origin.as_ref().map(|base| format!("{base}{path}"))
+                                } else {
+                                    file["url"].as_str().filter(|p| p.starts_with("/files/")).map(|path| {
+                                        if host.local { path.to_owned() } else { format!("{origin}{path}") }
+                                    })
+                                };
+                                frame.surface = match (request["action"].as_str(), url) {
+                                    (Some("show"), Some(url)) => json!({"session":session,"id":command,"url":url,"label":request["label"]}),
+                                    (Some("hide"), None) => json!({"session":session,"id":command}),
+                                    _ => Value::Null,
+                                };
+                            }
                             frame.busy = data["busy"].as_bool().unwrap_or(true);
                             frame.queue = data["queue"].take();
                         }
@@ -982,16 +1011,21 @@ mod tests {
         let mut registry = Registry::start(zmx_picker::backend::Backend::discover()?);
         let key = registry.signing_key.context("missing fixture key")?;
         // Exercise the real watch pipe with a synthetic assistant, never a user session.
-        let session = serde_json::from_value(json!({
+        let session: zmx_picker::backend::Session = serde_json::from_value(json!({
             "key":{"host":"alpha","name":"demo"},"title":"Surface demo","clients":0,
             "state":"Idle","active_jobs":0,"background":0,"subagents":0,
             "compacting":false,"move_token":"","pi_pid":1,"chat":"demo","conversation":"fixture-session"
         }))?;
+        let mut second = session.clone();
+        second.title = "Second chat".into();
+        second.chat = Some("other".into());
+        second.conversation = Some("fixture-other".into());
+        second.key.name = "other".into();
         let (_fleet, hosts) = watch::channel(vec![HostSnapshot {
             name: "alpha".into(),
             local: true,
             state: HostState::Reachable,
-            sessions: vec![session],
+            sessions: vec![session, second],
         }]);
         registry.hosts = hosts;
         let picker = tokio::net::UnixListener::bind(zmx_picker::socket())?;
@@ -1026,13 +1060,15 @@ mod tests {
             use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
             while let Ok((stream, _)) = bridge.accept().await {
                 let live = live.clone();
+                let entry = entry.clone();
                 tokio::spawn(async move {
                     let mut stream = BufReader::new(stream);
                     let mut request = String::new();
                     stream.read_line(&mut request).await?;
                     if serde_json::from_str::<Value>(&request)?["op"] == "watch" {
                         for frame in [
-                            json!({"messages":[],"more":false,"live":"","revision":1,"busy":true,"queue":[]}),
+                            json!({"messages":[],"more":false,"live":"","revision":1,"busy":true,"queue":[],
+                                "surface":{"id":"first-show","session":"fixture-session","action":"show","path":entry,"label":"Demo"}}),
                             json!({"live":live,"revision":2}),
                         ] {
                             stream

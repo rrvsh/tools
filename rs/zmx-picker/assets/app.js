@@ -463,6 +463,7 @@ function connect(sidebarOnly = false) {
   on("turn", e => {
     retryDelay = 500;
     const frame = JSON.parse(e.data);
+    if (frame.surface) window.piWorkspace?.request(frame.surface);
     if (wasBusy && !frame.busy && document.hidden && window.piSettings.values.finishNotice)
       document.title = "Done · " + pageTitle;
     wasBusy = frame.busy;
