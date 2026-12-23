@@ -52,6 +52,7 @@ in
         };
       };
     machineModules = [
+      cfg.modules.nixos.voxtype
       cfg.modules.nixos.nvidia-graphics
       cfg.modules.nixos.nemesis-display
       cfg.modules.nixos.nemesis-firmware-boot

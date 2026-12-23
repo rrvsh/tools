@@ -48,6 +48,11 @@
       url = "github:tuigreet/tuigreet";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    voxtype = {
+      url = "github:peteonrails/voxtype/v1.3.2";
+      # Keep Voxtype on its tested nixpkgs revision: following the root input
+      # currently drops SQLite from its Rust link environment.
+    };
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
     nix-darwin.url = "github:nix-darwin/nix-darwin/master";
     nix-homebrew.url = "github:zhaofengli/nix-homebrew";
