@@ -6,6 +6,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Bluetooth
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Mpris
@@ -260,7 +261,123 @@ Scope {
             anchors.right: currentTime.left
             anchors.rightMargin: 8
             height: chromeWindow.height
-            audio: Pipewire.defaultAudioSink?.audio ?? null
+            readonly property var sink: Pipewire.defaultAudioSink
+            readonly property var devices: Bluetooth.devices
+            audio: sink?.audio ?? null
+            headphones: {
+                const address = sink?.properties["api.bluez5.address"];
+                const device = address ? devices.values.find(d => d.address === address) : null;
+                return /headset|headphone|earbud/i.test([device?.icon, sink?.properties["device.form-factor"], sink?.description].join(" "));
+            }
+            onToggleMixer: mixer.visible = !mixer.visible
+            onEnabledChanged: if (!enabled)
+                mixer.visible = false
+        }
+
+        Timer {
+            interval: 450
+            running: mixer.visible && !volumeControl.hovered && !mixerHover.hovered
+            onTriggered: mixer.visible = false
+        }
+        PopupWindow {
+            id: mixer
+            readonly property var nodes: Pipewire.nodes
+            parentWindow: chromeWindow
+            relativeX: volumeControl.x + volumeControl.width - implicitWidth
+            relativeY: volumeControl.height
+            implicitWidth: 300
+            implicitHeight: outputs.height + 16
+            color: "#181818"
+            grabFocus: false
+            visible: false
+
+            HoverHandler {
+                id: mixerHover
+            }
+            Column {
+                id: outputs
+                x: 12
+                y: 8
+                width: mixer.width - 24
+                Repeater {
+                    model: mixer.nodes.values.filter(node => node.isSink && !node.isStream && node.audio)
+                    delegate: Item {
+                        id: output
+                        required property var modelData
+                        readonly property var audio: modelData.audio
+                        readonly property bool selected: Pipewire.defaultAudioSink === modelData
+                        width: outputs.width
+                        height: 48
+                        PwObjectTracker {
+                            objects: [output.modelData]
+                        }
+                        // Accept scrolling over the whole output, not just the thin track.
+                        WheelHandler {
+                            target: null
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: event => {
+                                const step = event.pixelDelta.y ? event.pixelDelta.y / 40 : event.angleDelta.y / 120;
+                                if (step)
+                                    output.audio.volume = Math.max(0, Math.min(1, output.audio.volume + step * 0.05));
+                            }
+                        }
+                        Text {
+                            width: parent.width - 60
+                            height: 24
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            font.family: "Cozette1x"
+                            font.pixelSize: 12
+                            color: output.selected || choose.containsMouse ? "#d2ad68" : "#d8d4ca"
+                            text: (output.selected ? "◆ " : "◇ ") + output.modelData.description
+                            MouseArea {
+                                id: choose
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Pipewire.preferredDefaultAudioSink = output.modelData
+                            }
+                        }
+                        Text {
+                            anchors.right: parent.right
+                            height: 24
+                            verticalAlignment: Text.AlignVCenter
+                            font.family: "Cozette1x"
+                            font.pixelSize: 12
+                            color: "#d8d4ca"
+                            text: (output.audio.muted ? "× " : "") + Math.round(output.audio.volume * 100) + "%"
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: output.audio.muted = !output.audio.muted
+                            }
+                        }
+                        MouseArea {
+                            id: slider
+                            y: 24
+                            width: parent.width
+                            height: 20
+                            cursorShape: Qt.PointingHandCursor
+                            onPressed: mouse => output.audio.volume = Math.max(0, Math.min(1, mouse.x / width))
+                            onPositionChanged: mouse => {
+                                if (pressed)
+                                    output.audio.volume = Math.max(0, Math.min(1, mouse.x / width));
+                            }
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width
+                                height: 6
+                                color: "#404040"
+                                Rectangle {
+                                    width: parent.width * Math.min(1, output.audio.volume)
+                                    height: parent.height
+                                    color: output.audio.muted ? "#888888" : "#d2ad68"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Text {

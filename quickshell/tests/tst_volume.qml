@@ -23,10 +23,20 @@ TestCase {
         audio: output
     }
 
+    SignalSpy {
+        id: toggle
+        target: bar
+        signalName: "toggleMixer"
+    }
+
     function test_controls() {
         mouseClick(bar, bar.width - 10, 12);
         compare(output.volume, 1);
         mouseClick(bar, bar.width / 2, 12);
+        compare(toggle.count, 1);
+        verify(!output.muted);
+        bar.headphones = true;
+        mouseClick(bar, bar.width / 2, 12, Qt.RightButton);
         verify(output.muted);
         mouseWheel(bar, 10, 12, 0, -120);
         compare(output.volume, 0.95);
