@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import thread
+import patina_thread as thread
 
 
 class ThreadTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class ThreadTests(unittest.TestCase):
                 thread.main("create-named", name.encode().hex(), key, *self.startup)
             return output.call_args.args[0]
 
-    @patch("thread.launch")
+    @patch("patina_thread.launch")
     def test_named_create_is_bound_to_one_name_and_live_process(self, launch):
         name = "Pi '$(x); ="
         row = dict(name=name, pid="8", created="10", pi_creation=self.key, pi_pid="123")
@@ -64,7 +64,7 @@ class ThreadTests(unittest.TestCase):
         launch.assert_called_once()
         self.zmx.assert_not_called()
 
-    @patch("thread.launch", side_effect=ValueError("startup timeout"))
+    @patch("patina_thread.launch", side_effect=ValueError("startup timeout"))
     def test_interrupted_create_cannot_launch_twice(self, launch):
         with self.assertRaisesRegex(ValueError, "timeout"):
             self.create("abc", self.key)
@@ -76,7 +76,7 @@ class ThreadTests(unittest.TestCase):
         self.assertEqual(json.loads(thread.creation_receipt(self.key).read_bytes()), {"name": "abc"})
         launch.assert_called_once()
 
-    @patch("thread.launch")
+    @patch("patina_thread.launch")
     def test_destination_preflight_rejects_hidden_alias_pending_and_invalid(self, launch):
         self.row.update(picker="hidden", thread_id=self.key, pi_pid="45")
         thread.socket_path("alias").symlink_to("missing")
@@ -100,8 +100,8 @@ class ThreadTests(unittest.TestCase):
                     self.assertIsNone(thread.socket_path("éx"))
                     self.assertEqual(self.create("éx"), "invalid")
 
-    @patch("thread.os.umask")
-    @patch("thread.os.execvp", side_effect=SystemExit)
+    @patch("patina_thread.os.umask")
+    @patch("patina_thread.os.execvp", side_effect=SystemExit)
     def test_standalone_terminal_attach_uses_literal_name_and_fixed_startup(self, execute, _):
         name = "$(x); ' \\"
         with self.assertRaises(SystemExit):
@@ -110,7 +110,7 @@ class ThreadTests(unittest.TestCase):
             thread.main("attach-pi", "demo".encode().hex(), *self.startup)
         execute.assert_called_once_with("zmx", ["zmx", "attach", name, *self.startup])
 
-    @patch("thread.os.execvp")
+    @patch("patina_thread.os.execvp")
     def test_start_pi_only_accepts_fixed_login_command_and_matching_session(self, execute):
         (thread.ROOT / (self.key + ".create")).write_text(json.dumps({"name": "demo"}))
         with patch.dict(thread.os.environ, ZMX_SESSION="demo"):
@@ -126,10 +126,10 @@ class ThreadTests(unittest.TestCase):
                 thread.main("start-pi", self.key, *self.startup)
         execute.assert_called_once()
 
-    @patch("thread.pty.fork", return_value=(0, 1))
-    @patch("thread.os.chdir")
-    @patch("thread.os._exit", side_effect=SystemExit)
-    @patch("thread.os.execvp")
+    @patch("patina_thread.pty.fork", return_value=(0, 1))
+    @patch("patina_thread.os.chdir")
+    @patch("patina_thread.os._exit", side_effect=SystemExit)
+    @patch("patina_thread.os.execvp")
     def test_web_bootstrap_never_labels_or_sends_to_a_racing_shell(self, execute, *_):
         name = "demo '$(x); ="
         with patch.dict(thread.os.environ), self.assertRaises(SystemExit):
@@ -139,17 +139,17 @@ class ThreadTests(unittest.TestCase):
         )
         self.zmx.assert_not_called()
 
-    @patch("thread.pty.fork")
+    @patch("patina_thread.pty.fork")
     def test_collision_at_final_recheck_does_not_attach(self, fork):
         self.rows.side_effect = [{}, {"new": self.row}]
         self.assertEqual(self.create("new", self.key), "conflict")
         fork.assert_not_called()
         self.zmx.assert_not_called()
 
-    @patch("thread.pty.fork", return_value=(42, 101))
-    @patch("thread.select.select", return_value=([], [], []))
-    @patch("thread.os.close")
-    @patch("thread.os.waitpid")
+    @patch("patina_thread.pty.fork", return_value=(42, 101))
+    @patch("patina_thread.select.select", return_value=([], [], []))
+    @patch("patina_thread.os.close")
+    @patch("patina_thread.os.waitpid")
     def test_racing_pi_cannot_supply_a_route(self, wait, close, *_):
         self.rows.side_effect = [{}, {}, {"new": dict(pi_pid="22", pi_state="waiting", thread_id=self.key)}]
         with self.assertRaisesRegex(ValueError, "Unrelated Pi"):
@@ -207,10 +207,10 @@ class ThreadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "another host"):
             thread.main("move", "demo", "id:42-100", thread.HOST)
 
-    @patch("thread.pty.fork", return_value=(0, 1))
-    @patch("thread.os.chdir")
-    @patch("thread.os._exit", side_effect=SystemExit)
-    @patch("thread.os.execvp")
+    @patch("patina_thread.pty.fork", return_value=(0, 1))
+    @patch("patina_thread.os.chdir")
+    @patch("patina_thread.os._exit", side_effect=SystemExit)
+    @patch("patina_thread.os.execvp")
     def test_bootstrap_disables_unanswered_fish_queries(self, execute, *_):
         self.rows.return_value = {}
         with patch.dict(thread.os.environ):
@@ -222,10 +222,10 @@ class ThreadTests(unittest.TestCase):
                 self.assertEqual(args[shell + 1 : shell + 3], ["-il", "--features=no-query-term"])
                 self.assertEqual("-C" in args, bool(data))
 
-    @patch("thread.pty.fork", return_value=(0, 1))
-    @patch("thread.os.chdir")
-    @patch("thread.os._exit", side_effect=SystemExit)
-    @patch("thread.os.execvp", side_effect=OSError)
+    @patch("patina_thread.pty.fork", return_value=(0, 1))
+    @patch("patina_thread.os.chdir")
+    @patch("patina_thread.os._exit", side_effect=SystemExit)
+    @patch("patina_thread.os.execvp", side_effect=OSError)
     def test_picker_scope_failure_never_retries_unprotected(self, execute, *_):
         self.rows.return_value = {}
         name = "demo $HOME"
@@ -258,7 +258,7 @@ class ThreadTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 thread.idle(self.item)
 
-    @patch("thread.os.kill")
+    @patch("patina_thread.os.kill")
     def test_attached_prompt_allowed_for_move_only(self, signal):
         self.pi_session()
         self.row.update(clients="2", pi_prompt="1")
@@ -277,8 +277,8 @@ class ThreadTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 thread.idle(self.item, moving=True, confirmed=True)
 
-    @patch("thread.subprocess.run")
-    @patch("thread.os.kill")
+    @patch("patina_thread.subprocess.run")
+    @patch("patina_thread.os.kill")
     def test_preflight_fails_before_interruption(self, signal, run):
         self.pi_session()
         for reply in (b"collision", b"missing-directory", b"zmx-thread-v2 peer", b"zmx-thread-v3 other"):
@@ -288,8 +288,8 @@ class ThreadTests(unittest.TestCase):
         self.control.assert_not_called()
         self.zmx.assert_not_called()
 
-    @patch("thread.subprocess.run")
-    @patch("thread.os.kill")
+    @patch("patina_thread.subprocess.run")
+    @patch("patina_thread.os.kill")
     def test_continue_only_after_source_exit(self, signal, run):
         self.control.return_value = {"compacting": True}
         for exited in [False, True]:
@@ -315,7 +315,7 @@ class ThreadTests(unittest.TestCase):
                 thread.main("keep-source", "demo", "peer", "--destination-checked")
             self.zmx.assert_called_with("kill", "demo", "--force")
 
-    @patch("thread.subprocess.run")
+    @patch("patina_thread.subprocess.run")
     def test_collision_and_lost_ack_never_close_source(self, run):
         probe = subprocess.CompletedProcess([], 0, b"zmx-thread-v3 peer")
         run.side_effect = [probe, subprocess.CompletedProcess([], 0, b"collision")]

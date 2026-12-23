@@ -205,8 +205,7 @@ impl Backend {
     }
 
     pub(crate) fn with_local_host(local_host: String) -> Self {
-        let configured =
-            std::env::var("ZMX_PICKER_HOSTS").unwrap_or_else(|_| "alpha,kikir,nemesis".to_owned());
+        let configured = std::env::var("ZMX_PICKER_HOSTS").unwrap_or_default();
         let mut hosts = vec![local_host.clone()];
         for host in configured
             .split(',')

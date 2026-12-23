@@ -21,7 +21,7 @@ pub fn directory() -> PathBuf {
 }
 
 pub fn socket() -> PathBuf {
-    directory().join("picker-v1.sock")
+    directory().join("patina-v1.sock")
 }
 
 // Discovery is an optimisation, never a prerequisite for opening a terminal.

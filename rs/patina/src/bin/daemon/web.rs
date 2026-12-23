@@ -354,7 +354,8 @@ struct Selection {
 }
 
 pub fn settings_schema() -> Value {
-    serde_json::from_str(include_str!("../settings.json")).expect("valid embedded Pi Web schema")
+    serde_json::from_str(include_str!("../../../../../apps/patina-web/settings.json"))
+        .expect("valid embedded Pi Web schema")
 }
 
 fn settings_response(web: &Web, mut snapshot: Value) -> Json<Value> {
@@ -525,58 +526,58 @@ fn router(
         (
             "/settings.js",
             "text/javascript",
-            include_bytes!("../assets/settings.js").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/settings.js").to_vec(),
         ),
         (
             "/settings.css",
             "text/css",
-            include_bytes!("../assets/settings.css").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/settings.css").to_vec(),
         ),
         (
             "/app.js",
             "text/javascript",
-            include_bytes!("../assets/app.js").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/app.js").to_vec(),
         ),
         (
             "/style.css",
             "text/css",
-            include_bytes!("../assets/style.css").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/style.css").to_vec(),
         ),
         ("/htmx.js", "text/javascript", htmx),
         (
             "/reader.js",
             "text/javascript",
-            include_bytes!("../assets/reader.js").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/reader.js").to_vec(),
         ),
         (
             "/transcript.js",
             "text/javascript",
-            include_bytes!("../assets/transcript.js").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/transcript.js").to_vec(),
         ),
         (
             "/sw.js",
             "text/javascript",
-            include_bytes!("../assets/sw.js").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/sw.js").to_vec(),
         ),
         (
             "/icon-32.png",
             "image/png",
-            include_bytes!("../assets/icon-32.png").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/icon-32.png").to_vec(),
         ),
         (
             "/icon-180.png",
             "image/png",
-            include_bytes!("../assets/icon-180.png").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/icon-180.png").to_vec(),
         ),
         (
             "/icon-192.png",
             "image/png",
-            include_bytes!("../assets/icon-192.png").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/icon-192.png").to_vec(),
         ),
         (
             "/icon-512.png",
             "image/png",
-            include_bytes!("../assets/icon-512.png").to_vec(),
+            include_bytes!("../../../../../apps/patina-web/assets/icon-512.png").to_vec(),
         ),
         ("/font.ttf", "font/ttf", font),
     ] {
@@ -613,7 +614,7 @@ async fn guard(
         Some(ConnectInfo(addr)) => {
             scheme == "http"
                 && (matches!(addr.ip(), std::net::IpAddr::V4(ip) if tailnet(ip))
-                    || (cfg!(test) && addr.ip().is_loopback()))
+                    || addr.ip().is_loopback())
         }
         None => scheme == "https",
     };
@@ -658,13 +659,36 @@ async fn guard(
 }
 
 fn private_listener(name: &str) -> Result<tokio::net::UnixListener> {
-    // The parent is owner-only; only the daemon holding picker-v1.sock gets here.
+    // The parent is owner-only; only the daemon holding patina-v1.sock gets here.
     let path = zmx_picker::directory().join(name);
     if let Ok(meta) = std::fs::symlink_metadata(&path) {
         ensure!(meta.file_type().is_socket(), "unexpected web socket path");
         std::fs::remove_file(&path)?;
     }
     Ok(tokio::net::UnixListener::bind(path)?)
+}
+
+pub async fn local(
+    listener: TcpListener,
+    registry: Registry,
+    settings: crate::settings::Store,
+) -> Result<()> {
+    let address = listener.local_addr()?;
+    let app = router(
+        registry,
+        settings,
+        vec![address.to_string()],
+        std::fs::read(std::env::var("ZMX_HTMX")?)?,
+        std::fs::read(std::env::var("ZMX_FONT")?)?,
+        None,
+    );
+    eprintln!("Patina: http://{address}/");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
+    Ok(())
 }
 
 pub async fn serve(registry: Registry, settings: crate::settings::Store) -> Result<()> {
@@ -887,7 +911,7 @@ mod tests {
         let mut registry = Registry::start(zmx_picker::backend::Backend::discover()?);
         // Exercise the real watch pipe with a synthetic assistant, never a user session.
         let session: zmx_picker::backend::Session = serde_json::from_value(json!({
-            "key":{"host":"alpha","name":"demo"},"title":"Streaming demo","clients":0,
+            "key":{"host":"alpha","name":"demo"},"title":"App icon","clients":0,
             "state":"Idle","active_jobs":0,"background":0,"subagents":0,
             "compacting":false,"move_token":"","pi_pid":1,"chat":"demo"
         }))?;
@@ -910,7 +934,10 @@ mod tests {
         let entry = dir.join("index.html");
         std::fs::write(&entry, "<title>Demo</title>")?;
         let image = dir.join("example image.png");
-        std::fs::write(&image, include_bytes!("../assets/icon-180.png"))?;
+        std::fs::write(
+            &image,
+            include_bytes!("../../../../../apps/patina-web/assets/icon-180.png"),
+        )?;
         let live = format!(
             "Here is the preview.\n\n![Example]({})\n\n[Open demo]({})",
             image.display().to_string().replace(' ', "%20"),
@@ -929,7 +956,12 @@ mod tests {
                     stream.read_line(&mut request).await?;
                     if serde_json::from_str::<Value>(&request)?["op"] == "watch" {
                         for frame in [
-                            json!({"messages":[],"more":false,"live":"","revision":1,"busy":true,"queue":[]}),
+                            json!({"messages":[
+                                {"id":"a","label":"You","text":"Which icon does the browser use when I install the app?"},
+                                {"id":"b","label":"> read","tool":true,"text":"apple-touch-icon: 180 × 180\nmanifest: 192 × 192, 512 × 512"},
+                                {"id":"c","label":"Pi","text":"The browser picks from two sizes in the **web manifest**:\n\n- 192 × 192 for the launcher\n- 512 × 512 for larger displays\n\niOS uses a separate 180 × 180 image."},
+                                {"id":"d","label":"You","text":"Show me the iOS one."}
+                            ],"more":false,"live":"","revision":1,"busy":true,"queue":[]}),
                             json!({"live":live,"revision":2}),
                         ] {
                             stream

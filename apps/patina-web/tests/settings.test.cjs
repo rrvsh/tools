@@ -15,7 +15,7 @@ test('a hidden tab announces completion without a paint and not across reconnect
     addEventListener(name, fn) { handlers[name] = fn; }
     close() {}
   }
-  const ctx = vm.createContext({window, document, EventSource, history:{}, setInterval:noop,
+  const ctx = vm.createContext({window, document, EventSource, history:{}, location:{hash:''}, setInterval:noop,
     clearTimeout:noop, setTimeout:noop, cancelAnimationFrame:noop, requestAnimationFrame:()=>1});
   vm.runInContext(asset('app'), ctx);
   const turn = busy => handlers.turn({data:JSON.stringify({busy})});

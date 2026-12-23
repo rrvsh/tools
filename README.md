@@ -3,6 +3,8 @@ caa 10032026
 
 these are the tools i currently use :3
 
+[Patina](docs/patina.md) is the terminal, web and Android interface for live Pi sessions. Build it with `nix build .#patina`.
+
 ## notes
 
 - `__curPos.file` will give the full evaluated path of the nix file it is called in. See [this issue](https://github.com/NixOS/nix/issues/5897#issuecomment-1012165198) for more information.

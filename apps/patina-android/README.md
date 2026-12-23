@@ -1,6 +1,6 @@
 # Pi / Perseus — direct Android client
 
-Perseus is the interface host. The APK packages the Pi Web mobile templates, CSS, reader, transcript renderer, settings and composer from this checkout. An embedded Android WebView renders these assets under a synthetic HTTPS origin. It never loads a remote web UI. A local adapter converts peer JSON into Pi Web events. No Pi Web server, localhost listener, preferred computer or cross-host relay is required. Each enabled SSH host independently serves only its own sessions. The private signing identity remains in Android Keystore across in-place APK updates.
+Perseus is the interface host. The APK packages the Pi Web mobile templates, CSS, reader, transcript renderer, settings and composer from [the shared web client](../patina-web). Building the desktop daemon is not required. An embedded Android WebView renders these assets under a synthetic HTTPS origin. It never loads a remote web UI. A local adapter converts peer JSON into Pi Web events. No Pi Web server, localhost listener, preferred computer or cross-host relay is required. Each enabled SSH host independently serves only its own sessions. The private signing identity remains in Android Keystore across in-place APK updates.
 
 ## Local sessions (0.4 test build)
 
@@ -36,7 +36,7 @@ sdk=$(nix build --no-link --print-out-paths --impure --expr '
     platformVersions = ["36"]; buildToolsVersions = ["36.0.0"];
     includeNDK = true; ndkVersions = ["28.2.13676358"];
   }).androidsdk')
-nix develop .#life-events -c env ANDROID_NDK_HOME="$sdk/libexec/android-sdk/ndk/28.2.13676358" bash apps/pi-android/build.sh "$out"
+nix develop .#life-events -c env ANDROID_NDK_HOME="$sdk/libexec/android-sdk/ndk/28.2.13676358" bash apps/patina-android/build.sh "$out"
 ```
 
 The SDK shell is shared tooling, not a runtime dependency. The script checks the pinned Maven artifacts, compiles against SDK 36, signs with a dedicated local test key under `~/.android` and verifies the APK. This package is not release-signed or configured for automatic updates. `Pi-Perseus-test.apk` is the app; never distribute the instrumentation package.

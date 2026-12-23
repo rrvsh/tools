@@ -297,7 +297,7 @@ fn directory(home: &Path, create: bool) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(home)?;
-    for name in [c".config", c"pi-web"] {
+    for name in [c".config", c"patina"] {
         if create {
             // SAFETY: dir and the constant name remain valid for the call.
             if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
@@ -362,7 +362,7 @@ mod tests {
         }
 
         fn settings(&self) -> PathBuf {
-            self.0.join(".config/pi-web/settings.json")
+            self.0.join(".config/patina/settings.json")
         }
 
         async fn start(&self, defaults: Option<PathBuf>) -> (Store, Value) {

@@ -5,9 +5,17 @@ edition = "2024"
 description = "Multi-host terminal session manager for zmx"
 license = "MIT"
 repository = "https://github.com/rrvsh/tools"
-readme = "README.md"
+publish = false
 keywords = ["zmx", "terminal", "tui", "session"]
 categories = ["command-line-utilities"]
+
+[[bin]]
+name = "zmx-picker"
+path = "src/bin/picker/main.rs"
+
+[[bin]]
+name = "zmx-pickerd"
+path = "src/bin/daemon/main.rs"
 
 [dependencies]
 anyhow = "1.0"
