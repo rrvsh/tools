@@ -8,7 +8,7 @@
         pkgs.curl
         pkgs.tailscale
       ]
-      ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.hostname ];
+      ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.hostname ];
     in
     {
       packages.wetware = pkgs.rustPlatform.buildRustPackage {
