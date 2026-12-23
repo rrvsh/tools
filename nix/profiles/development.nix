@@ -17,6 +17,7 @@ in
         pi-agent
         yazi
         patina
+        wetware
       ];
       home-manager.sharedModules = [
         cfg.modules.homeManager.profile-development
@@ -52,6 +53,7 @@ in
         pi-agent
         yazi
         patina
+        wetware
       ];
       networking.networkmanager.enable = true;
       programs.ssh.startAgent = true;
