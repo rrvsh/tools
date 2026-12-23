@@ -5,16 +5,23 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>wetware</title>
 <link rel="stylesheet" href="/wetware.css">
-<script defer src="/wetware.js"></script>
+<script type="module" src="/wetware.js"></script>
 </head>
 <body>
-<nav aria-label="hosts">
+<nav id="directory" aria-label="hosts">
 <h1>hosts</h1>
+<button id="close" aria-label="close hosts">‹</button>
 <button data-host="{{host}}" aria-pressed="true">{{host}}<small>connecting</small></button>
 {% for name in peers %}<button data-host="{{name}}" aria-pressed="false">{{name}}<small>connecting</small></button>{% endfor %}
 </nav>
 <main>
+<button id="directory-toggle" aria-controls="directory" aria-expanded="false" aria-label="open hosts">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true">
+<path stroke="#598679" d="M9 2H2v20h7"/><path stroke="currentColor" d="M7 5h16M7 12h12M7 19h16"/>
+</svg><span>{{host}}</span>
+</button>
 <section tabindex="0" aria-label="conversation"></section>
+<button id="latest" hidden>↓ latest</button>
 <form>
 <div role="status"></div>
 <textarea aria-label="message" placeholder="which version is installed?" rows="1" maxlength="12000" required></textarea>

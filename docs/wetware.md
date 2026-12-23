@@ -60,5 +60,29 @@ A send requires an idle agent and the runtime that the browser last saw.
 Acceptance means submission to Pi, not a completed reply. After an interrupted
 send, check the conversation before retrying. Wetware does not replay messages.
 
+## Mobile and Markdown
+
+Tap the centred host or the directory icon, or swipe right from the left edge.
+Selecting a machine closes the directory. Escape, an outside tap or a swipe
+left also closes it. Activity stays in the directory, not the chat header.
+
+The packaged browser modules render Markdown locally. Streaming repairs apply
+only to live assistant text. Finished messages use the original source. Scroll
+up to stop following; select text to pause screen updates until deselection.
+
+To embed a file, use an absolute Markdown reference on the originating host,
+for example `![plot](/home/user/Agents/artifacts/plot.png)`. Use angle brackets
+around paths containing spaces. Files must be regular files under that user's
+`~/Agents/artifacts`, no symlink components, at most 32 MiB, and referenced
+by the current assistant history. The service checks the reference text, not
+whether the model intended publication. Keep private files outside that tree.
+Peers serve their own files; the browser never contacts another daemon directly.
+
+Images, audio and video render inline. HTML and PDF links open on demand.
+HTML previews run in sandboxed frames with no same-origin privileges and
+should be self-contained. PDF display depends on browser sandbox support.
+Other files download. External images become links rather than automatic
+requests. Inline HTML in messages is displayed as text.
+
 Run `nix develop -c just test-wetware` and `nix develop -c just test-patina`
 for transport, authorization and terminal regression checks.

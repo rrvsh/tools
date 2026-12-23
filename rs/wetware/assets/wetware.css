@@ -21,13 +21,13 @@ nav::before,details[open]::before{
   content:"";position:absolute;left:0;top:.68em;bottom:0;width:1.4ch;
   border:solid var(--pine);border-width:2px 0 2px 2px;pointer-events:none
 }
-h1,small,::placeholder{color:var(--sage)}
-h1{padding-left:1.4ch;margin-bottom:1em}
+nav h1,small,::placeholder{color:var(--sage)}
+nav h1{padding-left:1.4ch;margin-bottom:1em}
 nav button{display:block;width:100%;text-align:left;min-height:48px;padding:.3em 1ch .3em 1.4ch;margin-bottom:.45em}
 nav button:hover{color:var(--sea);text-decoration:underline}
 nav button[aria-pressed=true]{color:var(--sea);background:var(--deep);box-shadow:inset 3px 0 var(--sea)}
 small{display:block}
-main{display:flex;flex-direction:column;min-height:0;min-width:0}
+main{position:relative;display:flex;flex-direction:column;min-height:0;min-width:0}
 section{flex:1;min-height:0;overflow:auto;scrollbar-color:var(--pine) black;padding:0 1ch}
 article{padding:0 1.6ch;margin:0 0 1.7em;white-space:pre-wrap}
 article.user{padding:.5em 1.6ch;background:#19150d;box-shadow:inset 3px 0 var(--gold)}
@@ -53,11 +53,54 @@ textarea:focus{outline:none;border-bottom:2px solid var(--blood)}
 form button{background:var(--blood);padding:.35em 2ch;min-height:50px}
 form button:hover{background:#bc3259}
 form button:disabled{background:#32151f;color:var(--sage);cursor:default}
+#directory-toggle,#close{display:none}
+#latest{position:absolute;bottom:5.5em;right:2ch;color:var(--sea);background:var(--deep);padding:.5em 1ch;min-height:44px}
+article:not(.user){white-space:normal}
+article:not(.user) figure{margin-inline:0}
+article :is(summary,figure button){touch-action:manipulation}
+article :is(h1,h2,h3,h4,h5,h6){font:inherit;color:var(--sea);margin:1em 0 .45em}
+article h1{font-size:1.5em}
+article h2{font-size:1.2em}
+article :is(p,ul,ol,blockquote,pre){margin:.65em 0}
+article :is(ol,ul){padding-left:3ch}
+article :is(ol,ul) :is(ol,ul){margin:0}
+article>:first-child{margin-top:0}
+article>:last-child{margin-bottom:0}
+article strong,article a,article li::marker{color:var(--sea)}
+article strong{font-weight:bold}
+article blockquote{padding-left:1ch;border-left:2px solid var(--pine);color:var(--sage)}
+article hr{border:0;border-top:1px solid var(--pine)}
+article table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;white-space:nowrap}
+article :is(td,th){text-align:left;padding:.2em 1ch;border-bottom:1px solid var(--pine)}
+article th{color:var(--sea)}
+article table:not(:has(tr>:nth-child(3))) :is(td,th):last-child{white-space:normal;min-width:12ch}
+article td{vertical-align:top}
+article li:has(>input){list-style:none}
+article input{accent-color:var(--sea);margin-left:-2ch}
+article :is(video,audio,img,iframe){display:block;max-width:100%;margin:.4em 0;border:none}
+article details iframe{margin-left:2ch;width:calc(100% - 2ch)}
+article iframe{width:100%;height:55dvh;background:white}
+article img{max-height:65dvh;object-fit:contain}
+article pre{white-space:pre;overflow:auto}
+article figure pre{margin-bottom:0}
 @media(max-width:760px){
-  body{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr);padding:.6em 0;gap:1em}
-  nav{display:flex;align-items:center;overflow:auto;padding:0 1ch .35em;border-bottom:1px solid var(--pine)}
-  nav::before{display:none}
-  h1,nav button{width:auto;margin:0;flex:none;padding:.2em 1ch}
+  body{display:block;padding:0 0 env(safe-area-inset-bottom);overflow:hidden}
+  main{height:100%}
+  #directory-toggle{display:grid;flex:none;height:56px;place-items:center;color:var(--sea);position:relative;margin-bottom:10px}
+  #directory-toggle svg{position:absolute;left:14px}
+  nav{position:fixed;inset:0 auto 0 0;height:100dvh;width:min(80vw,25ch);background:black;z-index:2;border-right:2px solid var(--pine);padding:1em 1ch 1em 1.7ch;transform:translateX(-100%);visibility:hidden}
+  nav.open{visibility:visible;transform:none}
+  @media(prefers-reduced-motion:no-preference){
+    nav{transition:transform .16s ease-out,visibility .16s}
+    nav.open{transition:transform .16s ease-out}
+  }
+  nav::before{left:.45ch;top:1.68em;bottom:auto;height:calc(100% - 3.5em);max-height:var(--bracket)}
+  nav.open + main{opacity:.35}
+  #directory-toggle:focus-visible{outline-offset:-3px}
+  body:has(nav.open)::after{content:"";position:fixed;inset:0;z-index:1}
+  #close{display:block;position:absolute;right:.4ch;top:.35em;width:44px;height:44px;color:var(--sea);font-size:1.3em;margin:0;padding:0;text-align:center}
+  section{padding:0 14px}
+  form{margin:1em 14px 12px}
   form button{padding:.35em 1ch}
   article,article.user,textarea{padding-inline:1ch}
 }
