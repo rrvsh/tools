@@ -14,7 +14,7 @@ Stay read-only unless the user explicitly authorises a specific change. No diagn
 Confirm host, service user, running version and paths from the deployed service and wrapper, not the checkout or login shell. Each host has its own DB and library. `DB_PATH` wins; otherwise look for `music_grabber.db` under `MUSICGRABBER_STATE_DIR`, then `$XDG_DATA_HOME/musicgrabber`, then the platform default. Check `MUSIC_DIR` too. Defaults from `nix/modules/musicgrabber.nix` and the native wrapper:
 
 - **Alpha** (launchd): `~/Library/Application Support/MusicGrabber`, library `~/Music/Mine`.
-- **Nemesis** (systemd `musicgrabber.service`): `~/.local/share/musicgrabber`, inbox `~/Music/DJ/_inbox/musicgrabber` within `~/Music/DJ`.
+- **Nemesis** (systemd `musicgrabber.service`): `~/.local/share/musicgrabber`, inbox `~/Music/_inbox/musicgrabber` within `~/Music`.
 
 For a watch, compare the requested list with `watched_playlists` by ID. Check `refresh_state`, `refresh_stage`, `refresh_error` category and `refresh_completed_at`: `last_checked` advances even on failure. Count `watched_playlist_tracks` for that `playlist_id` with `removed_at IS NULL`; separate removals. Check fetch warnings for partial results: even a successful refresh can retain unseen members and include them in `last_track_count`. If a complete source snapshot is unavailable, report the denominator as unknown.
 

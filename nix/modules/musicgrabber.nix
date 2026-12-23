@@ -89,11 +89,8 @@
             # otherwise defaults to loopback, which prevents access from the tailnet.
             LISTEN_ADDR = "0.0.0.0";
 
-            # Let MusicGrabber inspect the complete DJ library for duplicate and
-            # health checks, while confining everything it acquires to its own inbox.
-            # A later organiser can move files elsewhere within DJ without crossing
-            # the library root used by MusicGrabber, MPD and Syncthing.
-            MUSIC_DIR = "${config.users.users.${primaryUser.name}.home}/Music/DJ";
+            # Include manual imports in Retag and duplicate checks alongside the DJ library.
+            MUSIC_DIR = "${config.users.users.${primaryUser.name}.home}/Music";
 
             # Keep every MusicGrabber acquisition under a distinct handoff directory.
             # Flat-mode filenames include the artist for singles, while album downloads
