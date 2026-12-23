@@ -1,7 +1,7 @@
-{ inputs, projectRoot, ... }:
+{ projectRoot, ... }:
 {
   perSystem =
-    { pkgs, ... }:
+    { pkgs, self', ... }:
     let
       siteBin = pkgs.rustPlatform.buildRustPackage {
         name = "site";
@@ -24,7 +24,7 @@
           runHook preInstall
           mkdir -p $out/share/site/static
           cp -R ${projectRoot + /rs/site/static}/. $out/share/site/static
-          cp ${inputs.zmk-urchin}/docs/keymap.html $out/share/site/static/zmk-keymap.html
+          cp ${self'.packages.zmk-keymap} $out/share/site/static/zmk-keymap.html
           makeWrapper ${siteBin}/bin/site $out/bin/site \
             --set STATIC_DIR $out/share/site/static \
             --prefix PATH : ${

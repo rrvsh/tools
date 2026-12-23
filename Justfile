@@ -132,6 +132,22 @@ _lint-qml-linux:
 lint-rs:
   cargo clippy --manifest-path rs/Cargo.toml --fix --allow-dirty --all
 
+zmk-build:
+  nix build .#zmk-firmware
+
+zmk-render:
+  python3 py/zmk_render_keymap.py
+
+zmk-watch:
+  python3 py/zmk_render_keymap.py --watch
+
+zmk-keysyms:
+  python3 py/zmk_update_keysyms_catalog.py --keys-h "$(nix build --no-link --print-out-paths .#zmk-urchin.westDeps)/zmk/app/include/dt-bindings/zmk/keys.h"
+
+[linux]
+zmk-flash keyboard half:
+  scripts/zmk-flash.sh {{quote(keyboard)}} {{quote(half)}}
+
 test: test-fish test-nix test-rb-exact test-rs test-ts test-patina
 
 test-patina flags="":
