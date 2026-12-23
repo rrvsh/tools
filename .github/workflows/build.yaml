@@ -83,3 +83,6 @@ jobs:
 
       - name: Check Patina terminal integration
         run: nix develop -c just test-patina
+
+      - name: Check Wetware
+        run: nix develop -c just test-wetware
