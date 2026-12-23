@@ -395,6 +395,7 @@
     {
       home-manager.sharedModules = [
         {
+          programs.quickshell.palette.rebootToWindows = "/run/current-system/sw/bin/reboot-to-windows";
           wayland.windowManager.hyprland.settings.bind = lib.mkAfter [
             {
               _args = [
@@ -478,9 +479,9 @@
             '';
             serviceConfig.Type = "oneshot";
           };
+          # Keep manual startup available without reserving 8 GiB on every boot.
           windows-vm-start = {
             description = "Start the zagreus Windows VM";
-            wantedBy = [ "multi-user.target" ];
             wants = [ "network-online.target" ];
             requires = [ "windows-vm-define.service" ];
             after = [

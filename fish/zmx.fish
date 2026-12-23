@@ -32,7 +32,7 @@ function __zmx_attach
     ZMX_MURDER_TOKEN="$token" \
     ZMX_TRACK_ENV="$__zmx_tracked_envs" \
     ZMX_SESSION_PREFIX= \
-    zmx attach "$session"
+    zmx attach "$session" $argv[2..]
   set -l attach_status $status
   set -l sessions (env ZMX_SESSION_PREFIX= zmx list --short 2>/dev/null)
 
@@ -479,9 +479,14 @@ function __zmx-picker-attach-selected
   set -l current_host $argv[2]
   set -l host $argv[3]
   set -l session $argv[4]
+  set -l startup
+  if test "$argv[5]" = pi
+    # ZMX only runs the command when creating a session. Keep Fish after Pi exits.
+    set startup fish -ilC pi
+  end
   set -g __zmx_selected_session "$host/$session"
   if test "$host" = "$current_host"
-    __zmx_attach "$session"
+    __zmx_attach "$session" $startup
     return $status
   end
 
@@ -514,7 +519,7 @@ function __zmx-picker-attach-selected
       ZMX_MURDER_TOKEN='$token' \\
       ZMX_TRACK_ENV='$__zmx_tracked_envs' \\
       ZMX_SESSION_PREFIX= \\
-      zmx attach \"\$session\"
+      zmx attach \"\$session\" $startup
     set attach_status \$status
     set sessions (env ZMX_SESSION_PREFIX= zmx list --short 2>/dev/null)
 
@@ -567,7 +572,7 @@ function __zmx-select-tui
     return 130
   end
 
-  __zmx-picker-attach-selected "$anchor" "$current_host" "$selected[1]" "$selected[2]"
+  __zmx-picker-attach-selected "$anchor" "$current_host" "$selected[1]" "$selected[2]" $selected[3]
 end
 
 function zmx-select
@@ -576,11 +581,20 @@ function zmx-select
     return $status
   end
 
-  if command -sq zmx-picker; and test "$ZMX_PICKER" != fzf
-    __zmx-select-tui $argv
-    return $status
+  # Manual entry and startup should both reopen on detach, not on quit or failure.
+  set -l anchor "$argv[1]"
+  while true
+    if command -sq zmx-picker; and test "$ZMX_PICKER" != fzf
+      __zmx-select-tui "$anchor"
+    else
+      __zmx-select-fzf "$anchor"
+    end
+    or return $status
+    set anchor "$__zmx_selected_session"
   end
+end
 
+function __zmx-select-fzf
   set -l current_host (hostname -s)
   set -l hosts alpha kikir nemesis
   if not contains -- "$current_host" $hosts
@@ -821,17 +835,23 @@ end
   end
 end
 
+# Only offer shell moves at a prompt without background jobs.
+if set -q ZMX_SESSION; and command -sq zmx-thread
+  function __zmx_busy --on-event fish_preexec
+    env ZMX_SESSION_PREFIX= zmx set "$ZMX_SESSION" thread_shell=busy 2>/dev/null
+  end
+  function __zmx_track --on-event fish_prompt
+    if not jobs -q
+      zmx-thread track 2>/dev/null
+    end
+  end
+end
+
 function __zmx_auto_attach --on-event fish_prompt
   functions --erase __zmx_auto_attach
   if set -q ZMX_SESSION; or set -q ZMX_NO_AUTO_ATTACH
     return
   end
 
-  set -g __zmx_selected_session
-  while true
-    zmx-select "$__zmx_selected_session"
-    if test $status -eq 130
-      break
-    end
-  end
+  zmx-select
 end

@@ -1,0 +1,9 @@
+<resources>
+  <style name="App" parent="android:style/Theme.Material.NoActionBar">
+    <item name="android:windowBackground">#000000</item>
+    <item name="android:colorAccent">#e0b468</item>
+    <item name="android:statusBarColor">#000000</item>
+    <item name="android:navigationBarColor">#000000</item>
+    <item name="android:fontFamily">@font/cozette_vector</item>
+  </style>
+</resources>

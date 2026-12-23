@@ -1,0 +1,8 @@
+<resources>
+    <color name="terminal_black">#000000</color>
+    <color name="terminal_raised">#181818</color>
+    <color name="terminal_text">#D8D4CA</color>
+    <color name="terminal_muted">#BBBBBB</color>
+    <color name="terminal_gold">#B89254</color>
+    <color name="terminal_hover">#D2AD68</color>
+</resources>

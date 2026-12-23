@@ -1,5 +1,16 @@
 # common tools
 
+# Local macOS inventory. No installs, cleanup or activation.
+audit:
+  /Library/Developer/CommandLineTools/usr/bin/python3 scripts/audit-darwin.py
+
+# Sample macOS Secure Input. Exit 0 for stable state, 1 if changed or unavailable.
+secure-input:
+  /Library/Developer/CommandLineTools/usr/bin/python3 -B scripts/secure-input.py
+
+test-secure-input:
+  /Library/Developer/CommandLineTools/usr/bin/python3 -B scripts/secure-input.test.py
+
 watch-site:
   bacon run -- --manifest-path rs/Cargo.toml --package site
 
@@ -11,6 +22,11 @@ rb:
   just lint-nix
   just check-nix
   just _rb-{{os()}}
+
+# Switch only the approved local host, branch and full Git revision.
+[positional-arguments]
+rb-exact host branch revision:
+  bash scripts/rb-exact.sh "$1" "$2" "$3"
 
 deploy-rrv-sh:
   nix build --accept-flake-config .#nixosConfigurations.hermes.config.system.build.toplevel
@@ -49,6 +65,21 @@ _rb-linux:
 
 clear-systemd-boot-entry-overrides:
   sudo bash -lc 'for v in /sys/firmware/efi/efivars/LoaderEntryDefault-* /sys/firmware/efi/efivars/LoaderEntryPreferred-*; do [ -e "$v" ] || continue; chattr -i "$v" 2>/dev/null || true; rm -f "$v" || true; done'
+
+# Compare the local active system with an exact host output, without switching.
+[positional-arguments]
+verify-system host revision:
+  @bash scripts/verify-system.sh "$1" "$2"
+
+test-verify-system:
+  bash scripts/verify-system.test.sh
+
+# Inspect bounded local Linux journal windows without elevating privileges.
+previous-boot:
+  @python3 -B scripts/previous-boot.py
+
+test-previous-boot:
+  python3 -B scripts/previous-boot.test.py
 
 # checks
 
@@ -101,7 +132,10 @@ _lint-qml-linux:
 lint-rs:
   cargo clippy --manifest-path rs/Cargo.toml --fix --allow-dirty --all
 
-test: test-fish test-nix test-rs test-ts
+test: test-fish test-nix test-rb-exact test-rs test-ts
+
+test-rb-exact:
+  bash scripts/rb-exact.test.sh
 
 test-fish:
   fish fish/zmx.test.fish
@@ -114,6 +148,10 @@ test-rs:
 
 test-ts:
   node --experimental-strip-types --test pi/extensions/*.test.ts
+
+# Opt in: exercises the installed Pi CLI, which isn't a CI dependency.
+test-pi-reload:
+  node --experimental-strip-types --test pi/reload-smoke/reload.test.ts
 
 check: check-gha check-lua check-nix check-qml check-rs test
 
@@ -148,6 +186,9 @@ check-rs:
 
 # uncommon tools
 
+syncthing-conflicts:
+  @cargo run --quiet --locked --offline --manifest-path rs/Cargo.toml -p syncthing-conflicts
+
 generate-age-keys:
   just _generate-age-keys-{{os()}}
 
@@ -164,6 +205,11 @@ _generate-age-keys-macos:
     > "$HOME/Library/Application Support/sops/age/keys.txt"
   printf "age pubkey: %s\n" \
       $(age-keygen -y "$HOME/Library/Application Support/sops/age/keys.txt")
+
+# Run on Kikir. The legacy SSH alias works until the Mac switches.
+[positional-arguments]
+enroll-clio alias="clio":
+  node scripts/enroll-clio.mjs "$1"
 
 generate-ssh-pubkey:
   ssh-keygen -f $HOME/.ssh/id_ed25519 -y > $HOME/.ssh/id_ed25519.pub

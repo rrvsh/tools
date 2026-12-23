@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph},
 };
 
 use crate::{
@@ -31,14 +31,63 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_body(frame, app, layout[1]);
     draw_footer(frame, app, layout[2]);
     match app.mode {
-        Mode::New => draw_input_modal(frame, "New session", "example: api-review", &app.input),
+        Mode::New => draw_input_modal(
+            frame,
+            "New session",
+            "example: api-review",
+            &app.input,
+            Some(" ↵ Create   Ctrl-P Create + Pi "),
+        ),
         Mode::Rename => draw_input_modal(
             frame,
             "Rename session",
             "example: billing-review",
             &app.input,
+            None,
         ),
-        Mode::ConfirmKill => draw_kill_modal(frame, app),
+        Mode::Move => {
+            let session = app.selected_session().expect("move selection");
+            let area = centered(60, app.destinations.len() as u16 + 4, frame.area());
+            let title = format!(" Move {} on ", session.title);
+            let border = Block::bordered().title(title).border_style(ACCENT);
+            frame.render_widget(Clear, area);
+            frame.render_stateful_widget(
+                List::new(app.destinations.iter().map(String::as_str))
+                    .block(border)
+                    .highlight_symbol(" › ")
+                    .highlight_style(ACCENT),
+                area,
+                &mut ListState::default().with_selected(Some(app.destination)),
+            );
+        }
+        Mode::ConfirmMove => {
+            let s = app.selected_session().expect("move selection");
+            draw_alert_modal(
+                frame,
+                "Interrupt and move?",
+                &format!(
+                    "{} → {}\nPi: {} · attached: {}\nBackground: {} · subagents: {} · compacting: {}\n\nStop active work and request continuation?",
+                    s.title,
+                    app.destinations[app.destination],
+                    crate::model::state_label(s.state),
+                    s.clients,
+                    s.background,
+                    s.subagents,
+                    s.compacting
+                ),
+            );
+        }
+        Mode::ConfirmKill => {
+            let name = app
+                .selected_session()
+                .map_or("this session", |session| &session.title);
+            draw_alert_modal(frame, "Stop session", &format!("Stop {name}?"));
+        }
+        Mode::TargetLost => draw_alert_modal(
+            frame,
+            "Action canceled",
+            "Selection changed on refresh.\n\nPress Enter or Esc to dismiss.",
+        ),
         Mode::Normal | Mode::Filter => {}
     }
 }
@@ -101,17 +150,44 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(43), Constraint::Percentage(57)])
         .split(area);
-    let items = app.rows.iter().map(render_row).collect::<Vec<_>>();
-    let list = List::new(items)
-        .block(Block::default().title(" Sessions ").borders(Borders::RIGHT))
-        .highlight_style(
-            Style::default()
-                .bg(Color::Rgb(41, 46, 66))
-                .add_modifier(Modifier::BOLD),
+    let block = Block::default().title(" Sessions ").borders(Borders::RIGHT);
+    let area = block.inner(columns[0]);
+    frame.render_widget(block, columns[0]);
+    let split = app.rows.partition_point(|row| {
+        if matches!(row, Row::Session(_)) {
+            return true;
+        }
+        matches!(
+            row,
+            Row::Host {
+                state: HostState::Reachable,
+                ..
+            }
         )
-        .highlight_symbol("▌");
-    let mut state = ListState::default().with_selected(Some(app.selected));
-    frame.render_stateful_widget(list, columns[0], &mut state);
+    });
+    let (online, unavailable) = app.rows.split_at(split);
+    // Fall back to one scrolling list if both panes and the divider cannot fit.
+    if unavailable.is_empty() || area.height < 3 {
+        draw_list(frame, area, &app.rows, Some(app.selected));
+    } else {
+        let height = u16::try_from(unavailable.len())
+            .unwrap_or(u16::MAX)
+            .min(area.height - 2);
+        let [top, bottom] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(height + 1)]).areas(area);
+        draw_list(
+            frame,
+            top,
+            online,
+            (app.selected < split).then_some(app.selected),
+        );
+        let divider = Block::default()
+            .borders(Borders::TOP)
+            .border_style(Style::default().fg(MUTED));
+        let inner = divider.inner(bottom);
+        frame.render_widget(divider, bottom);
+        draw_list(frame, inner, unavailable, app.selected.checked_sub(split));
+    }
     let preview = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(0)])
@@ -131,6 +207,19 @@ fn draw_body(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
+fn draw_list(frame: &mut Frame, area: Rect, rows: &[Row], selected: Option<usize>) {
+    let list = List::new(rows.iter().map(render_row))
+        .highlight_spacing(HighlightSpacing::Always)
+        .highlight_style(
+            Style::default()
+                .bg(Color::Rgb(41, 46, 66))
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▌");
+    let mut state = ListState::default().with_selected(selected);
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
 fn visible_tail(content: &str, lines: usize) -> String {
     let mut tail = content.lines().rev().take(lines).collect::<Vec<_>>();
     tail.reverse();
@@ -146,6 +235,7 @@ fn render_row(row: &Row) -> ListItem<'static> {
             count,
         } => {
             let status = match state {
+                HostState::Connecting => "connecting".to_owned(),
                 HostState::Reachable if *local => "local".to_owned(),
                 HostState::Reachable => "online".to_owned(),
                 HostState::Unreachable(error) => format!("offline · {error}"),
@@ -159,8 +249,10 @@ fn render_row(row: &Row) -> ListItem<'static> {
             ]))
         }
         Row::Session(session) => {
-            let (marker, color) = session_marker(session.state, session.active_subagents);
-            let clients = if session.clients > 0 {
+            let (marker, color) = session_marker(session.state, session.active_jobs);
+            let clients = if session.state == AgentState::Pending {
+                format!("  {}", crate::model::state_label(session.state))
+            } else if session.clients > 0 {
                 format!("  {} attached", session.clients)
             } else {
                 String::new()
@@ -178,23 +270,29 @@ fn render_row(row: &Row) -> ListItem<'static> {
     }
 }
 
-fn session_marker(state: AgentState, active_subagents: usize) -> (&'static str, Color) {
-    if active_subagents > 0 {
-        return ("◆", ACCENT);
-    }
-    match state {
-        AgentState::Waiting => ("!", WAITING),
-        AgentState::Working => ("●", WORKING),
-        AgentState::Idle => ("·", MUTED),
-    }
+fn session_marker(state: AgentState, active_jobs: usize) -> (&'static str, Color) {
+    let color = match state {
+        _ if active_jobs > 0 => ACCENT,
+        AgentState::Waiting => WAITING,
+        AgentState::Working => WORKING,
+        AgentState::Idle => MUTED,
+        AgentState::Pending => DANGER,
+    };
+    (state.marker(active_jobs), color)
 }
 
 fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let help = match app.mode {
         Mode::Filter => "type to filter  ↵ keep  esc clear/back",
-        Mode::Normal => "↵ open  n new  r rename  x close  / filter  R refresh  esc return  q quit",
-        Mode::New | Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",
-        Mode::ConfirmKill => "y close session  n/esc cancel",
+        Mode::Normal => {
+            "↵ open  n new  m move  r rename  x delete  / filter  R refresh  esc back  q quit"
+        }
+        Mode::New => "↵ create  ctrl-p create + Pi  ctrl-u clear  esc cancel",
+        Mode::Rename => "↵ confirm  ctrl-u clear  esc cancel",
+        Mode::Move => "↑↓ host  ↵ transfer thread and Pi history  esc cancel",
+        Mode::ConfirmMove => "Enter/y interrupt and move  n/esc cancel",
+        Mode::ConfirmKill => "y delete thread  n/esc cancel",
+        Mode::TargetLost => "↵/esc dismiss",
     };
     let line = if app.status.is_empty() {
         Line::styled(help, Style::default().fg(MUTED))
@@ -207,9 +305,22 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
 }
 
-fn draw_input_modal(frame: &mut Frame, title: &str, placeholder: &str, input: &str) {
+fn draw_input_modal(
+    frame: &mut Frame,
+    title: &str,
+    placeholder: &str,
+    input: &str,
+    actions: Option<&str>,
+) {
     let area = centered(64, 7, frame.area());
     frame.render_widget(Clear, area);
+    let mut block = Block::default()
+        .title(format!(" {title} "))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(ACCENT));
+    if let Some(actions) = actions {
+        block = block.title_bottom(actions);
+    }
     let value = if input.is_empty() { placeholder } else { input };
     frame.render_widget(
         Paragraph::new(value)
@@ -218,30 +329,18 @@ fn draw_input_modal(frame: &mut Frame, title: &str, placeholder: &str, input: &s
             } else {
                 Color::White
             }))
-            .block(
-                Block::default()
-                    .title(format!(" {title} "))
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(ACCENT)),
-            ),
+            .block(block),
         area,
     );
 }
 
-fn draw_kill_modal(frame: &mut Frame, app: &App) {
+fn draw_alert_modal(frame: &mut Frame, title: &str, message: &str) {
     let area = centered(60, 7, frame.area());
     frame.render_widget(Clear, area);
-    let name = app
-        .selected_session()
-        .map_or("this session", |session| &session.title);
     frame.render_widget(
-        Paragraph::new(format!(
-            "Close {name}?\n\nThis terminates the session and its processes."
-        ))
-        .alignment(Alignment::Center)
-        .block(
+        Paragraph::new(message).alignment(Alignment::Center).block(
             Block::default()
-                .title(" Confirm close ")
+                .title(format!(" {title} "))
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(DANGER)),
         ),
@@ -273,7 +372,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn active_subagents_take_marker_priority() {
+    fn only_reachable_hosts_move_up_from_the_bottom_pane() {
+        use crate::backend::HostSnapshot;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let host = |name: &str, state| HostSnapshot {
+            name: name.to_owned(),
+            local: false,
+            state,
+            sessions: Vec::new(),
+        };
+        let snapshots = vec![
+            host("alpha", HostState::Connecting),
+            host("kikir", HostState::Reachable),
+            host("beta", HostState::Connecting),
+        ];
+        let mut app = App::new(snapshots, "kikir".into(), None);
+        assert_eq!(app.selected_host(), "kikir");
+        app.move_selection(1);
+        assert_eq!(app.selected_host(), "alpha");
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 1)].symbol(), "K");
+        assert_eq!(buffer[(0, 7)].symbol(), "─");
+        assert_eq!(buffer[(0, 7)].fg, MUTED);
+        assert_eq!(buffer[(0, 8)].symbol(), "▌");
+        assert_eq!(buffer[(1, 8)].symbol(), "A");
+        assert_eq!(buffer[(1, 9)].symbol(), "B");
+
+        app.update_host(
+            host("alpha", HostState::Unreachable("timeout".into())),
+            false,
+        );
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 8)].symbol(), "▌");
+        assert_eq!(app.selected_host(), "alpha");
+
+        app.update_host(host("beta", HostState::Reachable), false);
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 2)].symbol(), "B");
+        assert_eq!(buffer[(0, 9)].symbol(), "▌");
+        assert_eq!(app.selected_host(), "alpha");
+
+        app.begin_filter();
+        app.insert('k');
+        terminal
+            .draw(|frame| draw_body(frame, &app, frame.area()))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(0, 8)].symbol(), " ");
+    }
+
+    #[test]
+    fn active_jobs_take_marker_priority() {
         assert_eq!(session_marker(AgentState::Waiting, 1), ("◆", ACCENT));
         assert_eq!(session_marker(AgentState::Working, 2), ("◆", ACCENT));
         assert_eq!(session_marker(AgentState::Waiting, 0), ("!", WAITING));

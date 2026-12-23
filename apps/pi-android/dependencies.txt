@@ -1,0 +1,4 @@
+53c290611508eb84138da9cbdb7b35b860579dcdba15e5179b33f588dd806890 org/connectbot/sshlib/2.2.53/sshlib-2.2.53
+c29467620dc94f7fe1344a941c22c5a023ee3a396d4de1d43ccb702cbfe82b7b org/connectbot/jbcrypt/1.0.2/jbcrypt-1.0.2
+cf7d550b3de869afba9f670f73cc6521f36d0fef3900b2c9e78316cfc6d5b7f7 org/connectbot/simplesocks/1.0.1/simplesocks-1.0.1
+86ff5d879d4ac5e827ae3974c90fce1a25e7c2698538af833ed824efbfe4c06e com/google/crypto/tink/tink-android/1.24.0/tink-android-1.24.0

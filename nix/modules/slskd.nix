@@ -12,7 +12,7 @@ in
         ...
       }:
       let
-        version = "0.26.0";
+        version = "0.26.2";
         stateDir = "${config.users.users.${primaryUser.name}.home}/Library/Application Support/slskd";
         directories = {
           downloads = "${stateDir}/downloads";
@@ -23,7 +23,7 @@ in
           inherit version;
           src = pkgs.fetchzip {
             url = "https://github.com/slskd/slskd/releases/download/${version}/slskd-${version}-osx-arm64.zip";
-            hash = "sha256-vdoJy2ZpElYJA43mNZfExNK4Mpnw8ApVxVDzPq1s97I=";
+            hash = "sha256-IJV9kjKwDp/ErrZiSQYJ0w0zwByQxShCBsnWKiAlSwo=";
             stripRoot = false;
           };
           installPhase = ''

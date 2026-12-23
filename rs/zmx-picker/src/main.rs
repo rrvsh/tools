@@ -1,4 +1,4 @@
-mod backend;
+use zmx_picker::backend;
 mod model;
 mod ui;
 
@@ -7,7 +7,6 @@ use std::{
     io::{self, stdout},
     path::PathBuf,
     sync::mpsc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -22,37 +21,37 @@ use model::{App, Mode, Outcome, PreviewMessage};
 use ratatui::{Terminal, backend::CrosstermBackend};
 
 fn main() -> Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "doctor")
+    {
+        std::process::exit(zmx_picker::doctor::run());
+    }
     let backend = Backend::discover()?;
     let options = Options::parse(&backend);
     let mut anchor = options.anchor.clone();
     let mut status = String::new();
     loop {
-        let snapshots = backend.load();
+        let snapshots = backend.placeholders();
         let mut app = App::new(snapshots, backend.local_host().to_owned(), anchor.clone());
         app.status = std::mem::take(&mut status);
         let outcome = run_tui(&mut app, backend.clone())?;
         match outcome {
-            Outcome::Attach(key) => {
+            Outcome::Open(plan) => {
+                let key = &plan.key;
+                if plan.launch_pi
+                    && let Err(error) = backend.preflight_pi(&plan)
+                {
+                    status = error.to_string();
+                    continue;
+                }
                 if let Some(path) = &options.result_file {
-                    write_result(path, &key)?;
+                    fs::write(path, plan.chooser_result())
+                        .with_context(|| format!("could not write {}", path.display()))?;
                     return Ok(());
                 }
                 anchor = Some(key.clone());
-                if let Err(error) = backend.attach(&key) {
-                    status = error.to_string();
-                }
-            }
-            Outcome::Create { host, name } => {
-                let key = SessionKey {
-                    host: host.clone(),
-                    name: name.clone(),
-                };
-                if let Some(path) = &options.result_file {
-                    write_result(path, &key)?;
-                    return Ok(());
-                }
-                anchor = Some(key);
-                if let Err(error) = backend.create(&host, &name) {
+                if let Err(error) = backend.attach(&plan) {
                     status = error.to_string();
                 }
             }
@@ -70,6 +69,27 @@ fn main() -> Result<()> {
                     anchor = None;
                 }
             }
+            Outcome::Manage(action, target) => {
+                let mut guard = TerminalGuard::enter()?;
+                app.mode = Mode::Normal;
+                let session = app
+                    .selected_session()
+                    .context("missing thread selection")?
+                    .clone();
+                app.status = format!("{action}: {} …", session.key.name);
+                guard.terminal.draw(|frame| ui::draw(frame, &app))?;
+                if let Err(error) = backend.manage(&session, action, target.as_deref()) {
+                    status = error.to_string();
+                } else if let Some(value) = target {
+                    let mut key = session.key;
+                    if action != "title" {
+                        key.host = value;
+                    }
+                    anchor = Some(key);
+                } else if anchor.as_ref() == Some(&session.key) {
+                    anchor = None;
+                }
+            }
             Outcome::Refresh => {}
             Outcome::Quit => return Ok(()),
         }
@@ -79,30 +99,31 @@ fn main() -> Result<()> {
 fn run_tui(app: &mut App, backend: Backend) -> Result<Outcome> {
     let mut guard = TerminalGuard::enter()?;
     let (preview_tx, preview_rx) = mpsc::channel::<PreviewMessage>();
-    let (snapshot_tx, snapshot_rx) = mpsc::channel();
-    let mut next_refresh = Instant::now() + Duration::from_secs(2);
-    let mut refreshing = false;
+    let mut snapshots = backend.load();
+    let mut next_refresh = None;
+    let mut follow_anchor = true;
     app.request_preview(backend.clone(), preview_tx.clone(), 200);
     loop {
         while let Ok(message) = preview_rx.try_recv() {
             app.accept_preview(message);
         }
-        if let Ok(snapshots) = snapshot_rx.try_recv() {
-            let before = app.selected_row_key();
-            app.replace_snapshots(snapshots);
-            if before != app.selected_row_key() {
-                app.request_preview(backend.clone(), preview_tx.clone(), 200);
-            }
-            refreshing = false;
-            next_refresh = Instant::now() + Duration::from_secs(2);
+        if next_refresh.is_some_and(|deadline| Instant::now() >= deadline) {
+            snapshots = backend.load();
+            next_refresh = None;
         }
-        if !refreshing && Instant::now() >= next_refresh {
-            refreshing = true;
-            let backend = backend.clone();
-            let sender = snapshot_tx.clone();
-            thread::spawn(move || {
-                let _ = sender.send(backend.load());
-            });
+        let before = app.selected_row_key();
+        while next_refresh.is_none() {
+            match snapshots.try_recv() {
+                Ok(snapshot) => app.update_host(snapshot, follow_anchor),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    next_refresh = Some(Instant::now() + Duration::from_secs(2));
+                    follow_anchor = false;
+                }
+            }
+        }
+        if before != app.selected_row_key() {
+            app.request_preview(backend.clone(), preview_tx.clone(), 200);
         }
         guard.terminal.draw(|frame| ui::draw(frame, app))?;
         if !event::poll(Duration::from_millis(50))? {
@@ -114,6 +135,9 @@ fn run_tui(app: &mut App, backend: Backend) -> Result<Outcome> {
         let before = app.selected_row_key();
         if let Some(outcome) = handle_key(app, key) {
             return Ok(outcome);
+        }
+        if before != app.selected_row_key() || app.mode != Mode::Normal {
+            follow_anchor = false;
         }
         if before != app.selected_row_key() {
             app.request_preview(backend.clone(), preview_tx.clone(), 200);
@@ -133,6 +157,7 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             KeyCode::Char('n') => app.begin_new(),
             KeyCode::Char('r') => app.begin_rename(),
             KeyCode::Char('x') => app.begin_kill(),
+            KeyCode::Char('m') => app.begin_move(),
             KeyCode::Char('/') => app.begin_filter(),
             KeyCode::Char('R') => return Some(Outcome::Refresh),
             KeyCode::Esc => return Some(app.escape()),
@@ -157,7 +182,16 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             }
             _ => {}
         },
+        Mode::TargetLost => match key.code {
+            KeyCode::Enter | KeyCode::Esc => app.cancel_mode(),
+            _ => {}
+        },
         Mode::New | Mode::Rename => match key.code {
+            KeyCode::Char('p')
+                if app.mode == Mode::New && key.modifiers == KeyModifiers::CONTROL =>
+            {
+                return app.submit_new(true);
+            }
             KeyCode::Enter => return app.submit(),
             KeyCode::Esc => app.cancel_mode(),
             KeyCode::Backspace => app.backspace(),
@@ -173,9 +207,16 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             }
             _ => {}
         },
-        Mode::ConfirmKill => match key.code {
-            KeyCode::Char('y') | KeyCode::Enter => return app.confirm_kill(),
-            KeyCode::Char('n') | KeyCode::Esc => app.cancel_mode(),
+        Mode::Move => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => app.move_selection(1),
+            KeyCode::Up | KeyCode::Char('k') => app.move_selection(-1),
+            KeyCode::Enter => return app.submit(),
+            KeyCode::Esc => app.cancel_mode(),
+            _ => {}
+        },
+        Mode::ConfirmMove | Mode::ConfirmKill => match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => return app.submit(),
+            KeyCode::Esc | KeyCode::Char('n') => app.cancel_mode(),
             _ => {}
         },
     }
@@ -222,11 +263,6 @@ impl Options {
     }
 }
 
-fn write_result(path: &PathBuf, key: &SessionKey) -> Result<()> {
-    fs::write(path, format!("{}\n{}\n", key.host, key.name))
-        .with_context(|| format!("could not write {}", path.display()))
-}
-
 fn parse_key(value: &str, default_host: &str) -> Option<SessionKey> {
     if value.is_empty() {
         return None;
@@ -266,6 +302,19 @@ impl Drop for TerminalGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_p_only_launches_pi_for_a_valid_new_session() {
+        let mut app = App::new(vec![], "local".into(), None);
+        let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        app.begin_new();
+        assert!(handle_key(&mut app, ctrl_p).is_none());
+        app.input = " demo ".into();
+        assert!(matches!(handle_key(&mut app, ctrl_p),
+            Some(Outcome::Open(backend::SessionPlan { key, launch_pi: true })) if key.host == "local" && key.name == "demo"));
+        app.mode = Mode::Rename;
+        assert!(handle_key(&mut app, ctrl_p).is_none());
+    }
 
     #[test]
     fn parses_qualified_and_local_anchors() {

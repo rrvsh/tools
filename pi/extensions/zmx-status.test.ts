@@ -41,8 +41,8 @@ const register = (extension: ReturnType<typeof createZmxStatusExtension>) => {
   return { handlers, events };
 };
 
-const invoke = async (handlers: Map<string, Handler>, event: string) => {
-  await handlers.get(event)?.({} as never, {} as never);
+const invoke = async (handlers: Map<string, Handler>, event: string, data = {}) => {
+  await handlers.get(event)?.(data as never, {} as never);
   await flush();
 };
 
@@ -53,7 +53,7 @@ test("publishes and clears canonical ZMX labels", async () => {
     return {};
   };
 
-  await publishZmxStatus("work-api", "working", 1234, 5678, 2, runner);
+  await publishZmxStatus("work-api", "working", 1234, 5678, 2, 3, true, runner);
   await clearZmxStatus("work-api", runner);
 
   assert.deepEqual(invocations, [
@@ -65,11 +65,14 @@ test("publishes and clears canonical ZMX labels", async () => {
         "pi_pid=1234",
         "pi_heartbeat=5678",
         "pi_subagents=2",
+        "pi_bg_tasks=3",
+        "pi_compacting=1",
+        "pi_prompt=0",
       ],
       prefix: "",
     },
     {
-      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents="],
+      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting=", "pi_prompt="],
       prefix: "",
     },
   ]);
@@ -140,7 +143,7 @@ test("tracks working, prompts, settlement, heartbeats, and shutdown", async () =
     assert.equal(updates.at(-1)?.state, "working");
 
     await invoke(handlers, "ui_prompt_start");
-    assert.equal(updates.at(-1)?.state, "waiting");
+    assert.equal(updates.at(-1)?.state, "working");
 
     await invoke(handlers, "ui_prompt_end");
     assert.equal(updates.at(-1)?.state, "working");
@@ -165,6 +168,99 @@ test("tracks working, prompts, settlement, heartbeats, and shutdown", async () =
     assert.equal(intervalCleared, true);
     assert.deepEqual(cleared, ["work-api"]);
   } finally {
+    if (originalSession === undefined) delete process.env.ZMX_SESSION;
+    else process.env.ZMX_SESSION = originalSession;
+  }
+});
+
+test("refreshes registry snapshots across settlement, silent stops and missed notifications", async () => {
+  const originalSession = process.env.ZMX_SESSION;
+  process.env.ZMX_SESSION = "work-api";
+  let running = 0;
+  let heartbeat: (() => void) | undefined;
+  const updates: [ZmxPiState, number, number][] = [];
+  const { handlers, events } = register(
+    createZmxStatusExtension({
+      isSubagentChild: false,
+      readActiveSubagents: async () => 1,
+      publish: async (_, state, _pid, _heartbeat, agents, tasks) => {
+        updates.push([state, agents, tasks]);
+      },
+      clear: async () => {},
+      setInterval: (callback) => {
+        heartbeat = callback;
+        return { unref() {} } as ReturnType<typeof setInterval>;
+      },
+      clearInterval: () => {},
+    }),
+  );
+  events.on("bg-tasks:status-request", () => events.emit("bg-tasks:status", { running }));
+  try {
+    await invoke(handlers, "session_start");
+    await invoke(handlers, "agent_start");
+    running = 3;
+    await invoke(handlers, "tool_execution_end", { toolName: "bash" });
+    assert.deepEqual(updates.at(-1), ["working", 1, 3]);
+    await invoke(handlers, "agent_settled");
+    assert.deepEqual(updates.at(-1), ["waiting", 1, 3]);
+    running = 2;
+    await invoke(handlers, "message_end", {
+      message: { role: "custom", customType: "bg-task-notification" },
+    });
+    assert.deepEqual(updates.at(-1), ["waiting", 1, 2]);
+    running = 1;
+    await invoke(handlers, "tool_execution_end", { toolName: "bg_stop" });
+    events.emit("bg-tasks:status", { running: -1 });
+    await flush();
+    assert.deepEqual(updates.at(-1), ["waiting", 1, 1]);
+    running = 0;
+    heartbeat?.();
+    await flush();
+    assert.deepEqual(updates.at(-1), ["waiting", 1, 0]);
+    await invoke(handlers, "session_shutdown");
+    running = 2;
+    await invoke(handlers, "session_start");
+    assert.deepEqual(updates.at(-1), ["waiting", 1, 2]);
+  } finally {
+    await invoke(handlers, "session_shutdown");
+    if (originalSession === undefined) delete process.env.ZMX_SESSION;
+    else process.env.ZMX_SESSION = originalSession;
+  }
+});
+
+test("compaction preserves the underlying state and clears on every terminal event", async () => {
+  const originalSession = process.env.ZMX_SESSION;
+  process.env.ZMX_SESSION = "work-api";
+  const updates: [ZmxPiState, boolean][] = [];
+  const { handlers } = register(
+    createZmxStatusExtension({
+      isSubagentChild: false,
+      readActiveSubagents: async () => 0,
+      publish: async (_, state, _pid, _heartbeat, _agents, _tasks, compacting) => {
+        updates.push([state, compacting]);
+      },
+      clear: async () => {},
+    }),
+  );
+  try {
+    await invoke(handlers, "session_start");
+    await invoke(handlers, "session_before_compact", { reason: "manual" });
+    assert.deepEqual(updates.at(-1), ["waiting", true]);
+    await invoke(handlers, "session_compact");
+    assert.deepEqual(updates.at(-1), ["waiting", false]);
+    await invoke(handlers, "agent_start");
+    for (const aborted of [true, false]) {
+      await invoke(handlers, "session_before_compact", { reason: "overflow" });
+      assert.deepEqual(updates.at(-1), ["working", true]);
+      await invoke(handlers, "session_compact_failed", { aborted });
+      assert.deepEqual(updates.at(-1), ["working", false]);
+    }
+    await invoke(handlers, "session_before_compact", { reason: "threshold" });
+    await invoke(handlers, "session_shutdown");
+    await invoke(handlers, "session_start");
+    assert.deepEqual(updates.at(-1), ["waiting", false]);
+  } finally {
+    await invoke(handlers, "session_shutdown");
     if (originalSession === undefined) delete process.env.ZMX_SESSION;
     else process.env.ZMX_SESSION = originalSession;
   }

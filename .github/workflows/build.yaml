@@ -14,7 +14,7 @@ permissions:
 jobs:
   linux:
     name: Linux ${{ matrix.target }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -23,25 +23,31 @@ jobs:
           - .#packages.x86_64-linux.site-deploy
           - .#nixosConfigurations.hermes.config.system.build.toplevel
           - .#nixosConfigurations.nemesis.config.system.build.toplevel
+        include:
+          - target: .#nixosConfigurations.clio.config.system.build.toplevel
+            runner: ubuntu-24.04-arm
+            # Use the guest's agent package cache instead of the x86 CUDA cache.
+            cache: https://cache.numtide.com
+            key: niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
     steps:
       - name: Checkout repository
         timeout-minutes: 5
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install Nix
         timeout-minutes: 5
-        uses: cachix/install-nix-action@4e002c8ec80594ecd40e759629461e26c8abed15 # v31.9.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: |
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
-            extra-substituters = https://cache.nixos-cuda.org
-            extra-trusted-public-keys = cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=
+            extra-substituters = ${{ matrix.cache || 'https://cache.nixos-cuda.org' }}
+            extra-trusted-public-keys = ${{ matrix.key || 'cache.nixos-cuda.org:74DUi4Ye579gUqzH4ziL9IyiJBlDpMRn9MBN8oNan9M=' }}
 
       - name: Use Cachix
         continue-on-error: true
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: rrvsh
           extraPullNames: nix-community,hyprland,yazi
@@ -50,3 +56,19 @@ jobs:
       - name: Build output
         timeout-minutes: 120
         run: nix build --print-build-logs "${{ matrix.target }}"
+
+  pi-extensions:
+    name: Test Pi extensions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - name: Run Pi extension tests
+        run: nix develop .#ci-ts -c just test-ts

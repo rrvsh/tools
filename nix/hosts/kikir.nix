@@ -8,7 +8,7 @@ let
   cfg = config.flake;
 in
 {
-  config.flake.hosts.darwin.kikir = {
+  config.flake.machines.hosts.darwin.kikir = {
     hostPlatform = "aarch64-darwin";
     primaryUser = primaryUsers.rafiq;
     profiles = [
@@ -18,13 +18,30 @@ in
     modules = [
       cfg.modules.darwin.user-primary
       cfg.modules.darwin.aerospace
+      cfg.modules.darwin.virtualization-host
       (
         { pkgs, ... }:
         {
           users.users.rafiq.uid = lib.mkForce 502;
+          # UTM forwards the guest's SSH port on the Mac's loopback interface only.
+          programs.ssh.extraConfig = ''
+            Host clio
+              HostName 127.0.0.1
+              Port 2223
+              HostKeyAlias clio
+            Host *
+          '';
           home-manager.sharedModules = [
             {
+              # Release shared shortcuts while UTM has focus; restore them on return to macOS.
+              programs.aerospace.settings = {
+                on-focus-changed = [
+                  "test %{app-bundle-id} = com.utmapp.UTM && mode guest || mode main"
+                ];
+                mode.guest.binding.alt-ctrl-esc = "mode main";
+              };
               home = {
+                sessionVariables.ZMX_PICKER_HOSTS = "alpha,clio,nemesis";
                 file.".testcontainers.properties".text =
                   "docker.host=unix:///Users/rafiq/.colima/default/docker.sock\n";
                 sessionVariables.TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock";

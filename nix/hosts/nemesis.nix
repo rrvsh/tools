@@ -3,7 +3,7 @@ let
   cfg = config.flake;
 in
 {
-  config.flake.hosts.nixos.nemesis = {
+  config.flake.machines.hosts.nixos.nemesis = {
     hostPlatform = "x86_64-linux";
     primaryUser = primaryUsers.rafiq;
     profiles = [
@@ -54,6 +54,7 @@ in
     machineModules = [
       cfg.modules.nixos.voxtype
       cfg.modules.nixos.nvidia-graphics
+      cfg.modules.nixos.nemesis-display
       cfg.modules.nixos.nemesis-firmware-boot
       cfg.modules.nixos.windows-vm
       cfg.modules.nixos.xremap
@@ -71,16 +72,40 @@ in
         config,
         lib,
         modulesPath,
+        pkgs,
         ...
       }:
       {
         imports = [ (modulesPath + "/installer/scan/not-detected.nix") ];
         home-manager.sharedModules = [
           {
+            # The drain service's jq isn't on the PATH inherited by Pi's shell tools.
+            programs.pi-coding-agent.extraPackages = [ pkgs.jq ];
             programs.browse.remoteHosts = [ "kikir" ];
+            # ActivityWatch starts at user login, before Hyprland imports WAYLAND_DISPLAY.
+            systemd.user.services.activitywatch-watcher-aw-watcher-window-wayland = {
+              Install.WantedBy = lib.mkForce [ "hyprland-session.target" ];
+              Unit.PartOf = [ "hyprland-session.target" ];
+            };
           }
         ];
         hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
+        # Keep parallel Nix builds from exhausting memory while the 8 GiB Windows VM is running.
+        nix.settings = {
+          cores = lib.mkForce 8;
+          max-jobs = lib.mkForce 8;
+        };
+        systemd.services.nix-daemon.serviceConfig = {
+          # Reclaim build memory before the kernel starts killing the graphical session.
+          MemoryHigh = "14G";
+          MemoryMax = "18G";
+          OOMPolicy = "continue";
+        };
+        zramSwap = {
+          enable = true;
+          memoryPercent = 50;
+          priority = 100;
+        };
         boot = {
           initrd.availableKernelModules = [
             "nvme"

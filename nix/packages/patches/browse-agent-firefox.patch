@@ -1,0 +1,205 @@
+--- a/rust/crates/browse-relay/src/lib.rs
++++ b/rust/crates/browse-relay/src/lib.rs
+@@ -27,6 +27,7 @@
+ mod handshake;
+ mod host;
+ mod link;
++mod managed_firefox;
+ mod observe;
+ mod presentation;
+ mod relay;
+--- a/rust/crates/browse-relay/src/relay.rs
++++ b/rust/crates/browse-relay/src/relay.rs
+@@ -755,6 +755,7 @@
+ }
+ 
+ pub struct Relay {
++    pub(crate) managed_firefox: Option<crate::managed_firefox::ManagedFirefox>,
+     me: Weak<Relay>,
+     pub paths: Paths,
+     pub configured_port: u16,
+@@ -849,6 +850,7 @@
+         let file_roots = file_roots();
+         Ok(Arc::new_cyclic(|me| Relay {
+             me: me.clone(),
++            managed_firefox: std::env::var_os("OPENCODE_BROWSER_AGENT_FIREFOX").map(|_| Default::default()),
+             paths: config.paths,
+             configured_port: config.configured_port,
+             port: config.port,
+--- a/rust/crates/browse-relay/src/drivers.rs
++++ b/rust/crates/browse-relay/src/drivers.rs
+@@ -376,6 +376,7 @@
+     /// and OPENCODE_BROWSER_BIDI_URL, unless connected already. At most every 2 s. It never scans profiles nobody
+     /// recorded (another tool's session isn't browse's to take), and never launches or quits a browser.
+     pub async fn auto_attach_firefox(self: &Arc<Self>) {
++        if self.managed_firefox.is_some() { return; }
+         {
+             let mut last = self.auto_attached.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+             if self.is_stopping() || last.is_some_and(|at| at.elapsed() < AUTO_ATTACH_EVERY) {
+@@ -434,6 +435,10 @@
+     /// Relay shutdown: every driver's agent tabs close and its session ends, all at once and briefly, so the shutdown's
+     /// final registry write still happens well before the watchdog would end the process.
+     pub(crate) async fn shutdown_drivers(self: &Arc<Self>) {
++        if let Some(firefox) = &self.managed_firefox {
++            firefox.shutdown(self).await;
++            return;
++        }
+         let drivers: Vec<Arc<DriverEntry>> = self.st().drivers.clone();
+         let each = drivers.iter().map(|entry| async move {
+             entry.disconnect();
+--- a/rust/crates/browse-relay/src/presentation.rs
++++ b/rust/crates/browse-relay/src/presentation.rs
+@@ -472,6 +472,9 @@
+     /// out, the tab goes away, or the call is stopped. Extension tabs show the card via `pageStatus.set`; directly
+     /// driven tabs draw a closed-shadow-root card in the page's isolated world.
+     pub async fn run_handoff(self: &Arc<Self>, tab: i64, message: &str, timeout: Duration) -> anyhow::Result<HandoffResult> {
++        if self.managed_firefox.is_some() {
++            bail!("Headless Firefox: only on explicit user request run `browse human {tab}` on this host; quit the dedicated instance to resume.");
++        }
+         enum HandoffUi {
+             Extension(Value),
+             Direct(Arc<dyn browse_core::TabDriver>),
+--- a/rust/crates/browse-relay/src/serve.rs
++++ b/rust/crates/browse-relay/src/serve.rs
+@@ -162,6 +162,7 @@
+ }
+ 
+ fn relay_host(paths: &Paths) -> IpAddr {
++    if std::env::var_os("OPENCODE_BROWSER_AGENT_FIREFOX").is_some() { return IpAddr::from([127, 0, 0, 1]); }
+     let configured = crate::paths::read_json::<Value>(&paths.relay_config()).and_then(|v| v["hostname"].as_str().map(str::to_string));
+     match configured.as_deref().map(str::trim) {
+         Some("0.0.0.0") => IpAddr::from([0, 0, 0, 0]),
+@@ -403,6 +404,10 @@
+         && let Err(error) = crate::origins::validate_host_header(header(request, "host"), &relay.host, relay.port) {
+             return untouched(json_response(StatusCode::FORBIDDEN, &json!({ "error": error })));
+         }
++    // This private relay must never route to a paired extension or a caller-supplied endpoint.
++    if relay.managed_firefox.is_some() && matches!(path.as_str(), "/extension" | "/drivers/connect" | "/drivers/disconnect") {
++        return untouched(json_response(StatusCode::FORBIDDEN, &json!({ "error": "Dedicated Firefox only" })));
++    }
+     if path == "/extension" {
+         return untouched(upgrade_extension(relay, peer, request));
+     }
+@@ -430,6 +435,7 @@
+             "managed": true,
+             "shutdownProtocol": 2,
+             "runtime": "rust",
++            "agentFirefox": relay.managed_firefox.is_some(),
+         });
+         body["extensionProtocol"] = compatibility["extensionProtocol"].clone();
+         body["pairing"] = compatibility["pairing"].clone();
+@@ -539,6 +545,17 @@
+             json_response(StatusCode::OK, &json!({ "reloaded": links.len() }))
+         }
+         // Direct protocol drivers: never MCP tools, only the token-holding CLI.
++        ("POST", "/drivers/human" | "/drivers/stop") if relay.managed_firefox.is_some() => {
++            let body = match parsed() { Ok(body) => body, Err(response) => return finish(*response) };
++            let human = if path == "/drivers/human" {
++                let Some(tab) = body["tab"].as_i64() else { return finish(json_response(StatusCode::BAD_REQUEST, &json!({"error": "Missing tab"}))) };
++                Some(tab)
++            } else { None };
++            match relay.managed_firefox.as_ref().unwrap().transition(&relay, human, body["origin"].as_str()).await {
++                Ok(()) => json_response(StatusCode::OK, &json!({"ok": true})),
++                Err(error) => json_response(StatusCode::CONFLICT, &json!({"error": format!("{error:#}")})),
++            }
++        }
+         ("POST", "/drivers/connect") => {
+             let body = match parsed() {
+                 Ok(body) => body,
+@@ -677,6 +694,12 @@
+ pub async fn call_tool_keyed(relay: &Arc<Relay>, request: ToolCallRequest, client_pid: Option<u32>, key: Option<String>) -> Result<ToolOutput, (StatusCode, String)> {
+     let tool = relay.tools.read().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().find(|t| t.spec().name == request.name).cloned();
+     let Some(tool) = tool else { return Err((StatusCode::NOT_FOUND, format!("Unknown tool: {}", request.name))) };
++    let _lease = if let Some(firefox) = &relay.managed_firefox {
++        match firefox.acquire(relay).await {
++            Ok(lease) => Some(lease),
++            Err(error) => return Ok(ToolOutput::error(format!("{error:#}"))),
++        }
++    } else { None };
+     relay.note_activity();
+     let context = ToolContext { browser: Arc::new(RelayBrowser(relay.clone())), file_roots: relay.file_roots.clone() };
+     let id = relay.next_call.fetch_add(1, Ordering::SeqCst);
+--- a/rust/crates/browse/src/relay.rs
++++ b/rust/crates/browse/src/relay.rs
+@@ -58,7 +58,16 @@
+     match answer_at(endpoint, Duration::from_secs(5)) {
+         Err(http::Error::Unreachable(_)) => Probe::Absent,
+         Err(error) => Probe::Foreign(format!("{endpoint} didn't answer /version: {error}")),
+-        Ok(Answer::Browse(version)) => Probe::Running(version),
++        Ok(Answer::Browse(version)) => {
++            // A port collision must not switch browser or replace another installation's relay.
++            if std::env::var_os("OPENCODE_BROWSER_AGENT_FIREFOX").is_some() {
++                let state = browse_relay::port::read_relay_state(&relay_api::paths(), relay_api::port());
++                if version["agentFirefox"] != true || !state.is_some_and(|s| version["instanceId"] == s.instance_id) {
++                    return Probe::Foreign("The dedicated Firefox relay port is occupied".into());
++                }
++            }
++            Probe::Running(version)
++        },
+         Ok(Answer::Starting) => Probe::Absent,
+         Ok(Answer::Other) => Probe::Foreign(format!(
+             "port {} is in use by another program, so the browse relay can't start there. Stop that program, or pick another port for browse with OPENCODE_BROWSER_PORT (set it where your agent starts, then restart the agent)",
+@@ -325,6 +334,17 @@
+ 
+ /// The MCP instructions for `client`: the running relay's, else this build's, without starting a relay.
+ pub fn instructions(client: &str) -> String {
++    if std::env::var_os("OPENCODE_BROWSER_AGENT_FIREFOX").is_some() {
++        // The normal instructions assume a visible personal browser and an in-page handoff.
++        let mut instructions = String::from("Browse uses dedicated headless Firefox. Use execute or the available plain tools. For login or other human input, ask first. Only on explicit request run `browse human <numeric-tab-id>` on Kikir. This opens the dedicated profile visibly, not the live tab. Wait for the user to quit that instance; open a new tab and verify login.\n");
++        for line in browse_relay::surface::instructions(client).lines().skip(1) {
++            if !line.contains("`handoff") {
++                instructions.push_str(line);
++                instructions.push('\n');
++            }
++        }
++        return instructions;
++    }
+     let running = match probe() {
+         Probe::Running(_) => authorized("GET", "/instructions", &client_header(Some(client)), None, Some(Duration::from_secs(10))).ok(),
+         _ => None,
+--- a/rust/crates/browse/src/main.rs
++++ b/rust/crates/browse/src/main.rs
+@@ -127,6 +127,23 @@
+                               It prints the tab it ended in; --tab <id> continues there
+ ";
+ 
++fn switch_firefox(command: &str, args: &[String]) -> anyhow::Result<i32> {
++    let (action, body) = match (command, args) {
++        ("human", [tab]) => ("human", serde_json::json!({"tab": tab.parse::<i64>()?})),
++        ("human", [tab, origin]) => ("human", serde_json::json!({"tab": tab.parse::<i64>()?, "origin": origin})),
++        ("disconnect", []) => ("stop", serde_json::json!({})),
++        _ => anyhow::bail!("Usage: browse human <numeric-tab-id> [approved-public-origin] | browse disconnect"),
++    };
++    let (status, result) = relay::drivers(action, &body)?;
++    if status != 200 || result["ok"] != true {
++        anyhow::bail!("{}", result["error"].as_str().unwrap_or("Firefox switch failed"));
++    }
++    if command == "human" {
++        println!("Automation paused. Quit only the dedicated Firefox instance when done. Then retry with a new Browse tab.");
++    }
++    Ok(0)
++}
++
+ fn main() {
+     let args: Vec<String> = std::env::args().skip(1).collect();
+     // Global flags may come before the tool name: `browse --tab 12 snapshot`.
+@@ -149,7 +166,19 @@
+         }
+     }
+     let rest = args.get(1..).unwrap_or_default();
++    let managed = std::env::var_os("OPENCODE_BROWSER_AGENT_FIREFOX").is_some();
+     let result = match command {
++        "human" | "disconnect" if managed => switch_firefox(command, rest),
++        "--help" | "-h" | "help" if managed => {
++            println!("Browse uses dedicated headless Firefox. See `browse tools` or `browse <tool> --help`.");
++            println!("Only on request: browse human <numeric-tab-id> [approved-public-origin] (visible; quit to resume)");
++            println!("browse disconnect quits idle Firefox. Use browse chrome <command> only for explicit Chrome fallback.");
++            Ok(0)
++        }
++        "status" if managed && (rest.is_empty() || rest == ["--json"]) => cli::call("status", &[]),
++        "firefox" | "install" | "uninstall" | "set" | "restart" | "pair" | "extension" | "update" | "runtime-switch" if managed => {
++            Err(anyhow::anyhow!("Managed Firefox starts automatically. Use `browse human <numeric-tab-id>` only on user request."))
++        }
+         "--help" | "-h" | "help" => {
+             print!("{HELP}");
+             Ok(0)

@@ -10,7 +10,12 @@ in
     darwin.yazi = osModule;
     nixos.yazi = osModule;
     homeManager.yazi =
-      { lib, pkgs, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         python = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.dbus-next ]);
         shellWrapperName = "yy";
@@ -26,7 +31,7 @@ in
           '';
           text = ''
             exec ${lib.getExe python} ${./yazi-file-manager.py} \
-              --ghostty ${lib.getExe cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched} \
+              --ghostty ${lib.getExe config.programs.ghostty.package} \
               --yazi ${lib.getExe yaziPackage} \
               "$@"
           '';

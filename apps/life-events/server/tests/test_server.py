@@ -1,10 +1,12 @@
 import hashlib
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 import server
@@ -54,10 +56,55 @@ class ServerTest(unittest.TestCase):
         return event
 
     def test_append_read_and_idempotent_retry(self):
-        self.assertEqual(self.request("POST", "/v1/events", self.event()).status, 201)
-        self.assertEqual(self.request("POST", "/v1/events", self.event()).status, 200)
+        with self.request("POST", "/v1/events", self.event()) as created:
+            self.assertEqual(created.status, 201)
+            self.assertEqual(json.load(created), {"status": "created"})
+        with self.request("POST", "/v1/events", self.event()) as duplicate:
+            self.assertEqual(duplicate.status, 200)
+            self.assertEqual(json.load(duplicate), {"status": "duplicate"})
         body = json.load(self.request("GET", "/v1/events"))
         self.assertEqual(body["events"][0]["payload"], {"text": "hello"})
+
+    def test_reads_and_retries_do_not_commit_writes(self):
+        self.request("POST", "/v1/events", self.event())
+        with closing(sqlite3.connect(self.httpd.database)) as observer:
+            # data_version changes when another connection commits a write.
+            version = observer.execute("PRAGMA data_version").fetchone()
+            # A WAL reader must not need the writer lock held by an in-flight capture.
+            observer.execute("BEGIN IMMEDIATE")
+            self.assertEqual(self.request("GET", "/v1/events").status, 200)
+            observer.rollback()
+            self.assertEqual(self.request("POST", "/v1/events", self.event()).status, 200)
+            self.assertEqual(observer.execute("PRAGMA data_version").fetchone(), version)
+
+    def test_startup_backfills_only_missing_receipts_in_receive_order(self):
+        first = self.event()
+        self.request("POST", "/v1/events", first)
+        with closing(sqlite3.connect(self.httpd.database)) as database:
+            # Simulate legacy events without receipts alongside an already issued cursor.
+            database.executemany(
+                """
+                INSERT INTO events (event_id, event_type, occurred_at, recorded_at, received_at,
+                                    device_id, device_seq, payload_json, schema_version)
+                SELECT ?, event_type, occurred_at, recorded_at, ?,
+                       device_id, ?, payload_json, schema_version
+                FROM events WHERE event_id = ?
+                """,
+                [
+                    ("later", "2026-01-02T00:00:00Z", 2, first["event_id"]),
+                    ("earlier", "2026-01-01T00:00:00Z", 3, first["event_id"]),
+                ],
+            )
+            database.commit()
+            server.initialize_database(database)
+            receipts = database.execute(
+                "SELECT received_seq, event_id FROM event_receipts ORDER BY received_seq"
+            ).fetchall()
+            self.assertEqual(receipts, [(1, first["event_id"]), (2, "earlier"), (3, "later")])
+            sequence = database.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'event_receipts'"
+            ).fetchone()
+            self.assertEqual(sequence, (3,))
 
     def test_rejects_mutated_duplicate(self):
         self.request("POST", "/v1/events", self.event())

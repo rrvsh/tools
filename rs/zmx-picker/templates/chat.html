@@ -1,0 +1,28 @@
+<header data-id="{{ id }}">
+  <button id="back" aria-label="Back to sessions">←</button>
+  <h2 class="wire"><span class="chat-label"><span class="chat-host">{{ host }} / </span><span id="chat-title">{{ title }}</span></span></h2>
+  <button type="button" data-settings aria-haspopup="dialog">Settings</button>
+</header>
+<a class="skip" href="#message">Skip history</a>
+<div id="log" role="region" aria-label="Message history" tabindex="0" hx-disable>
+  <div id="history"></div>
+  <article aria-label="Pi response in progress" id="live" data-key="live" hidden><div class="markdown"></div></article>
+  <div id="space" aria-hidden="true"></div>
+</div>
+<footer>
+  <form aria-label="Send a message">
+    <div class="activity-line">
+      <span id="status" role="status" data-state="connecting">Connecting…</span>
+      <button type="button" id="retry" hidden>Retry</button>
+      <button type="button" id="latest" aria-label="Go to latest and follow live output" hidden>↓ Latest</button>
+    </div>
+    <div id="queue" role="status"></div>
+    <span id="notice" role="status"></span>
+    <div class="editor"><span class="prompt" aria-hidden="true">&gt;</span>
+      <textarea id="message" aria-label="Message" aria-describedby="shortcut" rows="1" placeholder="Check the build…" maxlength="8000"></textarea>
+      <span id="shortcut" class="sr-only">Enter sends or steers. Alt+Enter queues a follow-up. Shift+Enter adds a line. Escape focuses message history.</span>
+      <button type="submit" id="follow" title="Follow up (Alt+Enter)" aria-label="Queue follow-up" disabled>↳</button>
+      <button type="submit" id="send" title="Send (Enter)" aria-label="Send" disabled>↑</button>
+    </div>
+  </form>
+</footer>

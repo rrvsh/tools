@@ -58,7 +58,6 @@ in
     homeManager.ghostty =
       { config, pkgs, ... }:
       let
-        ghosttyPackage = cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched;
         runtimeFontConfig = "${config.home.homeDirectory}/.local/state/ghostty/font.conf";
         fontListCommand = ''fc-list : family | tr ',' '\n' | awk '{$1=$1; if (NF) print}' | sort -fu'';
         ghosttyFont = pkgs.writeShellApplication {
@@ -260,7 +259,11 @@ in
         ];
         programs.ghostty = {
           enable = true;
-          package = if pkgs.stdenv.hostPlatform.isDarwin then null else ghosttyPackage;
+          package =
+            if pkgs.stdenv.hostPlatform.isDarwin then
+              null
+            else
+              cfg.packages.${pkgs.stdenv.hostPlatform.system}.ghostty-patched;
           settings = {
             font-size = lib.mkDefault 16;
             theme = "Builtin Pastel Dark";
@@ -329,7 +332,7 @@ in
             editor = {
               name = "Editor";
               exec = "${pkgs.writeShellScript "open-in-editor" ''
-                exec ${ghosttyPackage}/bin/ghostty -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
+                exec ${lib.getExe config.programs.ghostty.package} -e ${pkgs.bash}/bin/sh -lc 'exec "''${EDITOR:-nvim}" "$@"' editor-shim "$@"
               ''} %F";
               noDisplay = true;
               mimeType = editorMimeTypes;

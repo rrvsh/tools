@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Reader regression tests</title>
+<div id="log" style="height: 120px; overflow: auto; overflow-anchor: none">
+  <div id="history"></div><article id="live" hidden></article><div id="space"></div>
+</div>
+<button id="latest">Latest</button>
+<output>Running</output>
+<script src="../assets/reader.js"></script>
+<script src="../assets/transcript.js"></script>
+<script>
+// These snapshots contain plain turns only, without artifacts, Markdown or tools.
+function prepareFiles() {}
+function prepareMarkdown() {}
+function groupActivity() {}
+const reader = new Reader('fixture');
+const result = document.querySelector('output');
+function check(ok, description) {
+  if (!ok) {
+    result.textContent = 'FAIL: ' + description;
+    throw Error(description);
+  }
+}
+for (const key of ['', 'stable']) {
+  const html = `<article data-key="">one</article><article data-key="${key}">two</article>`;
+  reconcile(reader, {html});
+  reconcile(reader, {html});
+  check(reader.history.textContent === 'onetwo', 'unkeyed and mixed turns survive repeated snapshots');
+}
+reconcile(reader, {html: '<article data-key="old" style="height:1200px">long</article>'});
+reader.layout();
+check(reader.top > 900, 'long history starts at bottom');
+reader.save();
+reconcile(reader, {html: '<article data-key="new">short</article>'});
+reader.layout();
+check(reader.top === 0, 'a short replacement branch stays visible');
+const restored = new Reader('fixture');
+restored.layout();
+check(restored.top === 0, 'evicted anchor does not restore blank space');
+restored.save();
+const legacy = new Reader('legacy');
+for (const [first, second] of [[20, 1200], [1200, 20]]) {
+  reconcile(legacy, {html: `<article style="height:${first}px"></article><article style="height:${second}px"></article>`});
+  legacy.layout();
+  check(legacy.top === 1100 && legacy.space.offsetHeight === 0, 'legacy row swaps stay within real content');
+}
+legacy.save();
+window.piSettings = { values: {promptOffset: 15, rememberPosition: false} };
+for (const [mode, expected] of [['top', 385], ['center', 350], ['bottom', 300], ['preserve', 280]]) {
+  window.piSettings.values.afterSend = mode;
+  const current = new Reader(mode);
+  reconcile(current, {html: '<article data-key="first" style="height:400px"></article>'});
+  current.layout();
+  reconcile(current, {html: '<article data-key="first" style="height:400px"></article><article data-key="new" style="height:20px"></article>'});
+  current.layout(current.history.lastElementChild);
+  check(current.top === expected, 'prompt placement: ' + mode);
+  current.save();
+  check(!positions.has(mode), 'remember position off');
+}
+window.piSettings.values = {initialTurns:32, rememberPosition:true};
+const opened = new Reader("sized");
+opened.count = 64;
+opened.layout();
+opened.save();
+const expanded = new Reader("sized");
+check(expanded.count === 64, 'expanded history retained on ordinary reopen');
+expanded.layout();
+expanded.save();
+window.piSettings.values.initialTurns = 128;
+const resized = new Reader("sized");
+check(resized.count === 128 && resized.saved.anchor, 'new initial size takes priority without discarding anchor');
+resized.save();
+result.textContent = 'PASS';
+</script>

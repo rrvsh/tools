@@ -1,16 +1,21 @@
 {
   config,
   inputs,
-  lib,
   projectRoot,
   ...
 }:
 let
   cfg = config.flake;
   osModule =
-    { primaryUser, ... }:
     {
-      sops.secrets."pi/venice-api-key" = {
+      lib,
+      primaryUser,
+      systemKind,
+      ...
+    }:
+    {
+      # Desktop guests have independent identities, not access to the fleet API key.
+      sops.secrets."pi/venice-api-key" = lib.mkIf (systemKind != "guest") {
         sopsFile = projectRoot + "/sops/pi.yaml";
         owner = primaryUser.name;
         mode = "0400";
@@ -19,10 +24,14 @@ let
         cfg.modules.homeManager.pi-agent
         {
           home.file = {
+            ".pi/agent/skills/musicgrabber/SKILL.md".source =
+              projectRoot + "/agents/skills/musicgrabber/SKILL.md";
             ".pi/agent/skills/pr-babysit/SKILL.md".source = projectRoot + "/agents/skills/pr-babysit/SKILL.md";
             ".pi/agent/skills/zmx/SKILL.md".source = projectRoot + "/agents/skills/zmx/SKILL.md";
             ".pi/agent/skills/zmx/scripts/kill-current.sh".source =
               projectRoot + "/agents/skills/zmx/scripts/kill-current.sh";
+            ".pi/agent/skills/interactive-learning".source =
+              projectRoot + "/agents/skills/interactive-learning";
           };
         }
       ];
@@ -33,12 +42,21 @@ in
     darwin.pi-agent = osModule;
     nixos.pi-agent = osModule;
     homeManager.pi-agent =
-      { pkgs, config, ... }:
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
       let
         system = pkgs.stdenv.hostPlatform.system;
-        marginalia = inputs.pi-marginalia.packages.${system}.pi-marginalia;
-        slopchop = inputs.pi-slopchop.packages.${system}.pi-slopchop;
-        sessionDrain = inputs.pi-session-drain.packages.${system}.pi-session-drain;
+        extensionPackage =
+          input: modulePath: name:
+          input.packages.${system}.${name}
+            or ((import "${input}/${modulePath}" { inherit lib; }).perSystem { inherit pkgs; })
+            .packages.${name};
+        marginalia = extensionPackage inputs.pi-marginalia "nix/pi-marginalia.nix" "pi-marginalia";
+        slopchop = extensionPackage inputs.pi-slopchop "nix/pi-slopchop.nix" "pi-slopchop";
         piSessionIndex = cfg.packages.${system}.pi-session-index;
         piPackage = inputs.llm-agents.packages.${system}.pi.overrideAttrs (old: {
           # llm-agents packages Pi from its published npm tarball, so these narrow
@@ -47,117 +65,31 @@ in
             (projectRoot + /patches/pi-session-index.patch)
             (projectRoot + /patches/pi-status-alignment.patch)
           ];
-          postPatch = (old.postPatch or "") + ''
-            substituteInPlace dist/modes/interactive/components/session-selector.js \
-              --replace-fail 'scope = "current";' 'scope = "all";' \
-              --replace-fail '// Start loading current sessions immediately' \
-                '// Start loading the configured scope immediately' \
-              --replace-fail 'void this.loadScope("current");' \
-                'void this.loadScope(this.scope);'
-          '';
+          postPatch =
+            (old.postPatch or "")
+            + ''
+              substituteInPlace dist/modes/interactive/components/session-selector.js \
+                --replace-fail 'scope = "current";' 'scope = "all";' \
+                --replace-fail '// Start loading current sessions immediately' \
+                  '// Start loading the configured scope immediately' \
+                --replace-fail 'void this.loadScope("current");' \
+                  'void this.loadScope(this.scope);'
+            ''
+            + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              # Pi prefers its cached fd over PATH, even when NixOS cannot load it.
+              substituteInPlace dist/utils/tools-manager.js \
+                --replace-fail 'export function getToolPath(tool) {' \
+                  'export function getToolPath(tool) {
+                  if (tool === "fd") return "${lib.getExe pkgs.fd}";'
+            '';
         });
-        sessionDrainRun = pkgs.writeShellApplication {
-          name = "pi-session-drain-run";
-          runtimeInputs = [
-            piPackage
-            pkgs.curl
-            pkgs.jq
-          ];
-          text = ''
-            export PI_OFFLINE=1
-            export PI_SKIP_VERSION_CHECK=1
-            export PI_SESSION_DRAIN_MAX_SESSIONS=''${PI_SESSION_DRAIN_MAX_SESSIONS:-20}
-            export PI_SESSION_DRAIN_MAX_CHUNKS_PER_SESSION=''${PI_SESSION_DRAIN_MAX_CHUNKS_PER_SESSION:-80}
-            export PI_SESSION_DRAIN_SESSION_CONCURRENCY=''${PI_SESSION_DRAIN_SESSION_CONCURRENCY:-5}
-            export PI_SESSION_DRAIN_CHUNK_CONCURRENCY=''${PI_SESSION_DRAIN_CHUNK_CONCURRENCY:-4}
-            export PI_SESSION_DRAIN_TIMEOUT_MS=''${PI_SESSION_DRAIN_TIMEOUT_MS:-7200000}
-            export PI_SESSION_DRAIN_MIN_CODEX_REMAINING_PERCENT=''${PI_SESSION_DRAIN_MIN_CODEX_REMAINING_PERCENT:-50}
-
-            decision=skip
-            decide() {
-              decision="$1"
-              echo "Codex usage gate: $2"
-              echo "Decision: $decision"
-            }
-
-            threshold_raw="$PI_SESSION_DRAIN_MIN_CODEX_REMAINING_PERCENT"
-            threshold="$(jq -nr --arg threshold "$threshold_raw" '$threshold | tonumber? // empty')"
-            if [ -z "$threshold" ] || [ "$(jq -nr --argjson threshold "$threshold" '$threshold <= 0')" = true ]; then
-              decide allow "disabled by threshold $threshold_raw"
-            else
-              auth_path="$HOME/.pi/agent/auth.json"
-              auth="$(jq -cer '."openai-codex"' "$auth_path" 2>/dev/null || true)"
-              if [ -z "$auth" ]; then
-                decide skip "could not read Pi OpenAI Codex OAuth state"
-              elif [ "$(jq -nr --argjson auth "$auth" '$auth.type == "oauth" and ($auth.access | type == "string")')" != true ]; then
-                decide skip "Pi OpenAI Codex OAuth state is missing"
-              elif [ "$(jq -nr --argjson auth "$auth" '$auth.expires | type == "number" and . <= (now * 1000)')" = true ]; then
-                decide skip "Pi OpenAI Codex OAuth token is expired"
-              else
-                response_file="$(mktemp)"
-                trap 'rm -f "$response_file"' EXIT
-                access="$(jq -nr --argjson auth "$auth" '$auth.access')"
-                status="$(curl --silent --show-error --max-time 20 --output "$response_file" --write-out '%{http_code}' \
-                  --header 'accept: application/json' \
-                  --header "authorization: Bearer $access" \
-                  https://chatgpt.com/backend-api/wham/usage 2>/dev/null || true)"
-                if [ -z "$status" ]; then
-                  decide skip "usage request failed"
-                elif [ "$status" != 200 ]; then
-                  decide skip "usage request returned HTTP $status"
-                else
-                  used="$(jq -er '.rate_limit.primary_window.used_percent | numbers' "$response_file" 2>/dev/null || true)"
-                  if [ -z "$used" ]; then
-                    decide skip "usage response did not include primary used_percent"
-                  else
-                    remaining="$(jq -nr --argjson used "$used" '([0, 100 - $used] | max)')"
-                    message="$used% used, $remaining% remaining, threshold $threshold%"
-                    if [ "$(jq -nr --argjson remaining "$remaining" --argjson threshold "$threshold" '$remaining >= $threshold')" = true ]; then
-                      decide allow "$message"
-                    else
-                      decide skip "$message"
-                    fi
-                  fi
-                fi
-              fi
-            fi
-            [ "$decision" = allow ] || exit 0
-
-            exec pi --no-session -p '/session-drain:run'
-          '';
-        };
-        homeDirectory = config.home.homeDirectory;
       in
       {
-        home = {
-          packages = [ sessionDrainRun ];
-          file = {
-            ".pi/agent/mcp.json".source = config.xdg.configFile."mcp/mcp.json".source;
-            # Note: this does not show up in the loaded context files, but it is appended to the system prompt.
-            ".pi/agent/APPEND_SYSTEM.md".source =
-              config.lib.file.mkOutOfStoreSymlink "${homeDirectory}/Agents/MEMORY.md";
-          };
-        };
-        systemd.user.services.pi-session-drain = {
-          Unit.Description = "Drain Pi sessions into agent memory";
-          Service = {
-            Type = "oneshot";
-            WorkingDirectory = homeDirectory;
-            ExecStart = "${sessionDrainRun}/bin/pi-session-drain-run";
-            TimeoutStartSec = "2h 15m";
-          };
-        };
-        systemd.user.timers.pi-session-drain = {
-          Unit.Description = "Run Pi session drain daily";
-          Timer = {
-            OnCalendar = "daily";
-            OnBootSec = "30m";
-            RandomizedDelaySec = "2h";
-            AccuracySec = "15m";
-            Persistent = false;
-            Unit = "pi-session-drain.service";
-          };
-          Install.WantedBy = [ "timers.target" ];
+        home.file = {
+          ".pi/agent/mcp.json".source = config.xdg.configFile."mcp/mcp.json".source;
+          # Note: this does not show up in the loaded context files, but it is appended to the system prompt.
+          ".pi/agent/APPEND_SYSTEM.md".source =
+            config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/Agents/MEMORY.md";
         };
         programs.mcp = {
           enable = true;
@@ -171,6 +103,8 @@ in
           package = piPackage;
           extraPackages = [
             pkgs.nodejs_22
+            pkgs.python3
+            pkgs.git
             piSessionIndex
           ];
           settings = {
@@ -180,22 +114,36 @@ in
             # Warm eligible caches during active runs without paid refreshes while Pi is idle.
             cacheWarming = "streaming";
             packages = [
+              # Install the upstream modules, but only register our registry-aware entrypoint.
+              {
+                source = "npm:pi-bg-tasks@0.1.4";
+                extensions = [ ];
+              }
               "npm:pi-subagents@0.90.0"
               "npm:pi-web-access@0.48.0"
               "npm:pi-context-breadcrumbs@2.1.0"
               marginalia.passthru.packagePath
               slopchop.passthru.packagePath
-              sessionDrain.passthru.packagePath
             ];
             extensions = [
               (projectRoot + "/pi/extensions/persisted-model.ts")
               (projectRoot + "/pi/extensions/observe-memory.ts")
               (projectRoot + "/pi/extensions/venice-provider.ts")
               (projectRoot + "/pi/extensions/hostname-context.ts")
+              (projectRoot + "/pi/extensions/edit-recovery.ts")
               (projectRoot + "/pi/extensions/system-prompt-viewer.ts")
               (projectRoot + "/pi/extensions/codex-usage.ts")
               (projectRoot + "/pi/extensions/zmx-title.ts")
-              (projectRoot + "/pi/extensions/zmx-status.ts")
+              # Ignore the previous manually installed bootstrap without deleting it.
+              "-extensions/pi-bg-tasks/index.ts"
+              (pkgs.replaceVars (projectRoot + "/pi/extensions/bg-tasks.ts") {
+                bgTasks = "${config.home.homeDirectory}/.pi/agent/npm/node_modules/pi-bg-tasks/extensions/bg-tasks";
+              })
+              "${projectRoot + "/pi/extensions"}/zmx-status.ts"
+              # The auto-discovered bootstrap registers the same reload_runtime tool.
+              "-extensions/night-reload.ts"
+              # Keep the sibling status reader available for the relative import.
+              "${projectRoot + "/pi/extensions"}/reload-runtime.ts"
               (projectRoot + "/pi/extensions/thread-title")
             ];
           };
@@ -224,13 +172,22 @@ in
             2. Use `web_search` or `fetch_content`.
             3. Use Browse.
 
-            The bare `browse` server controls the browser paired with the local host. A server named
-            `<hostname>-browse` controls that remote host's browser over SSH. Use the local browser by
-            default. Browser downloads, recordings, uploads, cookies, and handoffs belong to the selected host.
+            Use the local `browse` server by default. `<hostname>-browse` controls that host over SSH.
+            Downloads, recordings, uploads, cookies, and handoffs belong to the selected host.
 
-            On macOS, always start Browse's paired Chrome without a visible window using
-            `open -gj -a "Google Chrome" --args --no-startup-window`. Run it on the browser host,
-            over SSH when remote. Never omit `--no-startup-window`.
+            On Kikir, Browse starts dedicated headless Firefox automatically. Never attach a browser,
+            reuse a personal profile, or launch Chrome as a workaround. Only if explicitly requested,
+            use `browse chrome` with the already paired Chrome and select its browser ID explicitly.
+
+            For human input on Kikir, ask first. Only on explicit request run `browse human <numeric-tab-id>`
+            on Kikir (over SSH if remote) for your tab, not the normal in-page handoff. Finish your own
+            recordings and close only your other tabs. If busy, coordinate; never interrupt another agent.
+            This pauses managed Firefox automation and restarts the dedicated profile visibly on a blank
+            page. Only for a known safe public origin matching the tab, you may append that origin alone
+            (e.g. `https://example.com`); never pass a full URL or secrets. Persistent logins can survive,
+            but tabs, unsaved state and temporary logins may not. Start challenges and OTP flows headed
+            from the outset if possible; otherwise explain they may need restarting. Ask the user to quit
+            only that Firefox instance when done. Then open a new Browse tab, verify login and resume.
 
             Never control graphical applications with OS-wide keyboard or pointer injection,
             including `CGEvent`, AppleScript `System Events`, `cliclick`, or `pyautogui`. It can

@@ -1,5 +1,5 @@
 diff --git a/rust/crates/browse-relay/src/presentation.rs b/rust/crates/browse-relay/src/presentation.rs
-index f804223..6e3304b 100644
+index 1e02743..1763fc3 100644
 --- a/rust/crates/browse-relay/src/presentation.rs
 +++ b/rust/crates/browse-relay/src/presentation.rs
 @@ -6,8 +6,12 @@ use std::sync::Arc;
@@ -88,21 +88,31 @@ index f804223..6e3304b 100644
  
  /// The page status, badge and group the extension should show. An agent tab is grouped by its `group` label (the
  /// extension's Grouping setting decides whether that is a group of its own, the shared agent group or none); a lent
-@@ -276,7 +346,7 @@ impl Relay {
+@@ -337,7 +407,7 @@ impl Relay {
          let message = if message.is_empty() { "Finish this step in the tab, then click Continue" } else { message };
          let (done, outcome) = oneshot::channel();
-         let id = crate::util::random_hex(16);
--        let status = {
-+        let (status, first_handoff) = {
+         let id = browse_core::rand::random_hex(16);
+-        let ui = {
++        let (ui, first_handoff) = {
              let mut st = self.st();
              let Some(entry) = st.tabs.get(&tab) else { bail!("Tab {tab} isn't attached") };
              let target_id = entry.target_id.clone();
-@@ -300,8 +370,16 @@ impl Relay {
-             presented.status = Some(status.clone());
-             presented.badge = Some(badge.clone());
-             self.ext_best_effort(tab, "action.setBadge", badge);
--            status
-+            (status, st.handoffs.len() == 1)
+@@ -357,7 +427,7 @@ impl Relay {
+                     done: Some(done),
+                 },
+             );
+-            match direct {
++            let ui = match direct {
+                 Some(raw) => HandoffUi::Direct(raw),
+                 None => {
+                     let (status, badge, _) = desired(&st, tab).expect("the tab is attached");
+@@ -369,8 +439,17 @@ impl Relay {
+                     self.ext_best_effort(tab, "action.setBadge", badge);
+                     HandoffUi::Extension(status)
+                 }
+-            }
++            };
++            (ui, st.handoffs.len() == 1)
          };
 +        if first_handoff
 +            && let Some(app) = macos_handoff_app() {
@@ -112,10 +122,10 @@ index f804223..6e3304b 100644
 +                    Err(error) => rlog!("handoff.macos.visibility_failed", error = error.to_string()),
 +                }
 +            }
-         rlog!("handoff.started", tabId = tab);
          // A call stopped while it waits (its client went away, the toolbar button) takes its card down with it.
          let mut pending = PendingHandoff { relay: self.clone(), id: id.clone(), tab, armed: true };
-@@ -322,11 +400,19 @@ impl Relay {
+         let (outcome, is_extension) = match ui {
+@@ -419,11 +498,19 @@ impl Relay {
      }
  
      fn finish_handoff_id(&self, tab: i64, id: &str, outcome: &'static str) {
@@ -140,7 +150,7 @@ index f804223..6e3304b 100644
      }
  
      /// Cancels the handoffs process `pid` waits for (it exited).
-@@ -344,9 +430,29 @@ impl Relay {
+@@ -441,9 +528,29 @@ impl Relay {
              let Some(mut handoff) = st.handoffs.remove(&tab) else { return };
              handoff.done.take().map(|d| d.send(outcome));
          }
@@ -167,15 +177,15 @@ index f804223..6e3304b 100644
 +        });
 +    }
 +
-     /// The page's Continue button (`handoff.completed`): only the waiter named by its id and tab.
-     pub fn complete_handoff(self: &Arc<Self>, tab: i64, id: &str) {
-         let waiting = self.st().handoffs.get(&tab).is_some_and(|h| h.id == id);
+     /// Brings a tab with a handoff waiting on the user to the front: the tab selected and its window raised, as a
+     /// click on browse's handoff notification does. `tab` None picks the only waiting one. Only a waiting handoff's
+     /// tab: the agent already asked for the user there, so this doesn't let an agent take the user's focus.
 diff --git a/rust/crates/browse-relay/src/relay.rs b/rust/crates/browse-relay/src/relay.rs
-index 01d350d..cc14262 100644
+index 5ee191f..0cd1fcf 100644
 --- a/rust/crates/browse-relay/src/relay.rs
 +++ b/rust/crates/browse-relay/src/relay.rs
-@@ -191,6 +191,8 @@ pub struct State {
-     pub clients: HashSet<u32>,
+@@ -459,6 +459,8 @@ pub struct State {
+     pub calls: CallTracker,
      /// One handoff per tab.
      pub handoffs: HashMap<i64, Handoff>,
 +    /// Restore the configured macOS browser to hidden after the last pending handoff finishes.
@@ -183,11 +193,11 @@ index 01d350d..cc14262 100644
      /// Tabs of a browser that disconnected, by target id, until it reconnects.
      pub reconnect_owners: HashMap<String, KnownOwner>,
      /// Agent tabs from the registry of the relay before this one, by target id, until their browser announces them.
-@@ -520,6 +522,7 @@ impl Relay {
-                 cancelled_calls: HashMap::new(),
-                 clients: HashSet::new(),
+@@ -875,6 +877,7 @@ impl Relay {
+                 tabs: HashMap::new(),
+                 calls: CallTracker::default(),
                  handoffs: HashMap::new(),
 +                hide_handoff_app: false,
                  reconnect_owners: HashMap::new(),
                  restorable: HashMap::new(),
-                 reserved_chosen: HashMap::new(),
+                 gone: VecDeque::new(),

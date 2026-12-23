@@ -17,8 +17,8 @@ let
       key = lib.mkOption { type = lib.types.str; };
     };
   };
-  hyprlandActions = {
-    open-terminal.command = lib.generators.mkLuaInline ''hl.dsp.exec_cmd("ghostty")'';
+  hyprlandActions = terminal: {
+    open-terminal.command = lib.generators.mkLuaInline "hl.dsp.exec_cmd(${builtins.toJSON terminal})";
     open-browser.command = lib.generators.mkLuaInline ''hl.dsp.exec_cmd("firefox")'';
     screenshot-region.command = lib.generators.mkLuaInline ''
       hl.dsp.exec_cmd([[geometry="$(slurp)" || exit 0; [ -n "$geometry" ] || exit 0; grim -g "$geometry" - | wl-copy --type image/png]])
@@ -116,7 +116,7 @@ in
             wayland.windowManager.hyprland.settings.bind = lib.mapAttrsToList (
               action: binding:
               let
-                translation = hyprlandActions.${action};
+                translation = (hyprlandActions (config.home.sessionVariables.TERMINAL or "ghostty")).${action};
               in
               {
                 _args = [

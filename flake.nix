@@ -95,10 +95,6 @@
       inputs.flake-parts.follows = "flake-parts";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    pi-session-drain = {
-      url = "github:rrvsh/pi-session-drain/prime";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
     zmk-urchin = {
       url = "github:rrvsh/zmk-urchin/prime";
       flake = false;
