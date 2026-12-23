@@ -15,7 +15,6 @@ let
     modules = [
       cfg.modules.nixos.user-primary
       cfg.modules.nixos.desktop-guest
-      cfg.modules.nixos.music-player
       {
         # pi-marginalia builds on ARM Linux but its platform metadata excludes it.
         nixpkgs.config.allowUnsupportedSystem = true;
@@ -26,7 +25,7 @@ let
               Install.WantedBy = lib.mkForce [ "hyprland-session.target" ];
               Unit.PartOf = [ "hyprland-session.target" ];
             };
-            # A fresh VM has no synced music folders yet. MPD needs its root at startup.
+            # Give the music launcher a directory before the first sync.
             home.activation.createMusicDirectory = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               run mkdir -p "$HOME/Music"
             '';

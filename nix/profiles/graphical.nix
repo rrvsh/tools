@@ -199,6 +199,8 @@ in
           firefox
           ghostty
           typing-room
+          yazi
+          yazi-music
           inputs.mac-app-util.darwinModules.default
         ];
         system = {
@@ -252,6 +254,8 @@ in
           firefox
           hyprland
           typing-room
+          yazi
+          yazi-music
           audio-config
           cursor-themes
           greetd-tuigreet

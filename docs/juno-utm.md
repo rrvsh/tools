@@ -1,7 +1,7 @@
 # Juno on Alpha
 
 Alpha stays macOS. Juno shares Clio's ARM Linux graphical and development profiles,
-including the Ghostty software GL workaround and the MPD desktop. It gets a new
+including the Ghostty software GL workaround and Yazi music playback. It gets a new
 disk, machine identity and SSH host keys. Never clone Clio or share a writable home.
 
 ## First install (separate from reviewing this change)
