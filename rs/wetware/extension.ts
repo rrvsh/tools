@@ -72,7 +72,7 @@ export default function wetware(pi: ExtensionAPI) {
   }
 
   pi.on("session_start", (_,ctx) => {
-    if (ctx.mode !== "tui" || process.env.ZMX_SESSION !== "wetware" ||
+    if (ctx.mode !== "tui" || !process.env.WETWARE_TERMINAL || process.env.ZMX_SESSION !== process.env.WETWARE_TERMINAL ||
         !process.env.WETWARE_SOCKET || ctx.sessionManager.getSessionId() !== process.env.WETWARE_ID) return;
     context = ctx;
     runtime = randomUUID();

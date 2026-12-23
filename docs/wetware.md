@@ -1,7 +1,11 @@
 # Wetware
 
-Wetware runs one interactive Pi session named `wetware` in ZMX. Each machine
-serves its own Hosts directory and conversation view. Patina remains a separate
+Each machine runs one Wetware daemon and a host Pi terminal named `wetware`
+in ZMX. Alpha also runs **projects → wetware** in `~/Git/tools-wetware`.
+Run `zmx attach wetware-project` on Alpha to access the project terminal.
+The worktree must exist; Wetware does not create it or fall back to another
+directory. Hosts configured to peer with Alpha show the same project and
+route its messages and artifacts to Alpha. No other machine starts a copy. Patina remains a separate
 terminal picker. Neither daemon depends on the other.
 
 ## Standalone
@@ -18,8 +22,9 @@ stays unavailable, check for a name collision, an extension load error or a
 different ZMX socket directory.
 
 Wetware keeps sockets, a daemon lock and Pi session files in
-`~/.local/state/wetware`. The Pi working directory is this private directory.
-The conversation ID is based on the machine name; changing that name starts
+`~/.local/state/wetware`. The host agent works in this private directory.
+The project has a separate socket, conversation ID and working directory.
+The host conversation ID is based on the machine name; changing that name starts
 a separate conversation. Restarting the daemon reconnects to the same terminal.
 After an extension upgrade, restart the managed terminal between turns to load
 the new extension. Stop the service before permanently ending that terminal.
@@ -52,8 +57,8 @@ Peers only return their own agent state. No transcript database is replicated.
 
 ## Interaction and limits
 
-Select a host, type a prompt and press Enter. Shift+Enter inserts a newline.
-Drafts survive host changes but not a page reload. The view shows recent text
+Select an agent, type a prompt and press Enter. Shift+Enter inserts a newline.
+Drafts survive agent changes but not a page reload. The view shows recent text
 (up to 100 history entries and 240,000 UTF-16 units), streamed assistant text
 and expandable shell results. Use the terminal for full history and other tools.
 A send requires an idle agent and the runtime that the browser last saw.
@@ -62,8 +67,8 @@ send, check the conversation before retrying. Wetware does not replay messages.
 
 ## Mobile and Markdown
 
-Tap the centred host or the directory icon, or swipe right from the left edge.
-Selecting a machine closes the directory. Escape, an outside tap or a swipe
+Tap the centred agent name or the directory icon, or swipe right from the left edge.
+Selecting an agent closes the directory. Escape, an outside tap or a swipe
 left also closes it. Activity stays in the directory, not the chat header.
 
 The packaged browser modules render Markdown locally. Streaming repairs apply

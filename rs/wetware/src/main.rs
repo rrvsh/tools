@@ -3,7 +3,11 @@ mod artifact;
 mod peers;
 mod web;
 
+use agent::{Agent, Terminal};
 use anyhow::{Context, Result, ensure};
+
+const PROJECT: &str = "project:wetware";
+const OWNER: &str = "alpha";
 use std::{
     env, fs,
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
@@ -47,9 +51,34 @@ async fn main() -> Result<()> {
     fs::create_dir_all("sessions")?;
     ensure!(Path::new("sessions").symlink_metadata()?.is_dir());
     let config = peers::Config::load().await?;
-    let agent = agent::Agent::start(bind("pi.sock")?, format!("wetware-{}", config.name));
+    let mut terminals = vec![(
+        config.name.clone(),
+        Terminal {
+            name: "wetware",
+            id: format!("wetware-{}", config.name),
+            cwd: env::current_dir()?,
+            socket: "pi.sock",
+        },
+    )];
+    if config.name == OWNER {
+        terminals.push((
+            PROJECT.into(),
+            Terminal {
+                name: "wetware-project",
+                id: "project-wetware".into(),
+                cwd: env::home_dir()
+                    .context("missing home")?
+                    .join("Git/tools-wetware"),
+                socket: "project.sock",
+            },
+        ));
+    }
+    let mut agents = std::collections::BTreeMap::new();
+    for (key, terminal) in terminals {
+        agents.insert(key, Agent::start(bind(terminal.socket)?, terminal));
+    }
     let address = config.origin.clone();
-    let app = web::router(config, agent)?;
+    let app = web::router(config, agents)?;
     eprintln!("wetware: {address}");
     if let Some(local) = address.strip_prefix("http://") {
         axum::serve(TcpListener::bind(local).await?, app).await?;

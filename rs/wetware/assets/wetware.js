@@ -22,7 +22,6 @@ function drawer(open) {
   toggle.setAttribute("aria-expanded",String(open));
   main.inert = open;
   if (open) {
-    directory.style.setProperty("--bracket",hosts.at(-1).offsetTop + hosts.at(-1).offsetHeight - 20 + "px");
     directory.querySelector('[aria-pressed="true"]').focus();
   } else if (mobile.matches) toggle.focus();
 }
@@ -251,16 +250,17 @@ function controls() {
 function openHost(button) {
   stream?.close();
   active = button.dataset.host;
-  toggle.querySelector("span").textContent = active;
-  toggle.setAttribute("aria-label","open hosts, current host " + active);
+  const label = button.firstChild.textContent;
+  toggle.querySelector("span").textContent = label;
+  toggle.setAttribute("aria-label","open directory, current agent " + label);
   shown = undefined;
   follow = latest.hidden = true;
   snapshot = undefined;
-  document.title = active + " · wetware";
+  document.title = label === "wetware" ? label : label + " · wetware";
   for (const node of hosts) node.setAttribute("aria-pressed",String(node === button));
   if (!drafts.has(active)) drafts.set(active,{text:"",notice:"",sending:false});
   editor.value = drafts.get(active).text;
-  editor.setAttribute("aria-label","message " + active);
+  editor.setAttribute("aria-label","message " + label);
   log.replaceChildren();
   controls();
   const source = stream = new EventSource("/events/"+active);

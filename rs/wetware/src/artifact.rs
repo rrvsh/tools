@@ -63,7 +63,7 @@ pub async fn local(path: String, view: Snapshot) -> Result<Response> {
     Ok(response(&path, data))
 }
 
-pub async fn peer(origin: &str, path: &str) -> Result<Response> {
+pub async fn peer(origin: &str, agent: &str, path: &str) -> Result<Response> {
     let mut child = Command::new("curl")
         .kill_on_drop(true)
         .args([
@@ -82,7 +82,7 @@ pub async fn peer(origin: &str, path: &str) -> Result<Response> {
             "-w",
             "%{http_code}",
         ])
-        .arg(format!("{origin}/file-local"))
+        .arg(format!("{origin}/file-local/{agent}"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

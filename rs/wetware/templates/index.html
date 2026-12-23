@@ -8,14 +8,22 @@
 <script type="module" src="/wetware.js"></script>
 </head>
 <body>
-<nav id="directory" aria-label="hosts">
-<h1>hosts</h1>
-<button id="close" aria-label="close hosts">‹</button>
+<nav id="directory" aria-label="agents">
+<button id="close" aria-label="close directory">‹</button>
+<div role="group" aria-labelledby="hosts">
+<h1 id="hosts">hosts</h1>
 <button data-host="{{host}}" aria-pressed="true">{{host}}<small>connecting</small></button>
 {% for name in peers %}<button data-host="{{name}}" aria-pressed="false">{{name}}<small>connecting</small></button>{% endfor %}
+</div>
+{% if let Some(key) = project %}
+<div role="group" aria-labelledby="projects">
+<h1 id="projects">projects</h1>
+<button data-host="{{key}}" aria-pressed="false">wetware<small>connecting</small></button>
+</div>
+{% endif %}
 </nav>
 <main>
-<button id="directory-toggle" aria-controls="directory" aria-expanded="false" aria-label="open hosts">
+<button id="directory-toggle" aria-controls="directory" aria-expanded="false" aria-label="open directory">
 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true">
 <path stroke="#598679" d="M9 2H2v20h7"/><path stroke="currentColor" d="M7 5h16M7 12h12M7 19h16"/>
 </svg><span>{{host}}</span>

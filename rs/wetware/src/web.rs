@@ -17,7 +17,8 @@ use tokio::sync::watch;
 
 struct Site {
     config: Config,
-    agent: Agent,
+    agents: BTreeMap<String, Agent>,
+    remote: BTreeMap<String, String>,
     readers: watch::Sender<()>,
     views: BTreeMap<String, watch::Receiver<Snapshot>>,
 }
@@ -29,6 +30,7 @@ type Failure = StatusCode;
 struct Index<'a> {
     host: &'a str,
     peers: Vec<&'a str>,
+    project: Option<&'a str>,
 }
 
 #[derive(serde::Deserialize)]
@@ -38,9 +40,16 @@ struct Artifact {
 
 async fn local_file(
     State(web): State<Web>,
+    Path(name): Path<String>,
     Query(q): Query<Artifact>,
 ) -> Result<Response, Failure> {
-    let snapshot = web.agent.view.borrow().clone();
+    let snapshot = web
+        .agents
+        .get(&name)
+        .ok_or(StatusCode::NOT_FOUND)?
+        .view
+        .borrow()
+        .clone();
     crate::artifact::local(q.path, snapshot)
         .await
         .map_err(|_| StatusCode::NOT_FOUND)
@@ -50,6 +59,10 @@ async fn index(State(web): State<Web>) -> Html<String> {
     Html(
         Index {
             host: &web.config.name,
+            project: web
+                .views
+                .contains_key(crate::PROJECT)
+                .then_some(crate::PROJECT),
             peers: web.config.peers.keys().map(String::as_str).collect(),
         }
         .render()
@@ -85,8 +98,8 @@ async fn events(State(web): State<Web>, Path(name): Path<String>) -> Result<Resp
     Ok(Sse::new(feed).into_response())
 }
 
-async fn send(web: &Site, msg: Message) -> Result<Json<Snapshot>, Failure> {
-    match web.agent.send(msg).await {
+async fn send(agent: &Agent, msg: Message) -> Result<Json<Snapshot>, Failure> {
+    match agent.send(msg).await {
         Ok(true) => Ok(Json(Snapshot::default())),
         Ok(false) => Err(StatusCode::CONFLICT),
         Err(_) => Err(StatusCode::BAD_GATEWAY),
@@ -98,11 +111,14 @@ async fn submit(
     Path(host): Path<String>,
     Json(msg): Json<Message>,
 ) -> Result<StatusCode, Failure> {
-    if host == web.config.name {
-        let _ = send(&web, msg).await?;
+    if let Some(agent) = web.agents.get(&host) {
+        let _ = send(agent, msg).await?;
     } else {
-        let peer = web.config.peers.get(&host).ok_or(StatusCode::NOT_FOUND)?;
-        peers::local(peer, Some(&msg), false)
+        let (key, peer) = web
+            .remote
+            .get_key_value(&host)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        peers::local(peer, key, Some(&msg), false)
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
     }
@@ -139,14 +155,28 @@ async fn guard(State(web): State<Web>, req: Request, next: Next) -> Response {
     response
 }
 
-pub fn router(config: Config, agent: Agent) -> anyhow::Result<Router> {
+// Project ownership is fixed. Never resolve a browser-supplied agent as a host.
+fn remote_agents(peers: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut remote = peers.clone();
+    if let Some(origin) = peers.get(crate::OWNER) {
+        remote.insert(crate::PROJECT.into(), origin.clone());
+    }
+    remote
+}
+
+pub fn router(config: Config, agents: BTreeMap<String, Agent>) -> anyhow::Result<Router> {
     let font = fs::read(env::var("WETWARE_FONT")?)?;
     let js = std::path::PathBuf::from(env::var("WETWARE_JS")?);
     let markdown = fs::read(js.join("markdown.js"))?;
     let remend = fs::read(js.join("remend.js"))?;
     let (readers, _) = watch::channel(());
-    let mut views = BTreeMap::from([(config.name.clone(), agent.view.clone())]);
-    for (name, origin) in &config.peers {
+    let mut views: BTreeMap<_, _> = agents
+        .iter()
+        .map(|(key, agent)| (key.clone(), agent.view.clone()))
+        .collect();
+    let remote = remote_agents(&config.peers);
+    for (name, origin) in &remote {
+        let key = name.clone();
         let (tx, rx) = watch::channel(Snapshot::default());
         views.insert(name.clone(), rx);
         let origin = origin.clone();
@@ -157,7 +187,7 @@ pub fn router(config: Config, agent: Agent) -> anyhow::Result<Router> {
                 let next = if demand.receiver_count() == 0 {
                     Snapshot::default()
                 } else {
-                    peers::local(&origin, None, tx.receiver_count() == 1)
+                    peers::local(&origin, &key, None, tx.receiver_count() == 1)
                         .await
                         .unwrap_or_default()
                 };
@@ -175,7 +205,8 @@ pub fn router(config: Config, agent: Agent) -> anyhow::Result<Router> {
     }
     let web = Arc::new(Site {
         config,
-        agent,
+        agents,
+        remote,
         views,
         readers,
     });
@@ -196,35 +227,27 @@ pub fn router(config: Config, agent: Agent) -> anyhow::Result<Router> {
                     |State(web): State<Web>,
                      Path(name): Path<String>,
                      Query(q): Query<Artifact>| async move {
-                        if name == web.config.name {
-                            return local_file(State(web), Query(q)).await;
+                        if web.agents.contains_key(&name) {
+                            return local_file(State(web),Path(name), Query(q)).await;
                         }
-                        let origin = web.config.peers.get(&name).ok_or(StatusCode::NOT_FOUND)?;
-                        crate::artifact::peer(origin, &q.path)
+                        let (key,origin) = web.remote.get_key_value(&name).ok_or(StatusCode::NOT_FOUND)?;
+                        crate::artifact::peer(origin,key, &q.path)
                             .await
                             .map_err(|_| StatusCode::NOT_FOUND)
                     },
                 ),
             )
-            .route("/file-local", get(local_file))
+            .route("/file-local/{agent}", get(local_file))
             .route("/events/{host}", get(events))
             .route("/messages/{host}", post(submit))
-            .route(
-                "/status",
-                get(|State(w): State<Web>| async move {
-                    Json(Snapshot {
-                        status: w.agent.view.borrow().status.clone(),
-                        ..Snapshot::default()
-                    })
-                }),
-            )
-            .route(
-                "/local",
-                get(|State(w): State<Web>| async move { Json(w.agent.view.borrow().clone()) })
-                    .post(|State(w): State<Web>, Json(m): Json<Message>| async move {
-                        send(&w, m).await
-                    }),
-            )
+            .route("/status/{agent}",get(|State(w):State<Web>,Path(key):Path<String>|async move{
+                w.agents.get(&key).map(|agent|Json(Snapshot{status:agent.view.borrow().status.clone(),..Snapshot::default()})).ok_or(StatusCode::NOT_FOUND)
+            }))
+            .route("/local/{agent}",get(|State(w):State<Web>,Path(key):Path<String>|async move{
+                w.agents.get(&key).map(|agent|Json(agent.view.borrow().clone())).ok_or(StatusCode::NOT_FOUND)
+            }).post(|State(w):State<Web>,Path(key):Path<String>,Json(m):Json<Message>|async move{
+                send(w.agents.get(&key).ok_or(StatusCode::NOT_FOUND)?,m).await
+            }))
             .route(
                 "/wetware.css",
                 get(|| async {
@@ -256,6 +279,16 @@ pub fn router(config: Config, agent: Agent) -> anyhow::Result<Router> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_requires_its_owner_and_cannot_shadow_a_host() {
+        let mut peers = BTreeMap::from([("wetware".into(), "https://host".into())]);
+        assert!(!remote_agents(&peers).contains_key(crate::PROJECT));
+        peers.insert("alpha".into(), "https://owner".into());
+        let routes = remote_agents(&peers);
+        assert_eq!(routes["wetware"], "https://host");
+        assert_eq!(routes[crate::PROJECT], "https://owner");
+    }
 
     #[test]
     fn require_destination_and_same_origin_for_writes() {

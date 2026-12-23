@@ -40,8 +40,15 @@ pub struct Agent {
     requests: mpsc::Sender<Request>,
 }
 
+pub struct Terminal {
+    pub name: &'static str,
+    pub id: String,
+    pub cwd: std::path::PathBuf,
+    pub socket: &'static str,
+}
+
 impl Agent {
-    pub fn start(socket: UnixListener, id: String) -> Self {
+    pub fn start(socket: UnixListener, terminal: Terminal) -> Self {
         let (tx, view) = watch::channel(Snapshot::default());
         let (requests, mut inbox) = mpsc::channel::<Request>(1);
         tokio::spawn(async move {
@@ -57,7 +64,7 @@ impl Agent {
                 }
             }
         });
-        tokio::spawn(supervise(id, view.clone()));
+        tokio::spawn(supervise(terminal, view.clone()));
         Self { view, requests }
     }
 
@@ -119,12 +126,12 @@ fn zmx() -> Command {
     command
 }
 
-async fn supervise(id: String, agent: watch::Receiver<Snapshot>) {
+async fn supervise(terminal: Terminal, agent: watch::Receiver<Snapshot>) {
     let mut delay = 1;
     loop {
         if agent.borrow().runtime.is_empty() {
-            if let Err(err) = launch(&id).await {
-                eprintln!("wetware: {err}");
+            if let Err(err) = launch(&terminal).await {
+                eprintln!("{}: {err}", terminal.name);
             }
             sleep(Duration::from_secs(delay)).await;
             delay = (delay * 2).min(30);
@@ -135,7 +142,7 @@ async fn supervise(id: String, agent: watch::Receiver<Snapshot>) {
     }
 }
 
-async fn launch(id: &str) -> Result<()> {
+async fn launch(terminal: &Terminal) -> Result<()> {
     let sessions = timeout(
         Duration::from_secs(5),
         zmx().args(["list", "--short"]).output(),
@@ -146,7 +153,7 @@ async fn launch(id: &str) -> Result<()> {
     // else. Never type into it, relabel it, or kill it.
     if String::from_utf8(sessions.stdout)?
         .lines()
-        .any(|n| n == "wetware")
+        .any(|n| n == terminal.name)
     {
         return Ok(());
     }
@@ -185,20 +192,22 @@ async fn launch(id: &str) -> Result<()> {
             .into()
     });
     let mut child = zmx()
+        .current_dir(&terminal.cwd)
         .args([
             "attach",
-            "wetware",
+            terminal.name,
             "pi",
             "--session-id",
-            id,
+            &terminal.id,
             "--session-dir",
-            "sessions",
-            "-e",
         ])
+        .arg(env::current_dir()?.join("sessions"))
+        .arg("-e")
         .arg(extension)
         .env("TERM", "xterm-256color")
-        .env("WETWARE_ID", id)
-        .env("WETWARE_SOCKET", env::current_dir()?.join("pi.sock"))
+        .env("WETWARE_ID", &terminal.id)
+        .env("WETWARE_TERMINAL", terminal.name)
+        .env("WETWARE_SOCKET", env::current_dir()?.join(terminal.socket))
         .stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
         .stderr(Stdio::from(slave))

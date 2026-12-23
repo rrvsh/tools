@@ -16,8 +16,10 @@ body{
 button,textarea,h1,small,pre,code{font:inherit;color:inherit;background:none;padding:0;margin:0;border:0}
 button,summary{cursor:pointer}
 :focus-visible{outline:2px solid white;outline-offset:-2px}
-nav{position:relative;overflow:auto;padding:0 0 .5em 1.3ch;align-self:start;max-height:100%}
-nav::before,details[open]::before{
+nav{position:relative;overflow:auto;align-self:start;max-height:100%}
+nav [role=group]{position:relative;padding:0 0 .5em 1.3ch}
+nav [role=group]+[role=group]{margin-top:1em}
+nav [role=group]::before,details[open]::before{
   content:"";position:absolute;left:0;top:.68em;bottom:0;width:1.4ch;
   border:solid var(--pine);border-width:2px 0 2px 2px;pointer-events:none
 }
@@ -88,13 +90,13 @@ article figure pre{margin-bottom:0}
   main{height:100%}
   #directory-toggle{display:grid;flex:none;height:56px;place-items:center;color:var(--sea);position:relative;margin-bottom:10px}
   #directory-toggle svg{position:absolute;left:14px}
-  nav{position:fixed;inset:0 auto 0 0;height:100dvh;width:min(80vw,25ch);background:black;z-index:2;border-right:2px solid var(--pine);padding:1em 1ch 1em 1.7ch;transform:translateX(-100%);visibility:hidden}
+  nav{position:fixed;inset:0 auto 0 0;height:100dvh;width:min(80vw,25ch);background:black;z-index:2;border-right:2px solid var(--pine);padding:1em 1ch 1em .45ch;transform:translateX(-100%);visibility:hidden}
   nav.open{visibility:visible;transform:none}
   @media(prefers-reduced-motion:no-preference){
     nav{transition:transform .16s ease-out,visibility .16s}
     nav.open{transition:transform .16s ease-out}
   }
-  nav::before{left:.45ch;top:1.68em;bottom:auto;height:calc(100% - 3.5em);max-height:var(--bracket)}
+  #close{z-index:1}
   nav.open + main{opacity:.35}
   #directory-toggle:focus-visible{outline-offset:-3px}
   body:has(nav.open)::after{content:"";position:fixed;inset:0;z-index:1}

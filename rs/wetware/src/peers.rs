@@ -73,9 +73,13 @@ impl Config {
             ensure!(label(peer), "invalid peer");
             peers.insert(peer.to_owned(), format!("https://{peer}.{domain}:8445"));
         }
+        // Allow a separate local Serve port during a side-by-side preview.
+        let port = env::var("WETWARE_PORT")
+            .unwrap_or_else(|_| "8445".into())
+            .parse::<u16>()?;
         Ok(Self {
             name: name.into(),
-            origin: format!("https://{dns}:8445"),
+            origin: format!("https://{dns}:{port}"),
             login: Some(login.into()),
             peers,
         })
@@ -84,7 +88,12 @@ impl Config {
 
 // Only the local-agent endpoint is used between hosts. Never forward a
 // browser-supplied URL, redirect, cookie, or identity header to another peer.
-pub async fn local(origin: &str, message: Option<&Message>, status_only: bool) -> Result<Snapshot> {
+pub async fn local(
+    origin: &str,
+    agent: &str,
+    message: Option<&Message>,
+    status_only: bool,
+) -> Result<Snapshot> {
     let mut curl = Command::new("curl");
     curl.kill_on_drop(true)
         .args([
@@ -99,7 +108,7 @@ pub async fn local(origin: &str, message: Option<&Message>, status_only: bool) -
             "4194304",
         ])
         .arg(format!(
-            "{origin}/{}",
+            "{origin}/{}/{agent}",
             if status_only { "status" } else { "local" }
         ))
         .stdout(Stdio::piped())
