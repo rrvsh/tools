@@ -30,6 +30,8 @@ let
             ".pi/agent/skills/zmx/SKILL.md".source = projectRoot + "/agents/skills/zmx/SKILL.md";
             ".pi/agent/skills/zmx/scripts/kill-current.sh".source =
               projectRoot + "/agents/skills/zmx/scripts/kill-current.sh";
+            ".pi/agent/skills/interactive-learning".source =
+              projectRoot + "/agents/skills/interactive-learning";
           };
         }
       ];
