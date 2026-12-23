@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix='pi-fixture-', dir='/tmp') as tmp:
         events.close()
         stream.close()
         request(change, expected=409)
-        path = home / '.config/pi-web/settings.json'
+        path = home / '.config/patina/settings.json'
         assert json.loads(path.read_text()) == change['overrides']
         path.write_text('{')
         await_snapshot(lambda s: s['error'])

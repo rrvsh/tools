@@ -1,12 +1,7 @@
-#[path = "../daemon.rs"]
 mod daemon;
-#[path = "../files.rs"]
 mod files;
-#[path = "../settings.rs"]
 mod settings;
-#[path = "../streaming.rs"]
 mod streaming;
-#[path = "../web.rs"]
 mod web;
 
 use anyhow::{Result, ensure};
@@ -23,9 +18,13 @@ use zmx_picker::{backend::Backend, directory, socket};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("peer") {
-        return daemon::peer();
-    }
+    let tailnet = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => true,
+        [mode] if mode == "--local" => false,
+        [mode] if mode == "peer" => return daemon::peer(),
+        [mode] if mode == "--tailnet" => true,
+        _ => anyhow::bail!("usage: zmx-pickerd [--local | --tailnet | peer]"),
+    };
     let root = directory();
     fs::DirBuilder::new()
         .recursive(true)
@@ -52,7 +51,18 @@ async fn main() -> Result<()> {
     let web = registry.clone();
     // HTTP and HTTPS must serialize edits through the same store, even after retries.
     let settings = settings::Store::start(web::settings_schema());
+    let local = if tailnet {
+        None
+    } else {
+        Some(tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 8454)).await?)
+    };
     tokio::spawn(async move {
+        if let Some(listener) = local {
+            if let Err(error) = web::local(listener, web, settings).await {
+                eprintln!("local web unavailable: {error}");
+            }
+            return;
+        }
         loop {
             if let Err(error) = web::serve(web.clone(), settings.clone()).await {
                 eprintln!("picker web unavailable: {error}");

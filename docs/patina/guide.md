@@ -1,7 +1,9 @@
-# zmx-picker
+# Patina reference
 
-`zmx-picker` is the interactive session browser used by the Tools Fish configuration.
-It replaces the fzf picker while keeping the existing ZMX attach lifecycle.
+[Install and run](../patina.md) · [Settings](#settings) · [Network](#network) · [Files](#local-markdown-files) · [Moving sessions](#live-threads)
+
+Run `zmx-picker` from a terminal outside ZMX. The web interface and the
+terminal use the same discovery service, but the terminal also lists shells.
 
 ## Interface
 
@@ -54,10 +56,9 @@ ZMX access is behind the backend module and currently uses the public CLI. Local
 commands use direct arguments. Remote commands use SSH with quoted arguments and
 connection sharing.
 
-The Fish integration starts the picker in chooser mode, then keeps ownership of
-attach, detach, startup-session cleanup, remote exit handling, and `zmx-murder`.
-The chooser writes its result to a private temporary file so the TUI can continue
-to use the terminal directly.
+For shell integration, `zmx-picker --result-file PATH` returns the chosen
+host and session name on separate lines, plus a third line (`pi`) when
+starting Pi. Supply a private temporary file. The caller owns attachment.
 
 `Ctrl-P` and the web picker share the Rust session plan (host, name, conflict
 checks and `fish -ilC pi` startup) and the destination `zmx-thread` preflight.
@@ -70,10 +71,11 @@ ownership in a command executed on creation, not on an existing session.
 
 ## Configuration
 
-`ZMX_PICKER_HOSTS` is a comma-separated host list. It defaults to
-`alpha,kikir,nemesis` and always includes the local host.
-
-Set `ZMX_PICKER=fzf` to use the previous picker for rollback.
+The local host is always included. `ZMX_PICKER_HOSTS` adds comma-separated
+SSH hostnames. Use trusted short names without usernames, ports or options.
+Set the same list in the daemon and terminal environments. Verify that
+noninteractive SSH can find `zmx-pickerd peer` and `zmx-thread` on each peer.
+The host name must match `hostname -s` and its MagicDNS label for remote files.
 
 On Linux, the packaged `zmx-pickerd` gives each session it starts through
 the thread helper a separate systemd user scope. If the scope cannot start,
@@ -85,20 +87,20 @@ existing ZMX processes. The first restart can still kill sessions created
 under the old service. Finish or save that work first. Detaching alone
 does not move a session out of the service.
 
-## Pi Web settings
+## Settings
 
 **Settings** changes the interface host shown in the dialog. It does not change
-the host running the selected Pi session. Two browsers connected to Alpha
-share Alpha's settings, including when one is reading a Nemesis chat. Both
+the host running the selected Pi session. Two browsers connected to one
+server share settings even when viewing different conversations. Both
 the HTTP and HTTPS interfaces use the same file. No browser storage or sync
 service is needed.
 
 From lowest to highest priority:
 
-1. Built-in values and accepted ranges in [settings.json](settings.json).
-2. `webDefaults` in [the picker module](../../nix/modules/zmx-picker.nix).
-   Rebuild to change these. Nix supplies a read-only JSON file to the daemon.
-3. `~/.config/pi-web/settings.json` on the interface host. This is a plain
+1. Built-in values and accepted ranges in [settings.json](../../apps/patina-web/settings.json).
+2. A defaults JSON file passed in `ZMX_WEB_DEFAULTS`. The [Home Manager module](../../nix/modules/patina.nix)
+   generates this from `webDefaults`.
+3. `~/.config/patina/settings.json` on the interface host. This is a plain
    JSON object of overrides, not a copy of the registry or the export envelope.
 
 ```json
@@ -129,19 +131,14 @@ a line, Ctrl+Enter sends. Opening focus and history size apply on the next
 open. Tool expansion affects new groups. Completion notices change the title
 of a background tab for the selected chat, not the OS notification center.
 
-To exercise the settings API without a live picker, run from this package in
-the dev shell. Set `ZMX_HTMX` and `ZMX_FONT` to the paths in the packaged
-`zmx-pickerd` wrapper. The fixture uses a temporary home, no remote hosts,
-loopback port 18448 and a private Unix socket. Add `--browser` to keep the
-fixture running for manual testing.
+## Network
 
-```sh
-fixture=$(cargo test --locked --no-run --bin zmx-pickerd --message-format=json |
-  jq -r 'select(.executable != null and .profile.test).executable')
-python3 tests/settings_http.py "$fixture"
-```
+By default, `patina` (or `patina --tailnet`) listens on the node’s Tailscale
+IPv4 address, not the LAN. Restrict access to trusted devices before
+starting it. The HTTPS routes below are optional and must be unused.
 
-## Pi web picker
+For an isolated test, `patina --local` binds only to `127.0.0.1:8454`.
+Both modes own the same daemon socket. Do not start a second instance.
 
 Open `https://<node>.<tailnet>.ts.net:8445/` to install the app from the
 browser. The title and launcher name are the local hostname. Direct
@@ -188,7 +185,7 @@ routes on the session host. For direct HTTP:
 The app binds the node's Tailscale IPv4 address, not a wildcard. There is no
 second login or Serve route. Host and origin checks protect browser requests,
 not against authorised tailnet clients. On macOS allow the daemon's incoming
-connections if prompted. NixOS opens 8444 on tailscale0 only.
+connections if prompted. If a firewall is active, restrict 8444 to the Tailscale interface.
 
 ```text
 Ratatui --> private socket --> zmx-pickerd <-- HTTP + SSE <-- browser
@@ -206,7 +203,8 @@ the TUI falls back to CLI discovery without a daemon. Peers run
 The web sidebar keeps every configured host visible. **Connecting** means
 no snapshot yet; **discovery unavailable** means discovery failed, not
 necessarily that the machine is offline. **No chats** means the snapshot
-has no chat rows. Only sessions with chat routes are selectable.
+has no chat rows. Only sessions with chat routes are selectable. A link to `/#chat/<runtime UUID>`
+selects a running agent. It expires when the bridge changes, not on browser refresh.
 
 Only visible ZMX sessions with a fresh Pi heartbeat and matching bridge
 qualify. The extension assigns a new route on reload, resume or fork. It
@@ -235,7 +233,9 @@ an uncertain send. Drafts live in the open page only.
 
 ### Diagnose one host
 
-Run `zmx-picker doctor alpha` (or another configured short hostname, including
+This diagnostic expects Tailscale; local-only mode will not pass its network probes.
+
+Run `zmx-picker doctor laptop` (or another configured short hostname, including
 this machine's `hostname -s`). This noninteractive check shares a six-second
 deadline across all probes. It requests no fleet discovery or explicit repairs.
 As part of its normal housekeeping, `zmx list` may remove stale sockets on
@@ -261,8 +261,8 @@ fails, check its availability on the remote noninteractive PATH.
 In streaming and completed Pi replies, `[label](/absolute/path)` downloads a file and
 `![label](/absolute/path)` shows a preview and a download link. Use
 `%20` for spaces. Images open at full size, audio and video use native
-controls. HTML links open on a separate sandboxed site origin with a
-secondary download. Other non-media types (including SVG) stay download-only.
+controls. HTML previews require the separate sandboxed HTTPS site on port 8446.
+Loopback serves downloads instead. Other non-media types (including SVG) stay download-only.
 
 Older session hosts may leave links inactive until the reply finishes.
 
@@ -296,6 +296,21 @@ The picker lists only running sessions. Closing a terminal detaches its client.
 Exiting the top-level shell, a crash or a reboot leaves no saved picker row.
 Exiting Pi returns to Fish. Pi's own conversation history is independent.
 Unreachable hosts have no cached sessions. **R** refreshes.
+
+For shell moves only, add the following to your interactive Fish configuration:
+
+```fish
+if set -q ZMX_SESSION; and command -sq zmx-thread
+    function __patina_busy --on-event fish_preexec
+        env ZMX_SESSION_PREFIX= zmx set "$ZMX_SESSION" thread_shell=busy 2>/dev/null
+    end
+    function __patina_track --on-event fish_prompt
+        if not jobs -q
+            zmx-thread track 2>/dev/null
+        end
+    end
+end
+```
 
 **m** moves even attached threads. Install the picker, Fish hooks and Pi extension
 on both hosts and restart old shells and Pi processes. The move handshake rejects

@@ -4,14 +4,14 @@ let
 in
 {
   config.flake.modules = {
-    darwin.zmx-picker = {
-      home-manager.sharedModules = [ cfg.modules.homeManager.zmx-picker ];
+    darwin.patina = {
+      home-manager.sharedModules = [ cfg.modules.homeManager.patina ];
     };
-    nixos.zmx-picker = {
+    nixos.patina = {
       networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 8444 ];
-      home-manager.sharedModules = [ cfg.modules.homeManager.zmx-picker ];
+      home-manager.sharedModules = [ cfg.modules.homeManager.patina ];
     };
-    homeManager.zmx-picker =
+    homeManager.patina =
       {
         pkgs,
         lib,
@@ -19,7 +19,7 @@ in
         ...
       }:
       let
-        picker = cfg.packages.${pkgs.stdenv.hostPlatform.system}.zmx-picker;
+        picker = cfg.packages.${pkgs.stdenv.hostPlatform.system}.patina;
         daemon = "${picker}/bin/zmx-pickerd";
         # Only the defaults belong in the store. The daemon owns mutable overrides.
         webDefaults = {
@@ -28,7 +28,7 @@ in
           promptOffset = 12;
           busyEnter = "steer";
         };
-        schema = builtins.fromJSON (builtins.readFile ../../rs/zmx-picker/settings.json);
+        schema = builtins.fromJSON (builtins.readFile ../../apps/patina-web/settings.json);
         valid =
           name: value:
           let
@@ -47,12 +47,28 @@ in
         hosts = config.home.sessionVariables.ZMX_PICKER_HOSTS;
       in
       {
-        home.packages = [ picker ];
-        home.sessionVariables.ZMX_PICKER_HOSTS = lib.mkDefault "alpha,kikir,nemesis";
+        home = {
+          packages = [ picker ];
+          # Seed Patina once, leaving both the rollback copy and any existing Patina settings alone.
+          activation.patinaSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            old="$HOME/.config/pi-web/settings.json"
+            new="$HOME/.config/patina"
+            if [[ -f "$old" && -O "$old" && ! -L "$old" && ! -L "$HOME/.config/pi-web" && ! -L "$HOME/.config" &&
+                  ! -L "$new" && ! -e "$new/settings.json" && ! -L "$new/settings.json" ]] &&
+               [[ "$(${pkgs.coreutils}/bin/stat -c %a:%h "$old")" == 600:1 ]]; then
+              run mkdir -p -m 700 "$new"
+              run ${pkgs.coreutils}/bin/cp -nPT --preserve=mode "$old" "$new/settings.json"
+            fi
+          '';
+          sessionVariables.ZMX_PICKER_HOSTS = lib.mkDefault "alpha,kikir,nemesis";
+        };
         launchd.agents.zmx-pickerd = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
           enable = true;
           config = {
-            ProgramArguments = [ daemon ];
+            ProgramArguments = [
+              daemon
+              "--tailnet"
+            ];
             EnvironmentVariables = {
               ZMX_PICKER_HOSTS = hosts;
               ZMX_WEB_DEFAULTS = toString defaults;
@@ -67,7 +83,7 @@ in
             After = [ "ssh-agent.service" ];
           };
           Service = {
-            ExecStart = daemon;
+            ExecStart = "${daemon} --tailnet";
             Environment = [
               "ZMX_PICKER_HOSTS=${hosts}"
               "ZMX_WEB_DEFAULTS=${defaults}"

@@ -20,8 +20,8 @@ while read -r digest path; do
 done < dependencies.txt
 mkdir "$build"/{classes,dex}
 cp -R assets "$build/web"
-web=../../rs/zmx-picker
-cp "$web"/assets/{app.js,reader.js,settings.js,transcript.js,style.css,settings.css} "$build/web/"
+web=../patina-web
+cp "$web"/assets/{reader.js,transcript.js,style.css,settings.css} "$build/web/"
 cp res/font/cozette_vector.ttf "$build/web/font.ttf"
 if [[ ! -f $out/markdown.tgz ]]; then
   curl -fsSL https://registry.npmjs.org/markdown-it/-/markdown-it-14.1.1.tgz -o "$out/markdown.tgz"

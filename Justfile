@@ -132,7 +132,19 @@ _lint-qml-linux:
 lint-rs:
   cargo clippy --manifest-path rs/Cargo.toml --fix --allow-dirty --all
 
-test: test-fish test-nix test-rb-exact test-rs test-ts
+test: test-fish test-nix test-rb-exact test-rs test-ts test-patina
+
+test-patina flags="":
+  #!/usr/bin/env bash
+  set -euo pipefail
+  python3 -B -m unittest discover -s py -p patina_thread_test.py
+  for file in apps/patina-web/assets/*.js; do node --check "$file"; done
+  node --test apps/patina-web/tests/*.test.cjs
+  fixture=$(cargo test --locked --manifest-path rs/Cargo.toml --no-run --bin zmx-pickerd --message-format=json | jq -r 'select(.executable != null and .profile.test).executable')
+  python3 -B apps/patina-web/tests/settings_http.py "$fixture" {{flags}}
+
+demo-patina:
+  just test-patina --browser
 
 test-rb-exact:
   bash scripts/rb-exact.test.sh

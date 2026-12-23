@@ -8,7 +8,8 @@ let renderFrame, pendingFrame;
 if (window.isSecureContext && "serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => console.warn("Offline launch unavailable"));
 let keyboardOpen = false, connected = false, supportsQueue = false;
-let restore = history.state?.id;
+// A copied fragment may select an advertised runtime, never start a session.
+let restore = history.state?.id || /^#chat\/([a-f0-9-]{36})$/.exec(location.hash)?.[1];
 const drafts = new Map();
 // Editing the next message must not replace an outstanding delivery or its retry key.
 const deliveries = new Map();

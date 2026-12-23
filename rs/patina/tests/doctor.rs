@@ -132,7 +132,7 @@ fn local_doctor_uses_local_socket_and_raw_list_without_ssh() {
     let fixture = Fixture::new();
     let dir = fixture.0.join(".local/state/zmx-threads");
     fs::create_dir_all(&dir).unwrap();
-    let listener = UnixListener::bind(dir.join("picker-v1.sock")).unwrap();
+    let listener = UnixListener::bind(dir.join("patina-v1.sock")).unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut line = String::new();
