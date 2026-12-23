@@ -581,11 +581,20 @@ function zmx-select
     return $status
   end
 
-  if command -sq zmx-picker; and test "$ZMX_PICKER" != fzf
-    __zmx-select-tui $argv
-    return $status
+  # Manual entry and startup should both reopen on detach, not on quit or failure.
+  set -l anchor "$argv[1]"
+  while true
+    if command -sq zmx-picker; and test "$ZMX_PICKER" != fzf
+      __zmx-select-tui "$anchor"
+    else
+      __zmx-select-fzf "$anchor"
+    end
+    or return $status
+    set anchor "$__zmx_selected_session"
   end
+end
 
+function __zmx-select-fzf
   set -l current_host (hostname -s)
   set -l hosts alpha kikir nemesis
   if not contains -- "$current_host" $hosts
@@ -844,11 +853,5 @@ function __zmx_auto_attach --on-event fish_prompt
     return
   end
 
-  set -g __zmx_selected_session
-  while true
-    zmx-select "$__zmx_selected_session"
-    if test $status -eq 130
-      break
-    end
-  end
+  zmx-select
 end
