@@ -20,6 +20,8 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Turn {
     pub role: String,
+    #[serde(default)]
+    pub streaming: bool,
     pub text: String,
 }
 

@@ -1,4 +1,5 @@
 mod agent;
+mod artifact;
 mod peers;
 mod web;
 

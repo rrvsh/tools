@@ -5,7 +5,7 @@ use crate::{
 use askama::Template;
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response, Sse, sse::Event},
@@ -29,6 +29,21 @@ type Failure = StatusCode;
 struct Index<'a> {
     host: &'a str,
     peers: Vec<&'a str>,
+}
+
+#[derive(serde::Deserialize)]
+struct Artifact {
+    path: String,
+}
+
+async fn local_file(
+    State(web): State<Web>,
+    Query(q): Query<Artifact>,
+) -> Result<Response, Failure> {
+    let snapshot = web.agent.view.borrow().clone();
+    crate::artifact::local(q.path, snapshot)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)
 }
 
 async fn index(State(web): State<Web>) -> Html<String> {
@@ -120,12 +135,15 @@ async fn guard(State(web): State<Web>, req: Request, next: Next) -> Response {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".parse().unwrap());
+    headers.entry(header::CONTENT_SECURITY_POLICY).or_insert("default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".parse().unwrap());
     response
 }
 
 pub fn router(config: Config, agent: Agent) -> anyhow::Result<Router> {
     let font = fs::read(env::var("WETWARE_FONT")?)?;
+    let js = std::path::PathBuf::from(env::var("WETWARE_JS")?);
+    let markdown = fs::read(js.join("markdown.js"))?;
+    let remend = fs::read(js.join("remend.js"))?;
     let (readers, _) = watch::channel(());
     let mut views = BTreeMap::from([(config.name.clone(), agent.view.clone())]);
     for (name, origin) in &config.peers {
@@ -161,50 +179,78 @@ pub fn router(config: Config, agent: Agent) -> anyhow::Result<Router> {
         views,
         readers,
     });
-    Ok(Router::new()
-        .route("/", get(index))
-        .route("/events/{host}", get(events))
-        .route("/messages/{host}", post(submit))
-        .route(
-            "/status",
-            get(|State(w): State<Web>| async move {
-                Json(Snapshot {
-                    status: w.agent.view.borrow().status.clone(),
-                    ..Snapshot::default()
-                })
-            }),
-        )
-        .route(
-            "/local",
-            get(|State(w): State<Web>| async move { Json(w.agent.view.borrow().clone()) }).post(
-                |State(w): State<Web>, Json(m): Json<Message>| async move { send(&w, m).await },
-            ),
-        )
-        .route(
-            "/wetware.css",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../assets/wetware.css"),
-                )
-            }),
-        )
-        .route(
-            "/wetware.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../assets/wetware.js"),
-                )
-            }),
-        )
-        .route(
-            "/font.ttf",
-            get(move || async move { ([(header::CONTENT_TYPE, "font/ttf")], font) }),
-        )
-        .layer(DefaultBodyLimit::max(65536))
-        .layer(middleware::from_fn_with_state(web.clone(), guard))
-        .with_state(web))
+    Ok(
+        Router::new()
+            .route("/", get(index))
+            .route(
+                "/markdown.js",
+                get(move || async move { ([(header::CONTENT_TYPE, "text/javascript")], markdown) }),
+            )
+            .route(
+                "/remend.js",
+                get(move || async move { ([(header::CONTENT_TYPE, "text/javascript")], remend) }),
+            )
+            .route(
+                "/file/{host}",
+                get(
+                    |State(web): State<Web>,
+                     Path(name): Path<String>,
+                     Query(q): Query<Artifact>| async move {
+                        if name == web.config.name {
+                            return local_file(State(web), Query(q)).await;
+                        }
+                        let origin = web.config.peers.get(&name).ok_or(StatusCode::NOT_FOUND)?;
+                        crate::artifact::peer(origin, &q.path)
+                            .await
+                            .map_err(|_| StatusCode::NOT_FOUND)
+                    },
+                ),
+            )
+            .route("/file-local", get(local_file))
+            .route("/events/{host}", get(events))
+            .route("/messages/{host}", post(submit))
+            .route(
+                "/status",
+                get(|State(w): State<Web>| async move {
+                    Json(Snapshot {
+                        status: w.agent.view.borrow().status.clone(),
+                        ..Snapshot::default()
+                    })
+                }),
+            )
+            .route(
+                "/local",
+                get(|State(w): State<Web>| async move { Json(w.agent.view.borrow().clone()) })
+                    .post(|State(w): State<Web>, Json(m): Json<Message>| async move {
+                        send(&w, m).await
+                    }),
+            )
+            .route(
+                "/wetware.css",
+                get(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "text/css")],
+                        include_str!("../assets/wetware.css"),
+                    )
+                }),
+            )
+            .route(
+                "/wetware.js",
+                get(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "text/javascript")],
+                        include_str!("../assets/wetware.js"),
+                    )
+                }),
+            )
+            .route(
+                "/font.ttf",
+                get(move || async move { ([(header::CONTENT_TYPE, "font/ttf")], font) }),
+            )
+            .layer(DefaultBodyLimit::max(65536))
+            .layer(middleware::from_fn_with_state(web.clone(), guard))
+            .with_state(web),
+    )
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ export default function wetware(pi: ExtensionAPI) {
 
   function publish() {
     if (!context || !channel?.writable || channel.connecting || channel.writableNeedDrain) return;
-    const turns: {role: string; text: string}[] = [];
+    const turns: {role: string; text: string; streaming?: boolean}[] = [];
     let remaining = 240000;
     const branch = context.sessionManager.getBranch();
     for (let i = branch.length - 1; i >= 0 && remaining > 0 && turns.length < 100; i--) {
@@ -34,7 +34,7 @@ export default function wetware(pi: ExtensionAPI) {
       remaining -= text.length;
     }
     turns.reverse();
-    if (live) turns.push({role:"assistant", text:live.slice(0,64000)});
+    if (live) turns.push({role:"assistant", text:live.slice(0,64000), streaming:true});
     const status = blocked || compacting ? "waiting" : starting || !context.isIdle() || context.hasPendingMessages() ? "working" : "idle";
     channel.write(JSON.stringify({runtime, status, turns}) + "\n");
   }
