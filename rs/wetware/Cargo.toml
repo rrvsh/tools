@@ -1,0 +1,20 @@
+[package]
+name = "wetware"
+version = "0.1.0"
+edition = "2024"
+description = "One persistent Pi terminal per machine"
+license = "MIT"
+repository = "https://github.com/rrvsh/tools"
+publish = false
+keywords = ["zmx", "terminal", "pi"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+anyhow = "1"
+askama = "0.16.1"
+axum = "0.8.9"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
