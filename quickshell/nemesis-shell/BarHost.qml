@@ -9,6 +9,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Mpris
+import Quickshell.Services.Pipewire
 import Quickshell.Wayland
 
 Scope {
@@ -236,6 +237,9 @@ Scope {
             Region {
                 item: paletteTrigger
             }
+            Region {
+                item: volumeControl
+            }
         }
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.namespace: "nemesis-shell-chrome"
@@ -244,6 +248,19 @@ Scope {
             top: true
             left: true
             right: true
+        }
+
+        PwObjectTracker {
+            objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
+        }
+
+        VolumeControl {
+            id: volumeControl
+
+            anchors.right: currentTime.left
+            anchors.rightMargin: 8
+            height: chromeWindow.height
+            audio: Pipewire.defaultAudioSink?.audio ?? null
         }
 
         Text {
