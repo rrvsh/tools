@@ -21,8 +21,7 @@ ZMX_SESSION_PREFIX= zmx set . title=<short-descriptive-name>
 
 The ZMX title extension displays this label in Pi's footer. This does not change Pi's generated thread title or the underlying timestamp-based ZMX session name.
 
-## Kill the current session and its containing shell
+## End only the current ZMX session
 
-This is used when ending off a thread or `zmx` session.
-This could be conditional e.g. after a task is complete.
-Run `scripts/kill-current.sh` relative to this skill directory.
+Only the top-level agent may do this, on explicit request. Run `scripts/kill-current.sh` without arguments relative to this skill directory.
+If it fails, stop and report the error. Never signal a parent process or try to close the outer shell. The parent may be the user service manager.
