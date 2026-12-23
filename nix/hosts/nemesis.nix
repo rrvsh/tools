@@ -88,6 +88,16 @@ in
             };
           }
         ];
+        hardware.bluetooth.enable = true;
+        # Request stereo playback for the Baseus without publishing its Bluetooth address.
+        services.pipewire.wireplumber.extraConfig."51-baseus-headphones" = {
+          "monitor.bluez.rules" = [
+            {
+              matches = [ { "device.alias" = "Baseus Encok D02 Pro"; } ];
+              actions.update-props."bluez5.auto-connect" = [ "a2dp_sink" ];
+            }
+          ];
+        };
         hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
         # Keep parallel Nix builds from exhausting memory while the 8 GiB Windows VM is running.
         nix.settings = {
