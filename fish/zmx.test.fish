@@ -75,36 +75,71 @@ assert_equal (printf 'test\t\t\ttest: unreachable') "$unreachable_status" 'unrea
 
 set -l zmx_log "$stub_directory/zmx.log"
 set -l current_host (hostname -s)
-printf '#!/bin/sh\nprintf "args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\ncase "$1" in\n  attach) exit 0 ;;\n  list) printf "source\\ntarget\\n" ;;\nesac\n' >"$stub_directory/zmx"
-printf '#!/bin/sh\nprintf "picker args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = --result-file ]; then\n    shift\n    printf "%%s\\ntarget\\n%%s\\n" "$ZMX_TEST_HOST" "$ZMX_TEST_ACTION" >"$1"\n    exit 0\n  fi\n  shift\ndone\nexit 2\n' >"$stub_directory/zmx-picker"
+printf '#!/bin/sh\nprintf "args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\ncase "$1" in\n  attach) exit "${ZMX_TEST_ATTACH_STATUS:-0}" ;;\n  list) printf "source\\ntarget\\n" ;;\nesac\n' >"$stub_directory/zmx"
+printf '#!/bin/sh\nprintf "picker args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\nif [ -f "$ZMX_TEST_LOG.selected" ]; then exit "${ZMX_TEST_QUIT_STATUS:-0}"; fi\ntouch "$ZMX_TEST_LOG.selected"\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = --result-file ]; then\n    shift\n    printf "%%s\\ntarget\\n%%s\\n" "$ZMX_TEST_HOST" "$ZMX_TEST_ACTION" >"$1"\n    exit 0\n  fi\n  shift\ndone\nexit 2\n' >"$stub_directory/zmx-picker"
 printf '#!/bin/sh\nexit 1\n' >"$stub_directory/ssh"
 command chmod +x "$stub_directory/zmx" "$stub_directory/zmx-picker" "$stub_directory/ssh"
 set -lx ZMX_TEST_LOG "$zmx_log"
 set -lx ZMX_TEST_HOST "$current_host"
 set -lx XDG_RUNTIME_DIR "$stub_directory/runtime"
 set -e ZMX_SESSION
+set -e ZMX_NO_AUTO_ATTACH
+set -lx ZMX_PICKER tui
 
+# q leaves an empty result file. Re-enter manually, detach, then quit again.
+touch "$zmx_log.selected"
+__zmx_auto_attach
+assert_equal 1 (count (string match 'picker args=--anchor  --result-file *' <"$zmx_log")) 'startup opens the picker once'
+assert_equal 0 (count (string match 'args=attach *' <"$zmx_log")) 'startup quit leaves a bare shell'
+
+command rm "$zmx_log.selected"
 printf '' >"$zmx_log"
-zmx-select "$current_host/source"
-assert_equal 0 $status 'picker attaches to a selected local session'
-set -l tui_invocation (string match 'picker args=*' (string split \n -- (string collect <"$zmx_log")))
-assert_equal 1 (string match -q "picker args=--anchor $current_host/source --result-file *" -- "$tui_invocation"; and echo 1; or echo 0) 'TUI picker is the default when installed'
+zmx-select
+assert_equal 130 $status 'manual picker ends on quit after detach'
+set -l tui_invocation (string match 'picker args=*' <"$zmx_log")
+assert_equal 2 (count $tui_invocation) 'detach reopens the picker once'
+assert_equal 1 (count (string match 'picker args=--anchor  --result-file *' -- "$tui_invocation[1]")) 'manual picker starts without an anchor'
+assert_equal 1 (count (string match "picker args=--anchor $current_host/target --result-file *" -- "$tui_invocation[2]")) 'detach focuses the selected session'
 set -l selected_attach (string match 'args=attach target' (string split \n -- (string collect <"$zmx_log")))
 assert_equal 'args=attach target' "$selected_attach" 'picker attaches to the selected session'
 set -l source_kill (string match 'args=kill source' (string split \n -- (string collect <"$zmx_log")))
 assert_equal 0 (count $source_kill) 'switching sessions does not clean up the previous session'
 
+command rm "$zmx_log.selected"
+printf '' >"$zmx_log"
 set -lx ZMX_TEST_ACTION pi
+set -lx ZMX_TEST_QUIT_STATUS 130
 zmx-select "$current_host/source"
+assert_equal 130 $status 'explicit cancellation stops the picker'
+assert_equal 1 (count (string match "picker args=--anchor $current_host/source --result-file *" <"$zmx_log")) 'explicit anchor overrides previous selection'
 set -l pi_attach (string match 'args=attach target fish *' (string split \n -- (string collect <"$zmx_log")))
 assert_equal 'args=attach target fish -ilC pi' "$pi_attach" 'Ctrl-P starts Pi in interactive Fish'
 
-printf '#!/bin/sh\nprintf "picker args=%%s\\n" "$*" >>"$ZMX_TEST_LOG"\nexit 130\n' >"$stub_directory/zmx-picker"
+set ZMX_TEST_QUIT_STATUS 2
+zmx-select
+assert_equal 2 $status 'picker failure propagates'
+
+command rm "$zmx_log.selected"
 printf '' >"$zmx_log"
-__zmx_auto_attach
-set -l startup_picker (string match 'picker args=*' (string split \n -- (string collect <"$zmx_log")))
-assert_equal 1 (string match -q 'picker args=--anchor  --result-file *' -- "$startup_picker"; and echo 1; or echo 0) 'interactive shell opens the picker before attaching a session'
-set -l startup_attach (string match 'args=attach *' (string split \n -- (string collect <"$zmx_log")))
-assert_equal 0 (count $startup_attach) 'interactive shell does not create a session before the picker'
+set -lx ZMX_TEST_ATTACH_STATUS 3
+zmx-select
+assert_equal 3 $status 'attach failure propagates'
+assert_equal 1 (count (string match 'picker args=--anchor  --result-file *' <"$zmx_log")) 'fresh invocation resets anchor and stops on attach failure'
+
+# The fallback owns its rename/retry UI, but shares the same detach loop.
+function __zmx-select-fzf
+  if test "$__zmx_selected_session" = fallback/target
+    assert_equal fallback/target "$argv[1]" 'fzf receives the selected anchor'
+    return 130
+  end
+  set -g __zmx_selected_session fallback/target
+end
+set ZMX_PICKER fzf
+zmx-select
+assert_equal 130 $status 'fzf reopens with the selected anchor'
+
+set -lx ZMX_SESSION source
+zmx-select
+assert_equal 1 (count (string match 'args=detach' <"$zmx_log")) 'in-session selection only detaches'
 
 printf 'zmx fish tests passed\n'

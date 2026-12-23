@@ -25,7 +25,7 @@ jobs:
           - .#nixosConfigurations.hermes.config.system.build.toplevel
           - .#nixosConfigurations.nemesis.config.system.build.toplevel
         include:
-          - target: .#nixosConfigurations.kikir-vm.config.system.build.toplevel
+          - target: .#nixosConfigurations.clio.config.system.build.toplevel
             runner: ubuntu-24.04-arm
             # Use the guest's agent package cache instead of the x86 CUDA cache.
             cache: https://cache.numtide.com
@@ -39,7 +39,7 @@ jobs:
 
       - name: Install Nix
         timeout-minutes: 5
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: |
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}

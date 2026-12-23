@@ -1,5 +1,16 @@
 # common tools
 
+# Local macOS inventory. No installs, cleanup or activation.
+audit:
+  /Library/Developer/CommandLineTools/usr/bin/python3 scripts/audit-darwin.py
+
+# Sample macOS Secure Input. Exit 0 for stable state, 1 if changed or unavailable.
+secure-input:
+  /Library/Developer/CommandLineTools/usr/bin/python3 -B scripts/secure-input.py
+
+test-secure-input:
+  /Library/Developer/CommandLineTools/usr/bin/python3 -B scripts/secure-input.test.py
+
 watch-site:
   bacon run -- --manifest-path rs/Cargo.toml --package site
 
@@ -62,6 +73,13 @@ verify-system host revision:
 
 test-verify-system:
   bash scripts/verify-system.test.sh
+
+# Inspect bounded local Linux journal windows without elevating privileges.
+previous-boot:
+  @python3 -B scripts/previous-boot.py
+
+test-previous-boot:
+  python3 -B scripts/previous-boot.test.py
 
 # checks
 
@@ -187,6 +205,11 @@ _generate-age-keys-macos:
     > "$HOME/Library/Application Support/sops/age/keys.txt"
   printf "age pubkey: %s\n" \
       $(age-keygen -y "$HOME/Library/Application Support/sops/age/keys.txt")
+
+# Run on Kikir. The legacy SSH alias works until the Mac switches.
+[positional-arguments]
+enroll-clio alias="clio":
+  node scripts/enroll-clio.mjs "$1"
 
 generate-ssh-pubkey:
   ssh-keygen -f $HOME/.ssh/id_ed25519 -y > $HOME/.ssh/id_ed25519.pub

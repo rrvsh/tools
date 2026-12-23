@@ -188,7 +188,11 @@ in
       };
     };
     modules.darwin.profile-graphical =
-      { pkgs, ... }:
+      {
+        hostName,
+        pkgs,
+        ...
+      }:
       {
         imports = with cfg.modules.darwin; [
           graphicalKeybinds
@@ -203,8 +207,8 @@ in
           activationScripts.extraActivation.text = ''
             echo >&2 "disabling sleep..."
             sudo pmset -a disablesleep 1
-            echo >&2 "disabling display sleep..."
-            sudo pmset -a displaysleep 0
+            # Alpha stays reachable but its display can sleep while the VM runs.
+            sudo pmset -a displaysleep ${if hostName == "alpha" then "10" else "0"}
           '';
           defaults = {
             dock.autohide = true;
@@ -226,10 +230,7 @@ in
         home-manager.sharedModules = [
           inputs.mac-app-util.homeManagerModules.default
           {
-            home.packages = with pkgs; [
-              alt-tab-macos
-              monitorcontrol
-            ];
+            home.packages = [ pkgs.monitorcontrol ] ++ lib.optional (hostName != "alpha") pkgs.alt-tab-macos;
             # mac-app-util needs the linked app directory to create Spotlight-indexed trampolines.
             targets.darwin.copyApps.enable = lib.mkForce false;
             targets.darwin.linkApps.enable = true;

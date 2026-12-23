@@ -46,6 +46,18 @@ export default function (pi: ExtensionAPI) {
     pi.events.emit("bg-tasks:status", { running });
   });
 
+  pi.events.on("bg-tasks:prepare-move", (raw) => {
+    const { tasks, stops } = raw as {
+      tasks: { id: string; toolCallId: string }[];
+      stops: Promise<void>[];
+    };
+    for (const job of reg.jobs.values()) {
+      if (job.status !== "running" || !job.isBackgrounded) continue;
+      tasks.push({ id: job.id, toolCallId: job.toolCallId });
+      stops.push(terminateJobSilently(reg, job, "session_shutdown"));
+    }
+  });
+
   pi.on("input", (event) => {
     if (event.streamingBehavior !== "steer") return;
     for (const slot of reg.foreground.values()) slot.requestPause("steer");

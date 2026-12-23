@@ -80,6 +80,11 @@ in
             # The drain service's jq isn't on the PATH inherited by Pi's shell tools.
             programs.pi-coding-agent.extraPackages = [ pkgs.jq ];
             programs.browse.remoteHosts = [ "kikir" ];
+            # ActivityWatch starts at user login, before Hyprland imports WAYLAND_DISPLAY.
+            systemd.user.services.activitywatch-watcher-aw-watcher-window-wayland = {
+              Install.WantedBy = lib.mkForce [ "hyprland-session.target" ];
+              Unit.PartOf = [ "hyprland-session.target" ];
+            };
           }
         ];
         hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;

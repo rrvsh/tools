@@ -7,6 +7,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Services.Pipewire
 import Quickshell.Wayland
 
 Scope {
@@ -205,10 +206,10 @@ Scope {
         focusable: false
         mask: Region {
             Region {
-                item: currentTime
+                item: paletteTrigger
             }
             Region {
-                item: paletteTrigger
+                item: volumeControl
             }
         }
         WlrLayershell.layer: WlrLayer.Overlay
@@ -218,6 +219,19 @@ Scope {
             top: true
             left: true
             right: true
+        }
+
+        PwObjectTracker {
+            objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
+        }
+
+        VolumeControl {
+            id: volumeControl
+
+            anchors.right: currentTime.left
+            anchors.rightMargin: 8
+            height: chromeWindow.height
+            audio: Pipewire.defaultAudioSink?.audio ?? null
         }
 
         Text {

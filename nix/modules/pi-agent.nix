@@ -7,9 +7,15 @@
 let
   cfg = config.flake;
   osModule =
-    { primaryUser, ... }:
     {
-      sops.secrets."pi/venice-api-key" = {
+      lib,
+      primaryUser,
+      systemKind,
+      ...
+    }:
+    {
+      # Desktop guests have independent identities, not access to the fleet API key.
+      sops.secrets."pi/venice-api-key" = lib.mkIf (systemKind != "guest") {
         sopsFile = projectRoot + "/sops/pi.yaml";
         owner = primaryUser.name;
         mode = "0400";
@@ -18,10 +24,14 @@ let
         cfg.modules.homeManager.pi-agent
         {
           home.file = {
+            ".pi/agent/skills/musicgrabber/SKILL.md".source =
+              projectRoot + "/agents/skills/musicgrabber/SKILL.md";
             ".pi/agent/skills/pr-babysit/SKILL.md".source = projectRoot + "/agents/skills/pr-babysit/SKILL.md";
             ".pi/agent/skills/zmx/SKILL.md".source = projectRoot + "/agents/skills/zmx/SKILL.md";
             ".pi/agent/skills/zmx/scripts/kill-current.sh".source =
               projectRoot + "/agents/skills/zmx/scripts/kill-current.sh";
+            ".pi/agent/skills/interactive-learning".source =
+              projectRoot + "/agents/skills/interactive-learning";
           };
         }
       ];
@@ -55,14 +65,23 @@ in
             (projectRoot + /patches/pi-session-index.patch)
             (projectRoot + /patches/pi-status-alignment.patch)
           ];
-          postPatch = (old.postPatch or "") + ''
-            substituteInPlace dist/modes/interactive/components/session-selector.js \
-              --replace-fail 'scope = "current";' 'scope = "all";' \
-              --replace-fail '// Start loading current sessions immediately' \
-                '// Start loading the configured scope immediately' \
-              --replace-fail 'void this.loadScope("current");' \
-                'void this.loadScope(this.scope);'
-          '';
+          postPatch =
+            (old.postPatch or "")
+            + ''
+              substituteInPlace dist/modes/interactive/components/session-selector.js \
+                --replace-fail 'scope = "current";' 'scope = "all";' \
+                --replace-fail '// Start loading current sessions immediately' \
+                  '// Start loading the configured scope immediately' \
+                --replace-fail 'void this.loadScope("current");' \
+                  'void this.loadScope(this.scope);'
+            ''
+            + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              # Pi prefers its cached fd over PATH, even when NixOS cannot load it.
+              substituteInPlace dist/utils/tools-manager.js \
+                --replace-fail 'export function getToolPath(tool) {' \
+                  'export function getToolPath(tool) {
+                  if (tool === "fd") return "${lib.getExe pkgs.fd}";'
+            '';
         });
       in
       {
@@ -84,6 +103,8 @@ in
           package = piPackage;
           extraPackages = [
             pkgs.nodejs_22
+            pkgs.python3
+            pkgs.git
             piSessionIndex
           ];
           settings = {
@@ -118,7 +139,7 @@ in
               (pkgs.replaceVars (projectRoot + "/pi/extensions/bg-tasks.ts") {
                 bgTasks = "${config.home.homeDirectory}/.pi/agent/npm/node_modules/pi-bg-tasks/extensions/bg-tasks";
               })
-              (projectRoot + "/pi/extensions/zmx-status.ts")
+              "${projectRoot + "/pi/extensions"}/zmx-status.ts"
               # The auto-discovered bootstrap registers the same reload_runtime tool.
               "-extensions/night-reload.ts"
               # Keep the sibling status reader available for the relative import.

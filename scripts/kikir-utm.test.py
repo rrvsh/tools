@@ -1,4 +1,4 @@
-"""Exercise the packaged command against a disposable copy of a pilot plist only."""
+"""Exercise the packaged command against a disposable copy of the guest plist only."""
 
 import copy
 from pathlib import Path

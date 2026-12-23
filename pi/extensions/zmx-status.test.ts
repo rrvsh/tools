@@ -67,11 +67,12 @@ test("publishes and clears canonical ZMX labels", async () => {
         "pi_subagents=2",
         "pi_bg_tasks=3",
         "pi_compacting=1",
+        "pi_prompt=0",
       ],
       prefix: "",
     },
     {
-      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting="],
+      args: ["set", "work-api", "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting=", "pi_prompt="],
       prefix: "",
     },
   ]);
@@ -142,7 +143,7 @@ test("tracks working, prompts, settlement, heartbeats, and shutdown", async () =
     assert.equal(updates.at(-1)?.state, "working");
 
     await invoke(handlers, "ui_prompt_start");
-    assert.equal(updates.at(-1)?.state, "waiting");
+    assert.equal(updates.at(-1)?.state, "working");
 
     await invoke(handlers, "ui_prompt_end");
     assert.equal(updates.at(-1)?.state, "working");

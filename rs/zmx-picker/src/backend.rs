@@ -8,37 +8,175 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug, Eq, Hash)]
 pub struct SessionKey {
     pub host: String,
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
+pub struct SessionPlan {
+    pub key: SessionKey,
+    pub launch_pi: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum CreationError {
+    Invalid(&'static str),
+    Conflict(&'static str),
+}
+
+impl SessionPlan {
+    pub fn new<'a>(
+        host: &str,
+        input: &str,
+        launch_pi: bool,
+        mut sessions: impl Iterator<Item = &'a Session>,
+        retry: Option<&str>,
+    ) -> Result<Self, CreationError> {
+        use CreationError::{Conflict, Invalid};
+        let name = input.trim();
+        if name.is_empty() {
+            return Err(Invalid("Session name cannot be empty."));
+        }
+        if launch_pi {
+            if name.len() > 64 {
+                return Err(Invalid("Use at most 64 UTF-8 bytes."));
+            }
+            if matches!(name, "." | "..")
+                || name.starts_with('-')
+                || name.contains('/')
+                || input.chars().any(char::is_control)
+            {
+                return Err(Invalid(
+                    "Use a printable name without / or a leading dash, not . or ..",
+                ));
+            }
+        }
+        if let Some(session) = sessions.find(|s| s.key.host == host && s.key.name == name) {
+            if session.state == AgentState::Pending {
+                return Err(Conflict("Move unconfirmed. Inspect both hosts first."));
+            }
+            // A possible retry still has to prove ownership under the destination lock.
+            if launch_pi && (retry.is_none() || session.pi_creation.as_deref() != retry) {
+                return Err(Conflict("Session name already taken."));
+            }
+        }
+        Ok(Self {
+            key: SessionKey {
+                host: host.into(),
+                name: name.into(),
+            },
+            launch_pi,
+        })
+    }
+
+    pub fn attach(key: SessionKey) -> Self {
+        Self {
+            key,
+            launch_pi: false,
+        }
+    }
+
+    pub fn startup(&self) -> &'static [&'static str] {
+        // Fish runs Pi after login configuration and stays interactive when Pi exits.
+        if self.launch_pi {
+            &["fish", "-ilC", "pi"]
+        } else {
+            &[]
+        }
+    }
+
+    pub fn chooser_result(&self) -> String {
+        let mut result = format!("{}\n{}\n", self.key.host, self.key.name);
+        if let Some(action) = self.startup().last() {
+            result.push_str(action);
+            result.push('\n');
+        }
+        result
+    }
+
+    pub fn helper_name(&self) -> String {
+        // SSH passes a command string to the login shell (which may itself be Fish).
+        self.key
+            .name
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Copy, Debug, Eq)]
 pub enum AgentState {
     Waiting,
     Working,
     Idle,
+    Pending,
 }
 
-#[derive(Clone, Debug)]
+impl Session {
+    pub fn label(&self) -> &'static str {
+        state_label(self.state)
+    }
+    pub fn marker(&self) -> &'static str {
+        // Web lists only live Pi sessions. Show main-thread availability first.
+        if self.compacting || self.state == AgentState::Working {
+            "●"
+        } else if self.background > 0 || self.subagents > 0 {
+            "◆"
+        } else {
+            "!"
+        }
+    }
+}
+
+impl HostSnapshot {
+    pub fn live_count(&self) -> usize {
+        self.sessions.iter().filter(|s| s.chat.is_some()).count()
+    }
+}
+
+impl AgentState {
+    pub fn marker(self, jobs: usize) -> &'static str {
+        if jobs > 0 {
+            return "◆";
+        }
+        match self {
+            Self::Waiting | Self::Pending => "!",
+            Self::Working => "●",
+            Self::Idle => "·",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub struct Session {
     pub key: SessionKey,
     pub title: String,
     pub clients: usize,
     pub state: AgentState,
     pub active_jobs: usize,
+    pub background: usize,
+    pub subagents: usize,
+    pub compacting: bool,
+    pub move_token: String,
+    #[serde(default)]
+    pub pi_creation: Option<String>,
+    pub pi_pid: Option<u32>,
+    pub chat: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub enum HostState {
     Connecting,
     Reachable,
     Unreachable(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub struct HostSnapshot {
     pub name: String,
     pub local: bool,
@@ -61,7 +199,12 @@ impl Backend {
         if !output.status.success() {
             bail!("hostname -s failed");
         }
-        let local_host = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Ok(Self::with_local_host(
+            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        ))
+    }
+
+    pub(crate) fn with_local_host(local_host: String) -> Self {
         let configured =
             std::env::var("ZMX_PICKER_HOSTS").unwrap_or_else(|_| "alpha,kikir,nemesis".to_owned());
         let mut hosts = vec![local_host.clone()];
@@ -74,7 +217,11 @@ impl Backend {
                 hosts.push(host.to_owned());
             }
         }
-        Ok(Self { local_host, hosts })
+        Self { local_host, hosts }
+    }
+
+    pub(crate) fn has_host(&self, host: &str) -> bool {
+        self.hosts.iter().any(|known| known == host)
     }
 
     pub fn local_host(&self) -> &str {
@@ -100,7 +247,9 @@ impl Backend {
             let host = host.clone();
             let tx = tx.clone();
             thread::spawn(move || {
-                let _ = tx.send(load_host(host, local));
+                let snapshot = crate::registry_snapshot(&host, local)
+                    .unwrap_or_else(|| load_host(host, local));
+                let _ = tx.send(snapshot);
             });
         }
         rx
@@ -119,22 +268,40 @@ impl Backend {
         Ok(rows[start..].join("\n"))
     }
 
-    pub fn attach(&self, key: &SessionKey, launch_pi: bool) -> Result<()> {
+    pub fn preflight_pi(&self, plan: &SessionPlan) -> Result<()> {
+        let command = self.command(&plan.key, "zmx-thread", &["check-pi", &plan.helper_name()]);
+        let output = output_with_timeout(command, Duration::from_secs(10))?
+            .context("Pi preflight timed out; check the destination.")?;
+        let reply = if output.status.success() {
+            output.stdout.as_slice()
+        } else {
+            &[]
+        };
+        check_pi_reply(reply)
+    }
+
+    pub fn attach(&self, plan: &SessionPlan) -> Result<()> {
+        let key = &plan.key;
         let mut args = vec!["attach", key.name.as_str()];
-        if launch_pi {
-            // Fish runs Pi after login configuration and stays interactive when Pi exits.
-            args.extend(["fish", "-ilC", "pi"]);
-        }
+        args.extend(plan.startup());
         let status = if key.host == self.local_host {
             Command::new("env")
                 .args(["ZMX_SESSION_PREFIX=", "zmx"])
                 .args(&args)
                 .status()
         } else {
+            let remote = if plan.launch_pi {
+                let name = plan.helper_name();
+                let mut args = vec!["attach-pi", name.as_str()];
+                args.extend(plan.startup());
+                remote_command("zmx-thread", &args)
+            } else {
+                remote_command("zmx", &args)
+            };
             Command::new("ssh")
                 .args(ssh_options(true))
                 .arg(&key.host)
-                .arg(remote_zmx(&args))
+                .arg(remote)
                 .status()
         }
         .with_context(|| format!("could not attach to {}/{}", key.host, key.name))?;
@@ -153,6 +320,19 @@ impl Backend {
         Ok(())
     }
 
+    pub fn manage(&self, session: &Session, action: &str, target: Option<&str>) -> Result<()> {
+        let key = &session.key;
+        let mut args = vec![action, &key.name, &session.move_token];
+        args.extend(target);
+        let command = self.command(key, "zmx-thread", &args);
+        let output = output_with_timeout(command, Duration::from_secs(100))?
+            .context("Timed out; inspect both hosts")?;
+        if !output.status.success() {
+            bail!("{}", concise_error(&output));
+        }
+        Ok(())
+    }
+
     pub fn kill(&self, key: &SessionKey) -> Result<()> {
         let output = self.run(key, &["kill", &key.name])?;
         if !output.status.success() {
@@ -162,7 +342,7 @@ impl Backend {
     }
 
     fn run(&self, key: &SessionKey, args: &[&str]) -> Result<Output> {
-        self.command(key, args)?
+        self.command(key, "zmx", args)
             .output()
             .with_context(|| format!("could not run zmx on {}", key.host))
     }
@@ -173,26 +353,35 @@ impl Backend {
         args: &[&str],
         timeout: Duration,
     ) -> Result<Option<Output>> {
-        let command = self.command(key, args)?;
+        let command = self.command(key, "zmx", args);
         output_with_timeout(command, timeout)
             .with_context(|| format!("could not run zmx on {}", key.host))
     }
 
-    fn command(&self, key: &SessionKey, args: &[&str]) -> Result<Command> {
+    fn command(&self, key: &SessionKey, program: &str, args: &[&str]) -> Command {
         let mut command = if key.host == self.local_host {
             let mut command = Command::new("env");
-            command.args(["ZMX_SESSION_PREFIX=", "zmx"]).args(args);
+            command.args(["ZMX_SESSION_PREFIX=", program]).args(args);
             command
         } else {
             let mut command = Command::new("ssh");
             command
                 .args(ssh_options(false))
                 .arg(&key.host)
-                .arg(remote_zmx(args));
+                .arg(remote_command(program, args));
             command
         };
         command.stdin(Stdio::null());
-        Ok(command)
+        command
+    }
+}
+
+fn check_pi_reply(reply: &[u8]) -> Result<()> {
+    match reply {
+        b"pi-ready-v1\n" => Ok(()),
+        b"conflict\n" => bail!("Session name taken or move pending."),
+        b"invalid\n" => bail!("Use a shorter, printable session name."),
+        _ => bail!("Cannot verify Pi creation; check the host and update zmx-thread there."),
     }
 }
 
@@ -247,19 +436,23 @@ fn join_pipe(reader: JoinHandle<io::Result<Vec<u8>>>, stream: &'static str) -> R
         .with_context(|| format!("could not read child {stream}"))
 }
 
-fn load_host(host: String, local: bool) -> HostSnapshot {
-    let output = if local {
-        Command::new("env")
-            .args(["ZMX_SESSION_PREFIX=", "zmx", "list"])
-            .stderr(Stdio::piped())
-            .output()
+pub fn load_host(host: String, local: bool) -> HostSnapshot {
+    let run = |command: Command| {
+        output_with_timeout(command, Duration::from_secs(6))
+            .and_then(|out| out.context("discovery timed out"))
+    };
+    let mut command = if local {
+        Command::new("zmx-thread")
     } else {
         Command::new("ssh")
-            .args(ssh_options(false))
-            .arg(&host)
-            .arg("env ZMX_SESSION_PREFIX= zmx list")
-            .output()
     };
+    if local {
+        command.arg("list");
+    } else {
+        command.args(ssh_options(false)).arg(&host)
+            .arg("sh -c 'if command -v zmx-thread >/dev/null; then zmx-thread list; else env ZMX_SESSION_PREFIX= zmx list; fi'");
+    }
+    let output = run(command);
     match output {
         Ok(output) if output.status.success() => HostSnapshot {
             sessions: parse_sessions(&host, &String::from_utf8_lossy(&output.stdout)),
@@ -268,16 +461,16 @@ fn load_host(host: String, local: bool) -> HostSnapshot {
             state: HostState::Reachable,
         },
         Ok(output) => HostSnapshot {
+            sessions: Vec::new(),
             name: host,
             local,
             state: HostState::Unreachable(concise_error(&output)),
-            sessions: Vec::new(),
         },
         Err(error) => HostSnapshot {
+            sessions: Vec::new(),
             name: host,
             local,
             state: HostState::Unreachable(error.to_string()),
-            sessions: Vec::new(),
         },
     }
 }
@@ -299,14 +492,28 @@ fn parse_sessions(host: &str, output: &str) -> Vec<Session> {
 }
 
 fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
-    let fields = line
-        .trim()
+    let fields = session_fields(line).flatten().collect();
+    session_from_fields(host, &fields, now)
+}
+
+pub(crate) fn session_fields(line: &str) -> impl Iterator<Item = Option<(&str, &str)>> {
+    line.trim()
         .trim_start_matches('→')
         .trim()
         .split('\t')
-        .filter_map(|field| field.split_once('='))
-        .collect::<HashMap<_, _>>();
-    if fields.get("picker") == Some(&"hidden") {
+        .map(|field| field.split_once('='))
+}
+
+pub(crate) fn session_from_fields(
+    host: &str,
+    fields: &HashMap<&str, &str>,
+    now: u64,
+) -> Option<Session> {
+    // Older peers can still advertise non-live recovery rows.
+    if fields.get("picker") == Some(&"hidden")
+        || (fields.contains_key("saved")
+            && (fields.get("saved") != Some(&"pending") || !fields.contains_key("pid")))
+    {
         return None;
     }
     let name = fields
@@ -334,31 +541,56 @@ fn parse_session(host: &str, line: &str, now: u64) -> Option<Session> {
     } else {
         AgentState::Idle
     };
-    let active_jobs = if fresh {
-        ["pi_subagents", "pi_bg_tasks"]
-            .iter()
-            .filter_map(|key| {
-                fields
-                    .get(key)
-                    .and_then(|value| value.parse::<usize>().ok())
-            })
-            .fold(
-                usize::from(fields.get("pi_compacting") == Some(&"1")),
-                usize::saturating_add,
-            )
-    } else {
-        0
+    let count = |label: &str| -> usize {
+        fields
+            .get(label)
+            .filter(|_| fresh)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0)
     };
+    let background = count("pi_bg_tasks");
+    let subagents = count("pi_subagents");
+    let compacting = count("pi_compacting") == 1;
+    let active_jobs = background
+        .saturating_add(subagents)
+        .saturating_add(usize::from(compacting));
     Some(Session {
+        background,
+        subagents,
+        compacting,
         key: SessionKey {
             host: host.to_owned(),
             name,
         },
         title,
         clients,
-        state,
+        pi_creation: fields.get("pi_creation").map(|id| (*id).to_owned()),
+        pi_pid: fields
+            .get("pi_pid")
+            .and_then(|s| s.parse().ok())
+            .filter(|pid| {
+                *pid > 0
+                    && heartbeat.is_some_and(|t| t <= now + 5)
+                    && matches!(state, AgentState::Working | AgentState::Waiting)
+            }),
+        chat: None,
+        move_token: fields.get("checkpoint").unwrap_or(&"").to_string(),
+        state: if fields.get("saved") == Some(&"pending") {
+            AgentState::Pending
+        } else {
+            state
+        },
         active_jobs,
     })
+}
+
+pub fn state_label(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Waiting => "waiting",
+        AgentState::Working => "working",
+        AgentState::Idle => "idle",
+        AgentState::Pending => "pending",
+    }
 }
 
 fn state_rank(state: AgentState) -> u8 {
@@ -366,10 +598,11 @@ fn state_rank(state: AgentState) -> u8 {
         AgentState::Waiting => 0,
         AgentState::Working => 1,
         AgentState::Idle => 2,
+        AgentState::Pending => 3,
     }
 }
 
-fn ssh_options(tty: bool) -> Vec<&'static str> {
+pub fn ssh_options(tty: bool) -> Vec<&'static str> {
     let mut options = vec![
         "-o",
         "BatchMode=yes",
@@ -388,13 +621,13 @@ fn ssh_options(tty: bool) -> Vec<&'static str> {
     options
 }
 
-fn remote_zmx(args: &[&str]) -> String {
+fn remote_command(program: &str, args: &[&str]) -> String {
     let arguments = args
         .iter()
         .map(|argument| shell_quote(argument))
         .collect::<Vec<_>>()
         .join(" ");
-    format!("env ZMX_SESSION_PREFIX= zmx {arguments}")
+    format!("env ZMX_SESSION_PREFIX= {program} {arguments}")
 }
 
 fn shell_quote(value: &str) -> String {
@@ -415,6 +648,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pi_plan_rejects_unsafe_names_and_preserves_literal_arguments() {
+        let plan = |name: &str| SessionPlan::new("alpha", name, true, std::iter::empty(), None);
+        for invalid in [
+            "",
+            "  ",
+            ".",
+            "..",
+            " --help",
+            "a/b",
+            "a\0",
+            "a\n",
+            "\tb",
+            &"é".repeat(33),
+        ] {
+            assert!(
+                matches!(plan(invalid), Err(CreationError::Invalid(_))),
+                "{invalid:?}"
+            );
+        }
+        assert!(plan(&"é".repeat(32)).is_ok());
+        let name = "Pi '$(x); =";
+        let plan = plan(&format!("  {name}  ")).unwrap();
+        assert_eq!(plan.key.name, name);
+        assert_eq!(plan.helper_name(), "50692027242878293b203d");
+        assert_eq!(plan.startup(), ["fish", "-ilC", "pi"]);
+        assert_eq!(plan.chooser_result(), format!("alpha\n{name}\npi\n"));
+        assert_eq!(
+            SessionPlan::attach(plan.key.clone()).chooser_result(),
+            format!("alpha\n{name}\n")
+        );
+        let row = parse_session("alpha", &format!("name={name}\tpi_creation=test"), 0).unwrap();
+        assert_eq!(row.key, plan.key);
+        assert_eq!(row.pi_creation.as_deref(), Some("test"));
+    }
+
+    #[test]
+    fn only_versioned_pi_preflight_allows_terminal_handoff() {
+        assert!(check_pi_reply(b"pi-ready-v1\n").is_ok());
+        for reply in [
+            "",
+            "success\n",
+            "pi-ready-v2\n",
+            "conflict\n",
+            "invalid\n",
+            "pi-ready-v1\nnoise",
+        ] {
+            assert!(check_pi_reply(reply.as_bytes()).is_err());
+        }
+        assert!(
+            check_pi_reply(b"")
+                .unwrap_err()
+                .to_string()
+                .contains("update zmx-thread")
+        );
+    }
+
+    #[test]
+    fn ignores_legacy_recovery_rows() {
+        let rows = parse_sessions(
+            "test",
+            "name=old\tsaved=saved\nname=remote\tsaved=offline\nname=lost\tsaved=pending\nname=live\tpid=42",
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key.name, "live");
+    }
+
+    #[test]
     fn parses_titles_clients_and_fresh_agent_state() {
         let session = parse_session(
             "kikir",
@@ -427,6 +727,21 @@ mod tests {
         assert_eq!(session.clients, 2);
         assert_eq!(session.state, AgentState::Waiting);
         assert_eq!(session.active_jobs, 2);
+    }
+
+    #[test]
+    fn only_live_pi_processes_are_bridge_candidates() {
+        for (pid, heartbeat, expected) in [
+            ("20", 100, Some(20)),
+            ("0", 100, None),
+            ("bad", 100, None),
+            ("20", 89, None),
+            ("20", 126, None),
+        ] {
+            let line =
+                format!("name=test\tpi_state=waiting\tpi_pid={pid}\tpi_heartbeat={heartbeat}");
+            assert_eq!(parse_session("test", &line, 120).unwrap().pi_pid, expected);
+        }
     }
 
     #[test]

@@ -1,0 +1,35 @@
+[data-feedback-page] :is([data-feedback-prompt], [data-feedback-field], .feedback-controls):not([hidden]) {
+  display: block;
+  margin-block: 0.5rem;
+  font-family: Cozette, monospace;
+  color: #f5f0df;
+  background: #000;
+}
+
+[data-feedback-page] :is([data-feedback-field], .feedback-controls textarea, .feedback-controls button) {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.5rem;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  font-family: Cozette, monospace;
+  color: #f5f0df;
+  background: #181818;
+}
+
+[data-feedback-page] :is(textarea[data-feedback-field], .feedback-controls textarea) {
+  width: 100%;
+  resize: vertical;
+}
+
+[data-feedback-page] .feedback-controls button {
+  color: #d4a85c;
+  cursor: pointer;
+  margin-inline-end: 0.75rem;
+}
+
+[data-feedback-page] :is([data-feedback-field], .feedback-controls button, .feedback-controls textarea):focus-visible {
+  outline: 2px solid #d4a85c;
+  outline-offset: 2px;
+}

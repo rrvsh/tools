@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { registerChat } from "./zmx-chat.ts";
+import { listenForMove } from "./zmx-move.ts";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -77,6 +79,7 @@ export const publishZmxStatus = async (
   activeBackgroundTasks: number,
   compacting: boolean,
   runner: ZmxRunner = runZmx,
+  prompting = false,
 ): Promise<void> => {
   await runner(
     [
@@ -88,6 +91,7 @@ export const publishZmxStatus = async (
       `pi_subagents=${activeSubagents}`,
       `pi_bg_tasks=${activeBackgroundTasks}`,
       `pi_compacting=${Number(compacting)}`,
+      `pi_prompt=${Number(prompting)}`,
     ],
     zmxOptions(),
   );
@@ -95,7 +99,7 @@ export const publishZmxStatus = async (
 
 export const clearZmxStatus = async (session: string, runner: ZmxRunner = runZmx): Promise<void> => {
   await runner(
-    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting="],
+    ["set", session, "pi_state=", "pi_pid=", "pi_heartbeat=", "pi_subagents=", "pi_bg_tasks=", "pi_compacting=", "pi_prompt="],
     zmxOptions(),
   );
 };
@@ -151,7 +155,6 @@ export const readActiveSubagents = (
   });
 
 export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
-  const publish = dependencies.publish ?? publishZmxStatus;
   const clear = dependencies.clear ?? clearZmxStatus;
   const readSubagents = dependencies.readActiveSubagents ?? readActiveSubagents;
   const now = dependencies.now ?? (() => Date.now());
@@ -170,6 +173,9 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
     let activeSubagents = 0;
     let activeBackgroundTasks = 0;
     let compacting = false;
+    let prompting = false;
+    let closeControl: (() => void) | undefined;
+    const tools = new Map<string, string>();
     let timer: Timer | undefined;
     let refreshTimer: Timeout | undefined;
     let generation = 0;
@@ -196,9 +202,11 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       if (!session) return Promise.resolve();
       const currentSession = session;
       const heartbeat = Math.floor(now() / 1_000);
-      return enqueue(() =>
-        publish(currentSession, nextState, pid, heartbeat, activeSubagents, activeBackgroundTasks, compacting),
-      );
+      const args = [currentSession, nextState, pid, heartbeat, activeSubagents, activeBackgroundTasks, compacting] as const;
+      const open = prompting;
+      return enqueue(() => dependencies.publish
+        ? dependencies.publish(...args)
+        : publishZmxStatus(...args, runZmx, open));
     };
 
     const refreshBackgroundTasks = () => {
@@ -227,7 +235,13 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       refreshTimer.unref?.();
     };
 
+    const chat = registerChat(pi, () => running || compacting || prompting);
+
     const stop = async () => {
+      chat.stop();
+      closeControl?.();
+      closeControl = undefined;
+      tools.clear();
       generation += 1;
       subagentRefreshGeneration += 1;
       if (timer) cancel(timer);
@@ -242,6 +256,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       activeSubagents = 0;
       activeBackgroundTasks = 0;
       compacting = false;
+      prompting = false;
       await writes.catch(() => {});
       if (!previousSession) return;
       try {
@@ -287,14 +302,38 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       return update(state);
     };
 
-    pi.on("session_start", start);
+    // --fork points to the parent. Only the active session manager knows the new file.
+    pi.on("session_start", async (_event, ctx) => {
+      await start();
+      if (!session || !ctx?.sessionManager) return;
+      try {
+        chat.start(ctx, session);
+      } catch {
+        // Web access is optional; never disable move/checkpoint support.
+      }
+      try {
+        closeControl = listenForMove(pi, ctx, () => ({
+          running, compacting, background: activeBackgroundTasks, subagents: activeSubagents,
+        }), tools);
+      } catch {
+        // A missing control endpoint must not prevent local use or idle moves.
+      }
+      await enqueue(() => new Promise<void>(resolve => {
+        const args = ["track", ctx.sessionManager.getSessionFile() ?? "", String(pid)];
+        execFile("zmx-thread", args, zmxOptions(), () => resolve());
+      }));
+    });
     pi.on("session_before_compact", () => {
       compacting = true;
       return update(state);
     });
     pi.on("session_compact", finishCompaction);
     pi.on("session_compact_failed", finishCompaction);
-    pi.on("tool_execution_end", ({ toolName }) => {
+    pi.on("tool_execution_start", ({ toolName, toolCallId }) => {
+      tools.set(toolCallId, toolName);
+    });
+    pi.on("tool_execution_end", ({ toolName, toolCallId }) => {
+      tools.delete(toolCallId);
       if (toolName === "bash" || toolName === "bg_stop") refreshBackgroundTasks();
     });
     pi.on("message_end", ({ message }) => {
@@ -306,8 +345,13 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
       running = true;
       return update("working");
     });
-    pi.on("ui_prompt_start", () => update("waiting"));
-    pi.on("ui_prompt_end", () => update(running ? "working" : "waiting"));
+    // An in-flight turn still needs move confirmation while it waits for input.
+    const prompt = (open: boolean) => {
+      prompting = open;
+      return update(running ? "working" : "waiting");
+    };
+    pi.on("ui_prompt_start", () => prompt(true));
+    pi.on("ui_prompt_end", () => prompt(false));
     pi.on("agent_settled", () => {
       running = false;
       refreshBackgroundTasks();

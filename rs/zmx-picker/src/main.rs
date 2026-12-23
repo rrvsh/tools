@@ -1,4 +1,4 @@
-mod backend;
+use zmx_picker::backend;
 mod model;
 mod ui;
 
@@ -21,6 +21,12 @@ use model::{App, Mode, Outcome, PreviewMessage};
 use ratatui::{Terminal, backend::CrosstermBackend};
 
 fn main() -> Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "doctor")
+    {
+        std::process::exit(zmx_picker::doctor::run());
+    }
     let backend = Backend::discover()?;
     let options = Options::parse(&backend);
     let mut anchor = options.anchor.clone();
@@ -31,15 +37,21 @@ fn main() -> Result<()> {
         app.status = std::mem::take(&mut status);
         let outcome = run_tui(&mut app, backend.clone())?;
         match outcome {
-            Outcome::Open { key, launch_pi } => {
+            Outcome::Open(plan) => {
+                let key = &plan.key;
+                if plan.launch_pi
+                    && let Err(error) = backend.preflight_pi(&plan)
+                {
+                    status = error.to_string();
+                    continue;
+                }
                 if let Some(path) = &options.result_file {
-                    let action = if launch_pi { "pi\n" } else { "" };
-                    fs::write(path, format!("{}\n{}\n{action}", key.host, key.name))
+                    fs::write(path, plan.chooser_result())
                         .with_context(|| format!("could not write {}", path.display()))?;
                     return Ok(());
                 }
                 anchor = Some(key.clone());
-                if let Err(error) = backend.attach(&key, launch_pi) {
+                if let Err(error) = backend.attach(&plan) {
                     status = error.to_string();
                 }
             }
@@ -54,6 +66,27 @@ fn main() -> Result<()> {
                     status = error.to_string();
                     anchor = Some(key);
                 } else if anchor.as_ref() == Some(&key) {
+                    anchor = None;
+                }
+            }
+            Outcome::Manage(action, target) => {
+                let mut guard = TerminalGuard::enter()?;
+                app.mode = Mode::Normal;
+                let session = app
+                    .selected_session()
+                    .context("missing thread selection")?
+                    .clone();
+                app.status = format!("{action}: {} …", session.key.name);
+                guard.terminal.draw(|frame| ui::draw(frame, &app))?;
+                if let Err(error) = backend.manage(&session, action, target.as_deref()) {
+                    status = error.to_string();
+                } else if let Some(value) = target {
+                    let mut key = session.key;
+                    if action != "title" {
+                        key.host = value;
+                    }
+                    anchor = Some(key);
+                } else if anchor.as_ref() == Some(&session.key) {
                     anchor = None;
                 }
             }
@@ -124,6 +157,7 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             KeyCode::Char('n') => app.begin_new(),
             KeyCode::Char('r') => app.begin_rename(),
             KeyCode::Char('x') => app.begin_kill(),
+            KeyCode::Char('m') => app.begin_move(),
             KeyCode::Char('/') => app.begin_filter(),
             KeyCode::Char('R') => return Some(Outcome::Refresh),
             KeyCode::Esc => return Some(app.escape()),
@@ -173,9 +207,16 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Outcome> {
             }
             _ => {}
         },
-        Mode::ConfirmKill => match key.code {
-            KeyCode::Char('y') | KeyCode::Enter => return app.confirm_kill(),
-            KeyCode::Char('n') | KeyCode::Esc => app.cancel_mode(),
+        Mode::Move => match key.code {
+            KeyCode::Down | KeyCode::Char('j') => app.move_selection(1),
+            KeyCode::Up | KeyCode::Char('k') => app.move_selection(-1),
+            KeyCode::Enter => return app.submit(),
+            KeyCode::Esc => app.cancel_mode(),
+            _ => {}
+        },
+        Mode::ConfirmMove | Mode::ConfirmKill => match key.code {
+            KeyCode::Char('y') | KeyCode::Enter => return app.submit(),
+            KeyCode::Esc | KeyCode::Char('n') => app.cancel_mode(),
             _ => {}
         },
     }
@@ -270,7 +311,7 @@ mod tests {
         assert!(handle_key(&mut app, ctrl_p).is_none());
         app.input = " demo ".into();
         assert!(matches!(handle_key(&mut app, ctrl_p),
-            Some(Outcome::Open { key, launch_pi: true }) if key.host == "local" && key.name == "demo"));
+            Some(Outcome::Open(backend::SessionPlan { key, launch_pi: true })) if key.host == "local" && key.name == "demo"));
         app.mode = Mode::Rename;
         assert!(handle_key(&mut app, ctrl_p).is_none());
     }
