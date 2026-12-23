@@ -1295,7 +1295,7 @@
         "pi-slopchop": "pi-slopchop",
         "sops-nix": "sops-nix",
         "tuigreet": "tuigreet",
-        "zmk-urchin": "zmk-urchin"
+        "zmk-nix": "zmk-nix"
       }
     },
     "rust-overlay": {
@@ -1571,20 +1571,23 @@
         "type": "github"
       }
     },
-    "zmk-urchin": {
-      "flake": false,
+    "zmk-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
       "locked": {
-        "lastModified": 1797249285,
-        "narHash": "sha256-Hb2saRHS+rXQLb1nKEDQYwZB2/9SadRMc8Vb50Do5k0=",
-        "owner": "rrvsh",
-        "repo": "zmk-urchin",
-        "rev": "fe16013618980226b7b9e5be0aebaa16ee937ebd",
+        "lastModified": 1797727114,
+        "narHash": "sha256-XC7Xkmeq5YDjUUilvj8QchZTiA8+EvqOEjgYlcv1WJk=",
+        "owner": "lilyinstarlight",
+        "repo": "zmk-nix",
+        "rev": "7660e24a8a3f35a7b3bbee5ad03cbc3716e71833",
         "type": "github"
       },
       "original": {
-        "owner": "rrvsh",
-        "ref": "prime",
-        "repo": "zmk-urchin",
+        "owner": "lilyinstarlight",
+        "repo": "zmk-nix",
         "type": "github"
       }
     }

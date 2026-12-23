@@ -90,9 +90,9 @@
       inputs.flake-parts.follows = "flake-parts";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    zmk-urchin = {
-      url = "github:rrvsh/zmk-urchin/prime";
-      flake = false;
+    zmk-nix = {
+      url = "github:lilyinstarlight/zmk-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 }

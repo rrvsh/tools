@@ -21,6 +21,7 @@ jobs:
         target:
           - .#packages.x86_64-linux.site-bin
           - .#packages.x86_64-linux.site-deploy
+          - .#packages.x86_64-linux.zmk-firmware
           - .#nixosConfigurations.hermes.config.system.build.toplevel
           - .#nixosConfigurations.nemesis.config.system.build.toplevel
         include:
@@ -52,6 +53,10 @@ jobs:
           name: rrvsh
           extraPullNames: nix-community,hyprland,yazi
           skipPush: true
+
+      - name: Test ZMK flash guards with simulated devices
+        if: matrix.target == '.#packages.x86_64-linux.zmk-firmware'
+        run: bash scripts/zmk-flash.test.sh
 
       - name: Build output
         timeout-minutes: 120

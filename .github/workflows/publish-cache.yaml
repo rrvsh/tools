@@ -22,6 +22,7 @@ jobs:
         target:
           - .#packages.x86_64-linux.site-bin
           - .#packages.x86_64-linux.site-deploy
+          - .#packages.x86_64-linux.zmk-firmware
           - .#nixosConfigurations.hermes.config.system.build.toplevel
           - .#nixosConfigurations.nemesis.config.system.build.toplevel
         include:
