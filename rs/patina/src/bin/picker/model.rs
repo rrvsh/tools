@@ -238,7 +238,6 @@ impl App {
             &self.input,
             launch_pi,
             self.sessions(),
-            None,
         ) {
             Ok(plan) => Some(Outcome::Open(plan)),
             Err(CreationError::Invalid(message) | CreationError::Conflict(message)) => {
@@ -516,9 +515,7 @@ mod tests {
             subagents: 0,
             compacting: false,
             move_token: String::new(),
-            pi_creation: None,
             pi_pid: None,
-            chat: None,
         }
     }
 

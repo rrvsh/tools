@@ -3,7 +3,7 @@ caa 10032026
 
 these are the tools i currently use :3
 
-[Patina](docs/patina.md) is the terminal, web and Android interface for live Pi sessions. Build it with `nix build .#patina`.
+[Patina](docs/patina.md) is the terminal session picker. Build it with `nix build .#patina`.
 
 [ZMK](zmk/README.md) builds the shared Urchin and Dolphin34 keymap and firmware. Run `nix build .#zmk-firmware` for all five images.
 
