@@ -17,7 +17,8 @@ button,textarea,h1,small,pre,code{font:inherit;color:inherit;background:none;pad
 button,summary{cursor:pointer}
 :focus-visible{outline:2px solid white;outline-offset:-2px}
 nav{position:relative;overflow:auto;align-self:start;max-height:100%}
-nav [role=group]{position:relative;padding:0 0 .3em 1.3ch}
+/* Match the visible heading gap, including Cozette's lower leading and the bracket stroke. */
+nav [role=group]{position:relative;padding:0 0 max(17px, .7em + 2px) 1.3ch}
 nav [role=group]+[role=group]{margin-top:.6em}
 nav [role=group]::before,details[open]::before{
   content:"";position:absolute;left:0;top:.68em;bottom:0;width:1.4ch;
