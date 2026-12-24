@@ -35,61 +35,22 @@ class ThreadTests(unittest.TestCase):
     key = "ab" * 16
     startup = ["fish", "-ilC", "pi"]
 
-    def create(self, name, key=None):
+    def create(self, name):
         with patch("builtins.print") as output:
-            if key is None:
-                thread.main("check-pi", name.encode().hex())
-            else:
-                thread.main("create-named", name.encode().hex(), key, *self.startup)
+            thread.main("check-pi", name.encode().hex())
             return output.call_args.args[0]
 
-    @patch("patina_thread.launch")
-    def test_named_create_is_bound_to_one_name_and_live_process(self, launch):
-        name = "Pi '$(x); ="
-        row = dict(name=name, pid="8", created="10", pi_creation=self.key, pi_pid="123")
-        launch.return_value = row
-        self.assertEqual(self.create(name), "pi-ready-v1")
-        self.assertEqual(json.loads(self.create(name, self.key)), {"pid": 123})
-        launch.assert_called_once_with(dict(name=name, id=self.key, cwd="."), None, startup=self.startup)
-        self.rows.return_value[name] = row
-        self.assertEqual(json.loads(self.create(name, self.key)), {"pid": 123})
-        for other, key in [("other", self.key), (name, "ff" * 16), (name, None)]:
-            self.assertEqual(self.create(other, key), "conflict")
-        for replacement in [dict(pi_creation="other"), dict(pid="2"), dict(pi_pid="99")]:
-            self.rows.return_value[name] = row | replacement
-            self.assertEqual(self.create(name, self.key), "conflict")
-        del self.rows.return_value[name]
-        with self.assertRaisesRegex(ValueError, "unconfirmed"):
-            self.create(name, self.key)
-        launch.assert_called_once()
-        self.zmx.assert_not_called()
-
-    @patch("patina_thread.launch", side_effect=ValueError("startup timeout"))
-    def test_interrupted_create_cannot_launch_twice(self, launch):
-        with self.assertRaisesRegex(ValueError, "timeout"):
-            self.create("abc", self.key)
-        with self.assertRaisesRegex(ValueError, "unconfirmed"):
-            self.create("abc", self.key)
-        self.rows.return_value["abc"] = dict(pi_creation=self.key, pi_pid="120", pid="42", created="66")
-        with self.assertRaisesRegex(ValueError, "unconfirmed"):
-            self.create("abc", self.key)
-        self.assertEqual(json.loads(thread.creation_receipt(self.key).read_bytes()), {"name": "abc"})
-        launch.assert_called_once()
-
-    @patch("patina_thread.launch")
-    def test_destination_preflight_rejects_hidden_alias_pending_and_invalid(self, launch):
+    def test_destination_preflight_rejects_hidden_alias_pending_and_invalid(self):
+        self.assertEqual(self.create("free"), "pi-ready-v1")
         self.row.update(picker="hidden", thread_id=self.key, pi_pid="45")
         thread.socket_path("alias").symlink_to("missing")
-        for key in (None, self.key):
-            for invalid in ("", ".", "..", "-x", "a/b", "a\n", "x\u200b", "é" * 33):
-                self.assertEqual(self.create(invalid, key), "invalid")
-            for name in ("demo", "alias"):
-                self.assertEqual(self.create(name, key), "conflict")
+        for invalid in ("", ".", "..", "-x", "a/b", "a\n", "x\u200b", "é" * 33):
+            self.assertEqual(self.create(invalid), "invalid")
+        for name in ("demo", "alias"):
+            self.assertEqual(self.create(name), "conflict")
         self.rows.return_value.clear()
         thread.save(dict(self.item, pending="peer"))
-        for key in (None, self.key):
-            self.assertEqual(self.create("demo", key), "conflict")
-        launch.assert_not_called()
+        self.assertEqual(self.create("demo"), "conflict")
         self.zmx.assert_not_called()
 
     def test_platform_socket_limit_includes_terminator(self):
@@ -109,54 +70,6 @@ class ThreadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer available"):
             thread.main("attach-pi", "demo".encode().hex(), *self.startup)
         execute.assert_called_once_with("zmx", ["zmx", "attach", name, *self.startup])
-
-    @patch("patina_thread.os.execvp")
-    def test_start_pi_only_accepts_fixed_login_command_and_matching_session(self, execute):
-        (thread.ROOT / (self.key + ".create")).write_text(json.dumps({"name": "demo"}))
-        with patch.dict(thread.os.environ, ZMX_SESSION="demo"):
-            for args in [(self.key, "fish", "-ilC", "bad"), ("bad", *self.startup)]:
-                with self.assertRaises(ValueError):
-                    thread.main("start-pi", *args)
-            self.zmx.assert_not_called()
-            thread.main("start-pi", self.key, *self.startup)
-            self.zmx.assert_called_once_with("set", "demo", "pi_creation=" + self.key)
-            execute.assert_called_once_with("fish", ["fish", "--features=no-query-term", "-ilC", "pi"])
-        with patch.dict(thread.os.environ, ZMX_SESSION="wrong"):
-            with self.assertRaisesRegex(ValueError, "Wrong session"):
-                thread.main("start-pi", self.key, *self.startup)
-        execute.assert_called_once()
-
-    @patch("patina_thread.pty.fork", return_value=(0, 1))
-    @patch("patina_thread.os.chdir")
-    @patch("patina_thread.os._exit", side_effect=SystemExit)
-    @patch("patina_thread.os.execvp")
-    def test_web_bootstrap_never_labels_or_sends_to_a_racing_shell(self, execute, *_):
-        name = "demo '$(x); ="
-        with patch.dict(thread.os.environ), self.assertRaises(SystemExit):
-            self.create(name, self.key)
-        execute.assert_called_once_with(
-            "zmx", ["zmx", "attach", name, "zmx-thread", "start-pi", self.key, *self.startup]
-        )
-        self.zmx.assert_not_called()
-
-    @patch("patina_thread.pty.fork")
-    def test_collision_at_final_recheck_does_not_attach(self, fork):
-        self.rows.side_effect = [{}, {"new": self.row}]
-        self.assertEqual(self.create("new", self.key), "conflict")
-        fork.assert_not_called()
-        self.zmx.assert_not_called()
-
-    @patch("patina_thread.pty.fork", return_value=(42, 101))
-    @patch("patina_thread.select.select", return_value=([], [], []))
-    @patch("patina_thread.os.close")
-    @patch("patina_thread.os.waitpid")
-    def test_racing_pi_cannot_supply_a_route(self, wait, close, *_):
-        self.rows.side_effect = [{}, {}, {"new": dict(pi_pid="22", pi_state="waiting", thread_id=self.key)}]
-        with self.assertRaisesRegex(ValueError, "Unrelated Pi"):
-            self.create("new", self.key)
-        close.assert_any_call(101)
-        wait.assert_called_once_with(42, 0)
-        self.zmx.assert_not_called()
 
     def pi_session(self):
         self.row.update(pi_pid="7", pi_heartbeat=str(int(time.time())), pi_state="waiting")

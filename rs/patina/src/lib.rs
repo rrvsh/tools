@@ -4,15 +4,10 @@ pub mod doctor;
 use backend::HostSnapshot;
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    net::Ipv4Addr,
     os::unix::net::UnixStream,
     path::PathBuf,
     time::Duration,
 };
-
-pub fn tailnet(ip: Ipv4Addr) -> bool {
-    u32::from(ip) >> 22 == u32::from(Ipv4Addr::new(100, 64, 0, 0)) >> 22
-}
 
 pub fn directory() -> PathBuf {
     std::env::home_dir()

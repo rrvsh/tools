@@ -34,7 +34,6 @@ impl SessionPlan {
         input: &str,
         launch_pi: bool,
         mut sessions: impl Iterator<Item = &'a Session>,
-        retry: Option<&str>,
     ) -> Result<Self, CreationError> {
         use CreationError::{Conflict, Invalid};
         let name = input.trim();
@@ -59,8 +58,7 @@ impl SessionPlan {
             if session.state == AgentState::Pending {
                 return Err(Conflict("Move unconfirmed. Inspect both hosts first."));
             }
-            // A possible retry still has to prove ownership under the destination lock.
-            if launch_pi && (retry.is_none() || session.pi_creation.as_deref() != retry) {
+            if launch_pi {
                 return Err(Conflict("Session name already taken."));
             }
         }
@@ -133,12 +131,6 @@ impl Session {
     }
 }
 
-impl HostSnapshot {
-    pub fn live_count(&self) -> usize {
-        self.sessions.iter().filter(|s| s.chat.is_some()).count()
-    }
-}
-
 impl AgentState {
     pub fn marker(self, jobs: usize) -> &'static str {
         if jobs > 0 {
@@ -163,10 +155,7 @@ pub struct Session {
     pub subagents: usize,
     pub compacting: bool,
     pub move_token: String,
-    #[serde(default)]
-    pub pi_creation: Option<String>,
     pub pi_pid: Option<u32>,
-    pub chat: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -563,7 +552,6 @@ pub(crate) fn session_from_fields(
         },
         title,
         clients,
-        pi_creation: fields.get("pi_creation").map(|id| (*id).to_owned()),
         pi_pid: fields
             .get("pi_pid")
             .and_then(|s| s.parse().ok())
@@ -572,7 +560,7 @@ pub(crate) fn session_from_fields(
                     && heartbeat.is_some_and(|t| t <= now + 5)
                     && matches!(state, AgentState::Working | AgentState::Waiting)
             }),
-        chat: None,
+
         move_token: fields.get("checkpoint").unwrap_or(&"").to_string(),
         state: if fields.get("saved") == Some(&"pending") {
             AgentState::Pending
@@ -648,7 +636,7 @@ mod tests {
 
     #[test]
     fn pi_plan_rejects_unsafe_names_and_preserves_literal_arguments() {
-        let plan = |name: &str| SessionPlan::new("alpha", name, true, std::iter::empty(), None);
+        let plan = |name: &str| SessionPlan::new("alpha", name, true, std::iter::empty());
         for invalid in [
             "",
             "  ",
@@ -677,9 +665,8 @@ mod tests {
             SessionPlan::attach(plan.key.clone()).chooser_result(),
             format!("alpha\n{name}\n")
         );
-        let row = parse_session("alpha", &format!("name={name}\tpi_creation=test"), 0).unwrap();
+        let row = parse_session("alpha", &format!("name={name}"), 0).unwrap();
         assert_eq!(row.key, plan.key);
-        assert_eq!(row.pi_creation.as_deref(), Some("test"));
     }
 
     #[test]

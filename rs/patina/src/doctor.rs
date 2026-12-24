@@ -1,11 +1,10 @@
 use crate::{
     backend::{AgentState, Backend, HostSnapshot, HostState, session_fields, session_from_fields},
-    socket, tailnet,
+    socket,
 };
-use serde_json::Value;
+
 use std::{
     collections::HashMap,
-    net::Ipv4Addr,
     process::Stdio,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -82,11 +81,10 @@ pub async fn run() -> i32 {
             .as_secs();
         (rows, listed_at)
     };
-    let (up, (rows, listed_at), snapshot, http) = tokio::join!(
+    let (up, (rows, listed_at), snapshot) = tokio::join!(
         capture(&mut uptime, false, deadline),
         listing,
         registry(&host, local, deadline),
-        asset(&host, local, deadline),
     );
     let ssh = if local {
         "not applicable (local)"
@@ -108,7 +106,6 @@ pub async fn run() -> i32 {
             }),
         ),
         ("target registry", snapshot.and_then(|s| chats(&host, &s))),
-        ("passive HTTP /style.css (not chat health)", http),
     ];
     let mut code = 0;
     for (label, result) in checks {
@@ -216,7 +213,7 @@ fn chats(host: &str, line: &str) -> Probe<String> {
     match snapshot.state {
         HostState::Connecting => Err("connecting".into()),
         HostState::Unreachable(_) => Err("discovery unavailable".into()),
-        HostState::Reachable => Ok(format!("{} observed chats", snapshot.live_count())),
+        HostState::Reachable => Ok(format!("{} registered sessions", snapshot.sessions.len())),
     }
 }
 
@@ -313,70 +310,6 @@ fn duration(output: &str) -> Option<String> {
     Some(format!("{} min", minutes.checked_add(rest)?))
 }
 
-fn address(net: &Value, host: &str, local: bool) -> Option<Ipv4Addr> {
-    if net["BackendState"] != "Running" {
-        return None;
-    }
-    let peers = net["Peer"]
-        .as_object()
-        .into_iter()
-        .flat_map(|peers| peers.values());
-    let mut matches = std::iter::once((true, &net["Self"]))
-        .chain(peers.map(|node| (false, node)))
-        .filter(|(_, node)| {
-            node["DNSName"]
-                .as_str()
-                .and_then(|dns| dns.split('.').next())
-                .is_some_and(|label| label.eq_ignore_ascii_case(host))
-        });
-    let (is_self, node) = matches.next()?;
-    if is_self != local || matches.next().is_some() {
-        return None;
-    }
-    node["TailscaleIPs"]
-        .as_array()?
-        .iter()
-        .filter_map(|v| v.as_str()?.parse().ok())
-        .find(|ip| tailnet(*ip))
-}
-
-async fn asset(host: &str, local: bool, deadline: Instant) -> Probe<String> {
-    let status = capture(
-        Command::new("tailscale").args(["status", "--json"]),
-        false,
-        deadline,
-    )
-    .await?;
-    let net: Value = serde_json::from_str(&status).map_err(|_| "malformed Tailscale status")?;
-    let ip = address(&net, host, local).ok_or("no unique Tailscale destination")?;
-    // GET / would wake fleet discovery. Keep the accepted Host while bypassing DNS.
-    let code = capture(
-        Command::new("curl").args([
-            "-q",
-            "--silent",
-            "--noproxy",
-            "*",
-            "--max-redirs",
-            "0",
-            "--output",
-            "/dev/null",
-            "--write-out",
-            "%{http_code}",
-            "--resolve",
-            &format!("{host}:8444:{ip}"),
-            &format!("http://{host}:8444/style.css"),
-        ]),
-        false,
-        deadline,
-    )
-    .await?;
-    match code.parse::<u16>() {
-        Ok(200) => Ok("HTTP 200".into()),
-        Ok(status @ 100..=599) => Err(format!("HTTP {status}")),
-        _ => Err("malformed HTTP status".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,27 +370,14 @@ mod tests {
         let frame = json!({"name":"target", "local":true, "state":"Reachable", "sessions":[{
             "key":{"host":"target", "name":"private"}, "title":"private", "clients":0,
             "state":"Waiting", "active_jobs":0, "background":0, "subagents":0,
-            "compacting":false, "move_token":"", "chat":"secret"
+            "compacting":false, "move_token":""
         }]});
         let line = format!("{frame}\n");
-        assert_eq!(chats("target", &line).unwrap(), "1 observed chats");
+        assert_eq!(chats("target", &line).unwrap(), "1 registered sessions");
         assert!(chats("other", &line).is_err());
         assert!(chats("target", line.trim_end()).is_err());
         assert!(chats("target", &line.replace("true", "false")).is_err());
         assert!(chats("target", "{}\n").is_err());
-    }
-
-    #[test]
-    fn address_requires_unique_tailnet_dns_and_ipv4() {
-        let mut status = json!({"BackendState":"Running", "Self":{"DNSName":"here.test.","TailscaleIPs":["100.64.0.1"]},
-            "Peer":{"a":{"HostName":"other", "DNSName":"there.test.","TailscaleIPs":["::1","192.168.1.1"]}}});
-        assert!(address(&status, "there", false).is_none());
-        status["Peer"]["a"]["TailscaleIPs"] = json!(["100.64.0.2"]);
-        assert!(address(&status, "other", false).is_none());
-        assert!(address(&status, "here", false).is_none());
-        assert!(address(&status, "there", true).is_none());
-        status["Self"]["DNSName"] = json!("there.test.");
-        assert!(address(&status, "there", false).is_none());
     }
 
     #[test]

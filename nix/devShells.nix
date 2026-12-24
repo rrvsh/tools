@@ -1,6 +1,6 @@
 {
   perSystem =
-    { pkgs, self', ... }:
+    { pkgs, ... }:
     let
       rustShellHook = ''
         export CARGO_HOME="$HOME/.cache/tools/cargo"
@@ -76,8 +76,6 @@
         };
 
         ci-all = pkgs.mkShell {
-          ZMX_HTMX = self'.packages.patina.htmx;
-          ZMX_FONT = self'.packages.patina.font;
           buildInputs =
             common
             ++ nixTools

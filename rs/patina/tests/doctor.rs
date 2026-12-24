@@ -17,7 +17,7 @@ impl Fixture {
             .unwrap();
         assert!(dir.status.success());
         let fixture = Self(String::from_utf8(dir.stdout).unwrap().trim().into());
-        for name in ["hostname", "ssh", "zmx", "uptime", "tailscale", "curl"] {
+        for name in ["hostname", "ssh", "zmx", "uptime"] {
             let path = fixture.0.join(name);
             fs::write(&path, r##"#!/bin/sh
 set -eu
@@ -45,14 +45,7 @@ case $cmd in
             *) exit 24 ;;
         esac ;;
     zmx) [ "$*" = list ] && [ "$ZMX_SESSION_PREFIX" = '' ] || exit 25 ;;
-    tailscale)
-        [ "$*" = 'status --json' ] || exit 26
-        if [ "$CASE" = ambiguous ]; then
-            echo '{"BackendState":"Running","Peer":{"one":{"DNSName":"there.test.","TailscaleIPs":["100.64.0.2"]},"two":{"DNSName":"there.other.","TailscaleIPs":["100.64.0.3"]}}}'
-        else
-            echo '{"BackendState":"Running","Self":{"DNSName":"here.test.","TailscaleIPs":["100.64.0.1"]},"Peer":{"one":{"DNSName":"there.test.","TailscaleIPs":["100.64.0.2"]}}}'
-        fi ;;
-    curl) if [ "$CASE" = malformed ]; then printf 302; else printf 200; fi ;;
+
 esac
 case $cmd:$CASE in
     uptime:malformed) echo private-output ;;
@@ -108,9 +101,9 @@ impl Drop for Fixture {
 fn remote_doctor_only_reads_the_requested_target() {
     let (report, log) = Fixture::new().run(&["there"], "ok", 0);
     assert!(report.contains("SSH: confirmed") && report.contains("uptime: 1530 min"));
-    assert!(report.contains("0 visible sessions") && report.contains("0 observed chats"));
-    assert!(report.contains("passive HTTP /style.css (not chat health): HTTP 200"));
-    assert_eq!(log.lines().count(), 6);
+    assert!(report.contains("0 visible sessions") && report.contains("0 registered sessions"));
+
+    assert_eq!(log.lines().count(), 4);
     assert_eq!(log.matches("ssh ").count(), 3);
     for line in log.lines().filter(|s| s.starts_with("ssh ")) {
         for required in [
@@ -124,7 +117,6 @@ fn remote_doctor_only_reads_the_requested_target() {
             assert!(line.contains(required), "{line}");
         }
     }
-    assert!(log.lines().any(|s| s == "curl -q --silent --noproxy * --max-redirs 0 --output /dev/null --write-out %{http_code} --resolve there:8444:100.64.0.2 http://there:8444/style.css"));
 }
 
 #[test]
@@ -148,7 +140,6 @@ fn local_doctor_uses_local_socket_and_raw_list_without_ssh() {
     server.join().unwrap();
     assert!(report.contains("SSH: not applicable (local)"));
     assert!(log.contains("zmx list") && !log.contains("ssh "));
-    assert!(log.contains("--resolve here:8444:100.64.0.1 http://here:8444/style.css"));
 }
 
 #[test]
@@ -182,7 +173,7 @@ fn successful_list_with_socket_errors_never_reports_partial_counts() {
         let (report, _) = fixture.run(&["there"], case, 1);
         assert!(report.contains("direct ZMX: unknown (malformed or incomplete listing)"));
         assert!(!report.contains("visible sessions") && !report.contains("eligible fresh Pi"));
-        assert!(report.contains("SSH: confirmed") && report.contains("0 observed chats"));
+        assert!(report.contains("SSH: confirmed") && report.contains("0 registered sessions"));
     }
 }
 
@@ -192,11 +183,8 @@ fn failed_probes_never_become_empty_counts_or_bridge_diagnoses() {
     let (report, _) = fixture.run(&["there"], "malformed", 1);
     assert!(report.contains("SSH: confirmed") && report.contains("uptime: unknown"));
     assert!(report.contains("direct ZMX: unknown") && report.contains("discovery unavailable"));
-    assert!(!report.contains("0 observed chats") && !report.contains("bridge"));
-    assert!(report.contains("HTTP 302"));
+    assert!(!report.contains("0 registered sessions") && !report.contains("bridge"));
+
     let (report, _) = fixture.run(&["there"], "refused", 1);
     assert!(report.contains("SSH: not confirmed") && report.contains("255"));
-    assert!(report.contains("HTTP 200"));
-    let (report, log) = fixture.run(&["there"], "ambiguous", 1);
-    assert!(report.contains("no unique Tailscale destination") && !log.contains("curl"));
 }
