@@ -14,7 +14,7 @@ The system does not yet organise the inbox, generate portable playlists, create 
 | MPD | Background player and metadata index over all of `~/Music` |
 | rmpc and mpc | Interactive TUI and command-line clients for MPD |
 | mpd-mpris and Quickshell | Media keys and the desktop music card |
-| Syncthing | Replicates `DJ` and `Mine` between Alpha and Nemesis |
+| Syncthing | Replicates `~/Music` between Alpha and Nemesis |
 
 Mixxx and Spotify are installed on graphical hosts, and Rekordbox may consume the library separately, but they are not part of the current automated acquisition-to-playback flow.
 
@@ -134,9 +134,9 @@ See [music/player.md](music/player.md) for the interface and controls.
 
 ## Synchronisation
 
-`~/Music/DJ` and `~/Music/Mine` are separate Syncthing folders shared between Alpha and Nemesis. Kikir and Perseus are excluded. Syncthing versioning is disabled for these large media folders.
+Alpha and Nemesis share all of `~/Music` as one send-and-receive folder (`music`). This replaces `music-dj` and `music-mine`. Kikir and Perseus are excluded.
 
-`~/Music/_inbox` is outside both Syncthing folders. New downloads and manual imports there stay local to Nemesis. Tag edits inside `DJ` or `Mine` can sync to Alpha.
+Downloads, manual imports, tag edits, playlists, recordings and application data sync both ways. Avoid editing the same application database on both hosts at once. Deletions also propagate, and versioning is disabled. Keep backups outside the shared folder.
 
 ## Ownership
 
