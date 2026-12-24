@@ -18,15 +18,16 @@ The system does not yet organise the inbox, generate portable playlists, create 
 
 Mixxx and Spotify are installed on graphical hosts, and Rekordbox may consume the library separately, but they are not part of the current automated acquisition-to-playback flow.
 
-## Storage layout
+## Storage layout on Nemesis
 
 ```text
 ~/Music/
+├── _inbox/
+│   ├── manual/          (optional, user-managed)
+│   └── musicgrabber/
+│       ├── Artist - Title.flac
+│       └── Artist - Title.lrc
 ├── DJ/
-│   └── _inbox/
-│       └── musicgrabber/
-│           ├── Artist - Title.flac
-│           └── Artist - Title.lrc
 ├── Mine/
 │   └── ... historical music
 └── Mixxx/
@@ -35,13 +36,23 @@ Mixxx and Spotify are installed on graphical hosts, and Rekordbox may consume th
 
 `_inbox` is deliberately visible. It is a human-facing staging area, not hidden internal state. New acquisitions are immediately visible in file browsers and playable through MPD.
 
-MusicGrabber owns only:
+MusicGrabber downloads singles, albums and playlists into:
 
 ```text
-~/Music/DJ/_inbox/musicgrabber
+~/Music/_inbox/musicgrabber
 ```
 
-Other acquisition tools may later receive sibling directories under `_inbox`, but none are configured now.
+MusicGrabber uses `~/Music` for duplicate checks and Retag, including `DJ` and `Mine`. Alpha still uses `~/Music/Mine` as its MusicGrabber root.
+
+Changing the root does not move or retag existing files. Older downloads under `DJ/_inbox/musicgrabber` are still inside the library. After a root change, use **Watched → Upgrades → Scan Library** to refresh the file index.
+
+## Retag an existing file on Nemesis
+
+1. Put a copy in `~/Music/_inbox/manual/` or use its existing folder under `~/Music`.
+2. Open **Watched → Retag**. Enter the folder relative to `~/Music`, for example `_inbox/manual`, and choose **Open Folder**. This reads the folder directly without waiting for an index scan.
+3. Select the individual file, choose the MusicBrainz release, and preview the tag and artwork changes before applying them.
+
+`manual` is an optional folder, not a watched import. Retag edits the selected files in place without moving or renaming them.
 
 ## Acquisition flow
 
@@ -57,13 +68,11 @@ Spotify playlist or manual request
         enabled source
                 │
                 ▼
-~/Music/DJ/_inbox/musicgrabber
+~/Music/_inbox/musicgrabber
                 │
                 ▼
               MPD
 ```
-
-MusicGrabber's library root is `~/Music/DJ`, allowing it to check the existing DJ tree. All of its output is confined to `_inbox/musicgrabber`.
 
 Singles are written as flat `Artist - Title` files. Album downloads may create artist and album directories beneath the same inbox.
 
@@ -127,7 +136,7 @@ See [music/player.md](music/player.md) for the interface and controls.
 
 `~/Music/DJ` and `~/Music/Mine` are separate Syncthing folders shared between Alpha and Nemesis. Kikir and Perseus are excluded. Syncthing versioning is disabled for these large media folders.
 
-Alpha has not yet been rebuilt with the new declarative music folders. Nemesis currently has the active configuration.
+`~/Music/_inbox` is outside both Syncthing folders. New downloads and manual imports there stay local to Nemesis. Tag edits inside `DJ` or `Mine` can sync to Alpha.
 
 ## Ownership
 
