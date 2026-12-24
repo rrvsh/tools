@@ -17,15 +17,15 @@ button,textarea,h1,small,pre,code{font:inherit;color:inherit;background:none;pad
 button,summary{cursor:pointer}
 :focus-visible{outline:2px solid white;outline-offset:-2px}
 nav{position:relative;overflow:auto;align-self:start;max-height:100%}
-nav [role=group]{position:relative;padding:0 0 .5em 1.3ch}
-nav [role=group]+[role=group]{margin-top:1em}
+nav [role=group]{position:relative;padding-left:1.3ch}
+nav [role=group]+[role=group]{margin-top:.6em}
 nav [role=group]::before,details[open]::before{
   content:"";position:absolute;left:0;top:.68em;bottom:0;width:1.4ch;
   border:solid var(--pine);border-width:2px 0 2px 2px;pointer-events:none
 }
 nav h1,small,::placeholder{color:var(--sage)}
-nav h1{padding-left:1.4ch;margin-bottom:1em}
-nav button{display:block;width:100%;text-align:left;min-height:48px;padding:.3em 1ch .3em 1.4ch;margin-bottom:.45em}
+nav h1{padding-left:1ch;margin-bottom:.3em}
+nav button{display:block;width:100%;text-align:left;min-height:48px;padding:0 1ch}
 nav button:hover{color:var(--sea);text-decoration:underline}
 nav button[aria-pressed=true]{color:var(--sea);background:var(--deep);box-shadow:inset 3px 0 var(--sea)}
 small{display:block}
