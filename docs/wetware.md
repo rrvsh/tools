@@ -34,7 +34,7 @@ the new extension. Stop the service before permanently ending that terminal.
 The development profile runs the user service on the configured hosts.
 `WETWARE_TAILNET=1` selects a private Unix socket instead of TCP.
 `WETWARE_PEERS` lists comma-separated machine names in the same tailnet.
-The service requires Tailscale to be running, a user-owned node, MagicDNS,
+The service requires Tailscale to be running, MagicDNS,
 HTTPS certificates and network access to the selected peers on port 8445.
 
 Serve configuration is a separate operator step. Inspect `tailscale serve status`
@@ -46,9 +46,10 @@ tailscale serve --bg --https=8445 "unix:$HOME/.local/state/wetware/web.sock"
 ```
 
 Open `https://<machine>.<tailnet>.ts.net:8445/`. Use Serve, not Funnel.
-Only the node owner's Tailscale login is accepted. Peer names select outgoing
-destinations, not an incoming device allowlist. Use tailnet policy to restrict
-devices. The service trusts the private socket and Serve's identity headers.
+Any device permitted to reach this Serve endpoint by tailnet policy can read
+conversations and send prompts with the agent's privileges, including tagged
+machines. Peer names select outgoing destinations, not an incoming allowlist.
+Wetware checks the private proxy destination and same-origin writes.
 
 The browser connects only to the current daemon. It receives server-sent
 updates for the selected host. While a browser is connected, each peer is

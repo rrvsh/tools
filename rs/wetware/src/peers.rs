@@ -7,7 +7,6 @@ use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
 pub struct Config {
     pub name: String,
     pub origin: String,
-    pub login: Option<String>,
     pub peers: BTreeMap<String, String>,
 }
 
@@ -37,7 +36,6 @@ impl Config {
             return Ok(Self {
                 name,
                 origin: format!("http://127.0.0.1:{port}"),
-                login: None,
                 peers,
             });
         }
@@ -60,11 +58,6 @@ impl Config {
             .trim_end_matches('.');
         let (name, domain) = dns.split_once('.').context("missing tailnet domain")?;
         ensure!(domain.ends_with(".ts.net") && dns.split('.').all(label));
-        let uid = net["Self"]["UserID"].as_u64().context("no owner")?;
-        let login = net["User"][uid.to_string()]["LoginName"]
-            .as_str()
-            .context("no login")?;
-        ensure!(!login.is_empty() && uid != 0);
         for peer in names
             .split(',')
             .map(str::trim)
@@ -80,7 +73,6 @@ impl Config {
         Ok(Self {
             name: name.into(),
             origin: format!("https://{dns}:{port}"),
-            login: Some(login.into()),
             peers,
         })
     }

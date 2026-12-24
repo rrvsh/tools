@@ -128,14 +128,14 @@ async fn submit(
 fn authorized(config: &Config, h: &HeaderMap, write: bool) -> bool {
     let value = |name: &str| h.get(name).and_then(|s| s.to_str().ok());
     let authority = config.origin.split_once("://").unwrap().1;
-    let destination = match &config.login {
-        Some(login) => {
-            value("host") == Some("localhost")
-                && value("tailscale-user-login") == Some(login.as_str())
-                && value("x-forwarded-host") == Some(authority)
-                && value("x-forwarded-proto") == Some("https")
-        }
-        None => value("host") == Some(authority),
+    // Serve enforces tailnet access. Tagged devices have no user login.
+    let destination = if config.origin.starts_with("https://") {
+        value("host") == Some("localhost")
+            && value("x-forwarded-host") == Some(authority)
+            && value("x-forwarded-proto") == Some("https")
+            && !h.contains_key("tailscale-funnel-request")
+    } else {
+        value("host") == Some(authority)
     };
     destination
         && (!write && !h.contains_key(header::ORIGIN)
@@ -295,7 +295,6 @@ mod tests {
         let mut config = Config {
             name: "a".into(),
             origin: "http://127.0.0.1:8454".into(),
-            login: None,
             peers: BTreeMap::new(),
         };
         let mut headers = HeaderMap::new();
@@ -308,15 +307,16 @@ mod tests {
         assert!(!authorized(&config, &headers, false));
 
         config.origin = "https://a.test.ts.net:8445".into();
-        config.login = Some("owner".into());
         headers.insert("host", "localhost".parse().unwrap());
         headers.insert("x-forwarded-host", "a.test.ts.net:8445".parse().unwrap());
         headers.insert("x-forwarded-proto", "https".parse().unwrap());
         headers.insert("origin", config.origin.parse().unwrap());
+        assert!(authorized(&config, &headers, false));
+        assert!(authorized(&config, &headers, true));
+        headers.insert("tailscale-funnel-request", "true".parse().unwrap());
         assert!(!authorized(&config, &headers, false));
+        headers.remove("tailscale-funnel-request");
         headers.insert("tailscale-user-login", "other".parse().unwrap());
-        assert!(!authorized(&config, &headers, true));
-        headers.insert("tailscale-user-login", "owner".parse().unwrap());
         assert!(authorized(&config, &headers, true));
         headers.insert("origin", "https://other.example".parse().unwrap());
         assert!(!authorized(&config, &headers, true));
