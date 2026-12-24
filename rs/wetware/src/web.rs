@@ -125,7 +125,7 @@ async fn submit(
     Ok(StatusCode::ACCEPTED)
 }
 
-fn authorized(config: &Config, h: &HeaderMap, write: bool) -> bool {
+fn authorized(config: &Config, h: &HeaderMap, write: bool, landing: bool) -> bool {
     let value = |name: &str| h.get(name).and_then(|s| s.to_str().ok());
     let authority = config.origin.split_once("://").unwrap().1;
     // Serve enforces tailnet access. Tagged devices have no user login.
@@ -140,11 +140,15 @@ fn authorized(config: &Config, h: &HeaderMap, write: bool) -> bool {
     destination
         && (!write && !h.contains_key(header::ORIGIN)
             || value("origin") == Some(config.origin.as_str()))
-        && value("sec-fetch-site").is_none_or(|v| matches!(v, "same-origin" | "none"))
+        // Links from another port or site may open the page, never read the API.
+        && (value("sec-fetch-site").is_none_or(|v| matches!(v, "same-origin" | "none"))
+            || (landing && !write && value("sec-fetch-mode")==Some("navigate")
+                && value("sec-fetch-dest")==Some("document")))
 }
 
 async fn guard(State(web): State<Web>, req: Request, next: Next) -> Response {
-    if !authorized(&web.config, req.headers(), req.method() == "POST") {
+    let landing = req.method() == "GET" && req.uri().path() == "/";
+    if !authorized(&web.config, req.headers(), req.method() == "POST", landing) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let mut response = next.run(req).await;
@@ -299,26 +303,38 @@ mod tests {
         };
         let mut headers = HeaderMap::new();
         headers.insert("host", "127.0.0.1:8454".parse().unwrap());
-        assert!(authorized(&config, &headers, false));
-        assert!(!authorized(&config, &headers, true));
+        assert!(authorized(&config, &headers, false, false));
+        assert!(!authorized(&config, &headers, true, false));
         headers.insert("origin", config.origin.parse().unwrap());
-        assert!(authorized(&config, &headers, true));
+        assert!(authorized(&config, &headers, true, false));
         headers.insert("host", "other.example".parse().unwrap());
-        assert!(!authorized(&config, &headers, false));
+        assert!(!authorized(&config, &headers, false, false));
 
         config.origin = "https://a.test.ts.net:8445".into();
         headers.insert("host", "localhost".parse().unwrap());
         headers.insert("x-forwarded-host", "a.test.ts.net:8445".parse().unwrap());
         headers.insert("x-forwarded-proto", "https".parse().unwrap());
         headers.insert("origin", config.origin.parse().unwrap());
-        assert!(authorized(&config, &headers, false));
-        assert!(authorized(&config, &headers, true));
+        assert!(authorized(&config, &headers, false, false));
+        assert!(authorized(&config, &headers, true, false));
         headers.insert("tailscale-funnel-request", "true".parse().unwrap());
-        assert!(!authorized(&config, &headers, false));
+        assert!(!authorized(&config, &headers, false, false));
         headers.remove("tailscale-funnel-request");
         headers.insert("tailscale-user-login", "other".parse().unwrap());
-        assert!(authorized(&config, &headers, true));
+        assert!(authorized(&config, &headers, true, false));
+        headers.insert("sec-fetch-mode", "navigate".parse().unwrap());
+        headers.insert("sec-fetch-dest", "document".parse().unwrap());
+        headers.remove("origin");
+        for site in ["same-site", "cross-site"] {
+            headers.insert("sec-fetch-site", site.parse().unwrap());
+            assert!(authorized(&config, &headers, false, true));
+            assert!(!authorized(&config, &headers, false, false));
+            assert!(!authorized(&config, &headers, true, true));
+        }
+        headers.insert("sec-fetch-dest", "iframe".parse().unwrap());
+        assert!(!authorized(&config, &headers, false, true));
+        headers.remove("sec-fetch-site");
         headers.insert("origin", "https://other.example".parse().unwrap());
-        assert!(!authorized(&config, &headers, true));
+        assert!(!authorized(&config, &headers, true, false));
     }
 }
