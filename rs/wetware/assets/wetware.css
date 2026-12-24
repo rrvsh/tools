@@ -52,8 +52,8 @@ form::before{content:"";grid-column:1/-1;height:12px;background:var(--pine);clip
 [role=status]{grid-column:1/-1;color:var(--sage)}
 textarea{min-height:50px;max-height:28dvh;resize:none;caret-color:var(--pulse);padding:.35em 1.6ch;field-sizing:content}
 textarea:focus{outline:none;border-bottom:2px solid var(--blood)}
-form button{background:var(--blood);padding:.35em 2ch;min-height:50px}
-form button:hover{background:#bc3259}
+form button{background:#852731;padding:.35em 2ch;min-height:50px}
+form button:hover{background:#99464d}
 form button:disabled{background:#32151f;color:var(--sage);cursor:default}
 #directory-toggle,#close{display:none}
 #latest{position:absolute;bottom:5.5em;right:2ch;color:var(--sea);background:var(--deep);padding:.5em 1ch;min-height:44px}
