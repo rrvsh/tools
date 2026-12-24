@@ -25,7 +25,7 @@ nav [role=group]::before,details[open]::before{
 }
 nav h1,small,::placeholder{color:var(--sage)}
 nav h1{padding-left:1ch;margin-bottom:.3em}
-nav button{display:block;width:100%;text-align:left;min-height:48px;padding:0 1ch}
+nav button{display:block;width:100%;text-align:left;min-height:48px;padding:0 1ch .2em}
 nav button:hover{color:var(--sea);text-decoration:underline}
 nav button[aria-pressed=true]{color:var(--sea);background:var(--deep);box-shadow:inset 3px 0 var(--sea)}
 small{display:block}
