@@ -106,10 +106,8 @@
             DEFAULT_CONVERT_AUDIO = "false";
             NORMALISE_LOSSY_AUDIO = "false";
 
-            # 240 kbps accepts high-quality variable-rate MP3 and efficient AAC/Opus
-            # while rejecting most low-bitrate lossy files. It is only a coarse floor:
-            # lossless provenance and exact recording identity need separate checks.
-            MIN_AUDIO_BITRATE = "240";
+            # Zero disables the bitrate floor even if the database has a saved minimum.
+            MIN_AUDIO_BITRATE = "0";
 
             # ReplayGain writes playback instructions against MusicGrabber's -18 LUFS
             # reference without modifying audio. Preserve existing measurements so a

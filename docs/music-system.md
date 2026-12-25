@@ -81,7 +81,7 @@ Singles are written as flat `Artist - Title` files. Album downloads may create a
 MusicGrabber currently:
 
 - preserves acquired audio instead of transcoding it;
-- rejects known lossy candidates below the configured 240 kbps floor;
+- applies no minimum audio bitrate (the browser's **Minimum quality** search filter is separate);
 - writes ReplayGain against its fixed `-18 LUFS` reference without changing audio samples;
 - preserves existing ReplayGain measurements;
 - writes watched-playlist names into `COMMENT` tags when applicable;
@@ -92,7 +92,11 @@ There is no organiser yet. A complete acquisition remains in `_inbox/musicgrabbe
 
 ## Soulseek and slskd
 
-slskd stores incomplete and completed transfers outside `~/Music`. MusicGrabber copies a selected completed file into its inbox rather than moving it, allowing slskd to continue sharing the source file.
+On Nemesis, slskd shares `~/Music` with Soulseek peers as `Music`. This includes the manual inbox, DJ and Mine libraries, and future recordings. Keep private files outside this tree. The read-only mount prevents edits, not uploads.
+
+The service sees the library at `/run/slskd-library/Music` inside its sandbox. The rest of the home directory stays hidden. Named ACLs let `slskd` list and traverse the private `DJ` and `Mine` directories. Files and subdirectories still need to be readable by `slskd`. The service rescans on startup.
+
+Incomplete and completed transfers remain writable outside `~/Music` and are not shared. MusicGrabber copies selected files into its inbox, where slskd can share them after indexing.
 
 Credentials are supplied through SOPS-managed environment files. MusicGrabber reaches slskd over localhost.
 

@@ -90,8 +90,10 @@ in
       };
 
     nixos.slskd =
-      { config, lib, ... }:
+      { config, primaryUser, ... }:
       let
+        music = "${config.users.users.${primaryUser.name}.home}/Music";
+        share = "/run/slskd-library/Music";
         directories = {
           downloads = "/var/lib/slskd/downloads";
           incomplete = "/var/lib/slskd/incomplete";
@@ -106,7 +108,9 @@ in
           openFirewall = true;
           settings = {
             inherit directories;
-            shares.directories = [ directories.downloads ];
+            shares.directories = [ share ];
+            # Discard the old transfer-directory index on startup.
+            flags.force_share_scan = true;
           };
         };
 
@@ -134,13 +138,16 @@ in
 
         systemd = {
           services.slskd.serviceConfig = {
-            # Nixpkgs makes every shared directory read-only, but this directory also receives completed downloads.
-            ReadOnlyPaths = lib.mkForce [ ];
+            # Expose only Music inside the sandbox, without granting traversal of the home directory.
+            BindReadOnlyPaths = [ "${music}:${share}" ];
             StateDirectoryMode = "0750";
             UMask = "0007";
             WorkingDirectory = "${config.services.slskd.package}/lib/slskd";
           };
           tmpfiles.rules = [
+            # These two library roots are private (0700). Grant only slskd access, not the users group.
+            "a+ ${music}/DJ - - - - u:slskd:r-x"
+            "a+ ${music}/Mine - - - - u:slskd:r-x"
             "d ${directories.incomplete} 0770 slskd users -"
             "d ${directories.downloads} 0770 slskd users -"
           ];
