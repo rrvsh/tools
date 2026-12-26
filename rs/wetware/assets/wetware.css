@@ -56,6 +56,17 @@ textarea:focus{outline:none;border-bottom:2px solid var(--blood)}
 form button{background:#852731;padding:.35em 2ch;min-height:50px}
 form button:hover{background:#99464d}
 form button:disabled{background:#32151f;color:var(--sage);cursor:default}
+#actions{display:flex;align-items:end;gap:.4ch}
+#actions button:not(#send),#outbox button,.library button{color:var(--sea);background:none;padding:0 .7ch;min-height:44px}
+#actions button:disabled:not(#send){color:var(--sage)}
+#outbox{max-height:25dvh;overflow:auto;flex:none;margin:0 1ch}
+#outbox article{margin:0 0 .4em}
+#outbox small{color:var(--sage)}
+.library{display:block;height:auto;max-width:84ch}
+.library section{overflow:visible}
+.library article{margin:1em 0;padding:0}
+.library summary,.library h1{color:var(--sea)}
+.library pre{overflow:auto}
 #directory-toggle,#close{display:none}
 #latest{position:absolute;bottom:5.5em;right:2ch;color:var(--sea);background:var(--deep);padding:.5em 1ch;min-height:44px}
 article:not(.user){white-space:normal}
@@ -105,5 +116,8 @@ article figure pre{margin-bottom:0}
   section{padding:0 14px}
   form{margin:1em 14px 12px}
   form button{padding:.35em 1ch}
+  form:has(#follow:not([hidden])) textarea{grid-column:1/-1}
+  #actions:has(#follow:not([hidden])){grid-column:1/-1;justify-content:end}
+  .library{padding:12px}
   article,article.user,textarea{padding-inline:1ch}
 }

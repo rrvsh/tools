@@ -30,10 +30,15 @@
 </button>
 <section tabindex="0" aria-label="conversation"></section>
 <button id="latest" hidden>↓ latest</button>
+<aside id="outbox" aria-label="message queue"></aside>
 <form>
 <div role="status"></div>
 <textarea aria-label="message" placeholder="which version is installed?" rows="1" maxlength="12000" required></textarea>
-<button disabled>send</button>
+<div id="actions">
+<button type="button" id="stop" hidden>stop</button>
+<button type="button" id="follow" title="queue follow-up (alt+enter)" hidden>follow up</button>
+<button id="send" disabled>send</button>
+</div>
 </form>
 </main>
 </body>
