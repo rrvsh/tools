@@ -151,7 +151,8 @@ zmk-flash keyboard half:
 test: test-fish test-nix test-rb-exact test-rs test-ts test-patina
 
 test-wetware:
-  node --check rs/wetware/assets/wetware.js
+  for file in rs/wetware/assets/*.js; do node --check "$file"; done
+  node --experimental-strip-types --test rs/wetware/client.test.mjs
   cargo test --locked --manifest-path rs/Cargo.toml -p wetware
 
 test-patina:
