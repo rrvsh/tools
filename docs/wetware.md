@@ -1,12 +1,21 @@
 # Wetware
 
 Each machine runs one Wetware daemon and a host Pi terminal named `wetware`
-in ZMX. Alpha also runs **projects → wetware** in `~/Git/tools-wetware`.
-Run `zmx attach wetware-project` on Alpha to access the project terminal.
-The worktree must exist; Wetware does not create it or fall back to another
-directory. Hosts configured to peer with Alpha show the same project and
-route its messages and artifacts to Alpha. No other machine starts a copy. Patina remains a separate
-terminal picker. Neither daemon depends on the other.
+in ZMX. All managed Pi sessions start in the user's home directory. Projects
+are independent conversations, not working directories. On the owner,
+`zmx attach wetware-project` opens Wetware and `zmx attach wetware-tools`
+opens Tools. Patina's terminal picker runs separately.
+
+By default Alpha owns projects. To change the project list, put a JSON array
+such as `["tools","wetware","notes"]` in `~/.config/wetware/projects.json`
+on each participating machine and restart the daemons. Names are lowercase
+DNS labels of up to 32 characters. The maximum is 32 entries. Additional
+terminals are named `wetware-project-<name>`. Removing a name does not kill
+a terminal or erase history. Keep the lists consistent across peers.
+
+`WETWARE_PROJECT_HOST` selects one fixed owner. Do not switch this setting
+while the previous owner is running. This is not a replication or failover
+protocol. A host being unreachable is not evidence it has stopped.
 
 ## Standalone
 
@@ -22,7 +31,7 @@ stays unavailable, check for a name collision, an extension load error or a
 different ZMX socket directory.
 
 Wetware keeps sockets, a daemon lock and Pi session files in
-`~/.local/state/wetware`. The host agent works in this private directory.
+`~/.local/state/wetware`. Only service state belongs here.
 The project has a separate socket, conversation ID and working directory.
 The host conversation ID is based on the machine name; changing that name starts
 a separate conversation. Restarting the daemon reconnects to the same terminal.
@@ -52,19 +61,30 @@ machines. Peer names select outgoing destinations, not an incoming allowlist.
 Wetware checks the private proxy destination and same-origin writes.
 
 The browser connects only to the current daemon. It receives server-sent
-updates for the selected host. While a browser is connected, each peer is
-polled independently every two seconds, using status only for unselected hosts.
+updates for the selected host. The selected remote agent uses a push feed with a polling fallback for
+older peers. Unselected agents are polled for status every two seconds.
 Peers only return their own agent state. No transcript database is replicated.
 
 ## Interaction and limits
 
-Select an agent, type a prompt and press Enter. Shift+Enter inserts a newline.
-Drafts survive agent changes but not a page reload. The view shows recent text
-(up to 100 history entries and 240,000 UTF-16 units), streamed assistant text
-and expandable shell results. Use the terminal for full history and other tools.
-A send requires an idle agent and the runtime that the browser last saw.
-Acceptance means submission to Pi, not a completed reply. After an interrupted
-send, check the conversation before retrying. Wetware does not replay messages.
+Bookmark `/#hosts/alpha` or `/#projects/tools`. The URL selects the agent.
+The last five conversation views are cached in tab memory. Drafts and
+unconfirmed text are retained in browser local storage per origin and agent.
+Use a trusted browser profile; clearing site data removes those copies.
+
+Enter sends or steers. Alt+Enter queues a follow-up during work. Shift+Enter
+adds a line. Stop requests cancellation of the current Pi run, not reversal of
+external effects. Older runtimes keep idle-only sending until restarted.
+The Pi bridge keeps its queue through browser reconnects, not Pi restarts.
+After uncertain delivery, inspect the conversation before retrying. Wetware
+never automatically replays an uncertain send. Acknowledgment is not a
+completed model reply.
+
+Activity counts describe background work separately from the main turn.
+The browser displays recent text (100 history entries and 240,000 UTF-16
+units) with expandable tool results. Use the terminal for full history and
+interactive prompts. The unlisted `/components` page uses synthetic data,
+the same renderer, and no live agent feed. It requires normal site access.
 
 ## Mobile and Markdown
 
