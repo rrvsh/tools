@@ -6,28 +6,24 @@ mod web;
 use agent::{Agent, Terminal};
 use anyhow::{Context, Result, ensure};
 
-struct Project {
-    name: &'static str,
-    checkout: &'static str,
-    terminal: &'static str,
-    socket: &'static str,
+// Registry keys never become commands or paths without validation.
+fn projects() -> Result<std::collections::BTreeSet<String>> {
+    let path = env::home_dir()
+        .context("missing home")?
+        .join(".config/wetware/projects.json");
+    let names: Vec<String> = match fs::read(path) {
+        Ok(data) => serde_json::from_slice(&data)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            vec!["tools".into(), "wetware".into()]
+        }
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(
+        names.len() <= 32 && names.iter().all(|s| peers::label(s) && s.len() <= 32),
+        "invalid project list"
+    );
+    Ok(names.into_iter().collect())
 }
-
-const PROJECTS: &[Project] = &[
-    Project {
-        name: "wetware",
-        checkout: "tools-wetware",
-        terminal: "wetware-project",
-        socket: "project.sock",
-    },
-    Project {
-        name: "tools",
-        checkout: "tools",
-        terminal: "wetware-tools",
-        socket: "tools.sock",
-    },
-];
-const OWNER: &str = "alpha";
 use std::{
     env, fs,
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
@@ -71,35 +67,47 @@ async fn main() -> Result<()> {
     fs::create_dir_all("sessions")?;
     ensure!(Path::new("sessions").symlink_metadata()?.is_dir());
     let config = peers::Config::load().await?;
+    let home = env::home_dir().context("missing home")?;
+    let names = projects()?;
+    let owner = env::var("WETWARE_PROJECT_HOST").unwrap_or_else(|_| "alpha".into());
+    ensure!(peers::label(&owner));
     let mut terminals = vec![(
         config.name.clone(),
         Terminal {
-            name: "wetware",
+            name: "wetware".into(),
             id: format!("wetware-{}", config.name),
-            cwd: env::current_dir()?,
-            socket: "pi.sock",
+            cwd: home.clone(),
+            socket: "pi.sock".into(),
         },
     )];
-    if config.name == OWNER {
-        let git = env::home_dir().context("missing home")?.join("Git");
-        for project in PROJECTS {
+    if config.name == owner {
+        for name in &names {
+            // Keep established terminal and socket names so upgrades reattach.
+            let (terminal, socket) = match name.as_str() {
+                "wetware" => ("wetware-project".into(), "project.sock".into()),
+                "tools" => ("wetware-tools".into(), "tools.sock".into()),
+                _ => (
+                    format!("wetware-project-{name}"),
+                    format!("project-{name}.sock"),
+                ),
+            };
             terminals.push((
-                format!("project:{}", project.name),
+                format!("project:{name}"),
                 Terminal {
-                    name: project.terminal,
-                    id: format!("project-{}", project.name),
-                    cwd: git.join(project.checkout),
-                    socket: project.socket,
+                    name: terminal,
+                    id: format!("project-{name}"),
+                    cwd: home.clone(),
+                    socket,
                 },
             ));
         }
     }
     let mut agents = std::collections::BTreeMap::new();
     for (key, terminal) in terminals {
-        agents.insert(key, Agent::start(bind(terminal.socket)?, terminal));
+        agents.insert(key, Agent::start(bind(&terminal.socket)?, terminal));
     }
     let address = config.origin.clone();
-    let app = web::router(config, agents)?;
+    let app = web::router(config, agents, &owner, &names)?;
     eprintln!("wetware: {address}");
     if let Some(local) = address.strip_prefix("http://") {
         axum::serve(TcpListener::bind(local).await?, app).await?;

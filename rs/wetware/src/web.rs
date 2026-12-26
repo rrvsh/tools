@@ -20,6 +20,7 @@ struct Site {
     agents: BTreeMap<String, Agent>,
     remote: BTreeMap<String, String>,
     readers: watch::Sender<()>,
+    wake: BTreeMap<String, Arc<tokio::sync::Notify>>,
     views: BTreeMap<String, watch::Receiver<Snapshot>>,
 }
 type Web = Arc<Site>;
@@ -74,6 +75,9 @@ async fn index(State(web): State<Web>) -> Html<String> {
 async fn events(State(web): State<Web>, Path(name): Path<String>) -> Result<Response, Failure> {
     let mut selected = web.views.get(&name).ok_or(StatusCode::NOT_FOUND)?.clone();
     let readers = web.readers.subscribe();
+    if let Some(wake) = web.wake.get(&name) {
+        wake.notify_one();
+    }
     selected.mark_changed();
     let feed = stream::unfold(
         (web, selected, String::new(), readers),
@@ -85,7 +89,13 @@ async fn events(State(web): State<Web>, Path(name): Path<String>) -> Result<Resp
             let statuses: BTreeMap<_, _> = web
                 .views
                 .iter()
-                .map(|(host, rx)| (host, rx.borrow().status.clone()))
+                .map(|(host, rx)| {
+                    let v = rx.borrow();
+                    (
+                        host,
+                        serde_json::json!({"state":v.status,"activity":v.activity}),
+                    )
+                })
                 .collect();
             let data = serde_json::to_string(&(statuses, &*view.borrow_and_update())).ok()?;
             let event = if data == last {
@@ -161,17 +171,26 @@ async fn guard(State(web): State<Web>, req: Request, next: Next) -> Response {
 }
 
 // Project ownership is fixed. Never resolve a browser-supplied agent as a host.
-fn remote_agents(peers: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+fn remote_agents(
+    peers: &BTreeMap<String, String>,
+    owner: &str,
+    names: &std::collections::BTreeSet<String>,
+) -> BTreeMap<String, String> {
     let mut remote = peers.clone();
-    if let Some(origin) = peers.get(crate::OWNER) {
-        for project in crate::PROJECTS {
-            remote.insert(format!("project:{}", project.name), origin.clone());
+    if let Some(origin) = peers.get(owner) {
+        for project in names {
+            remote.insert(format!("project:{project}"), origin.clone());
         }
     }
     remote
 }
 
-pub fn router(config: Config, agents: BTreeMap<String, Agent>) -> anyhow::Result<Router> {
+pub fn router(
+    config: Config,
+    agents: BTreeMap<String, Agent>,
+    owner: &str,
+    names: &std::collections::BTreeSet<String>,
+) -> anyhow::Result<Router> {
     let font = fs::read(env::var("WETWARE_FONT")?)?;
     let js = std::path::PathBuf::from(env::var("WETWARE_JS")?);
     let markdown = fs::read(js.join("markdown.js"))?;
@@ -181,15 +200,22 @@ pub fn router(config: Config, agents: BTreeMap<String, Agent>) -> anyhow::Result
         .iter()
         .map(|(key, agent)| (key.clone(), agent.view.clone()))
         .collect();
-    let remote = remote_agents(&config.peers);
+    let remote = remote_agents(&config.peers, owner, names);
+    let mut wake = BTreeMap::new();
     for (name, origin) in &remote {
         let key = name.clone();
         let (tx, rx) = watch::channel(Snapshot::default());
         views.insert(name.clone(), rx);
         let origin = origin.clone();
         let demand = readers.clone();
+        let signal = Arc::new(tokio::sync::Notify::new());
+        wake.insert(name.clone(), signal.clone());
         tokio::spawn(async move {
             loop {
+                // A selected agent uses push delivery. Fall back to polling old peers.
+                if tx.receiver_count() > 1 && peers::follow(&origin, &key, &tx).await.is_ok() {
+                    continue;
+                }
                 // Don't read a transcript merely to populate the directory.
                 let next = if demand.receiver_count() == 0 {
                     Snapshot::default()
@@ -206,7 +232,10 @@ pub fn router(config: Config, agents: BTreeMap<String, Agent>) -> anyhow::Result
                         false
                     }
                 });
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::select! {
+                    _=signal.notified()=>{},
+                    _=tokio::time::sleep(Duration::from_millis(if tx.receiver_count()>1 {500} else {2000}))=>{}
+                }
             }
         });
     }
@@ -216,10 +245,21 @@ pub fn router(config: Config, agents: BTreeMap<String, Agent>) -> anyhow::Result
         remote,
         views,
         readers,
+        wake,
     });
     Ok(
         Router::new()
             .route("/", get(index))
+            .route("/components",get(||async {
+                ([("x-robots-tag","noindex, nofollow")],Html(include_str!("../templates/components.html")))
+            }))
+            .route("/components/report.html",get(||async {
+                ([("content-security-policy","default-src 'none'; sandbox; frame-ancestors 'self'")],Html("<h1>build report</h1><p>48 passed</p>"))
+            }))
+            .route("/components/data.csv",get(||async {"host,jobs\nalpha,3\n"}))
+            .route("/client.js",get(||async { ([(header::CONTENT_TYPE,"text/javascript")],include_str!("../assets/client.js")) }))
+            .route("/components.js",get(||async { ([(header::CONTENT_TYPE,"text/javascript")],include_str!("../assets/components.js")) }))
+            .route("/message.js",get(||async { ([(header::CONTENT_TYPE,"text/javascript")],include_str!("../assets/message.js")) }))
             .route(
                 "/markdown.js",
                 get(move || async move { ([(header::CONTENT_TYPE, "text/javascript")], markdown) }),
@@ -246,9 +286,19 @@ pub fn router(config: Config, agents: BTreeMap<String, Agent>) -> anyhow::Result
             )
             .route("/file-local/{agent}", get(local_file))
             .route("/events/{host}", get(events))
+            .route("/live/{agent}",get(|State(w):State<Web>,Path(key):Path<String>|async move{
+                let mut rx=w.agents.get(&key).ok_or(StatusCode::NOT_FOUND)?.view.clone();
+                rx.mark_changed();
+                let feed=stream::unfold(rx,|mut rx|async move {
+                    rx.changed().await.ok()?;
+                    let event=Event::default().json_data(&*rx.borrow_and_update()).ok()?;
+                    Some((Ok::<_,Infallible>(event),rx))
+                });
+                Ok::<_,Failure>(Sse::new(feed).keep_alive(Default::default()))
+            }))
             .route("/messages/{host}", post(submit))
             .route("/status/{agent}",get(|State(w):State<Web>,Path(key):Path<String>|async move{
-                w.agents.get(&key).map(|agent|Json(Snapshot{status:agent.view.borrow().status.clone(),..Snapshot::default()})).ok_or(StatusCode::NOT_FOUND)
+                w.agents.get(&key).map(|agent|Json(Snapshot{status:agent.view.borrow().status.clone(),activity:agent.view.borrow().activity.clone(),..Snapshot::default()})).ok_or(StatusCode::NOT_FOUND)
             }))
             .route("/local/{agent}",get(|State(w):State<Web>,Path(key):Path<String>|async move{
                 w.agents.get(&key).map(|agent|Json(agent.view.borrow().clone())).ok_or(StatusCode::NOT_FOUND)
@@ -290,9 +340,10 @@ mod tests {
     #[test]
     fn project_requires_its_owner_and_cannot_shadow_a_host() {
         let mut peers = BTreeMap::from([("wetware".into(), "https://host".into())]);
-        assert_eq!(remote_agents(&peers), peers);
+        let names = ["tools".into(), "wetware".into()].into_iter().collect();
+        assert_eq!(remote_agents(&peers, "alpha", &names), peers);
         peers.insert("alpha".into(), "https://owner".into());
-        let routes = remote_agents(&peers);
+        let routes = remote_agents(&peers, "alpha", &names);
         assert_eq!(routes["wetware"], "https://host");
         assert_eq!(routes["project:wetware"], "https://owner");
         assert_eq!(routes["project:tools"], "https://owner");

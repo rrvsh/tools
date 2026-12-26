@@ -14,7 +14,23 @@ pub struct Snapshot {
     pub runtime: String,
     pub status: String,
     #[serde(default)]
+    pub activity: Activity,
+    #[serde(default)]
+    pub queue: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub consumed: Vec<String>,
+    #[serde(default)]
+    pub controls: bool,
+    #[serde(default)]
     pub turns: Vec<Turn>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Activity {
+    pub jobs: usize,
+    pub agents: usize,
+    pub tools: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -22,6 +38,8 @@ pub struct Turn {
     pub role: String,
     #[serde(default)]
     pub streaming: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tool: String,
     pub text: String,
 }
 
@@ -29,6 +47,10 @@ pub struct Turn {
 #[serde(deny_unknown_fields)]
 pub struct Message {
     pub runtime: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
     pub text: String,
 }
 
@@ -41,10 +63,10 @@ pub struct Agent {
 }
 
 pub struct Terminal {
-    pub name: &'static str,
+    pub name: String,
     pub id: String,
     pub cwd: std::path::PathBuf,
-    pub socket: &'static str,
+    pub socket: String,
 }
 
 impl Agent {
@@ -195,7 +217,7 @@ async fn launch(terminal: &Terminal) -> Result<()> {
         .current_dir(&terminal.cwd)
         .args([
             "attach",
-            terminal.name,
+            &terminal.name,
             "pi",
             "--session-id",
             &terminal.id,
@@ -206,8 +228,8 @@ async fn launch(terminal: &Terminal) -> Result<()> {
         .arg(extension)
         .env("TERM", "xterm-256color")
         .env("WETWARE_ID", &terminal.id)
-        .env("WETWARE_TERMINAL", terminal.name)
-        .env("WETWARE_SOCKET", env::current_dir()?.join(terminal.socket))
+        .env("WETWARE_TERMINAL", &terminal.name)
+        .env("WETWARE_SOCKET", env::current_dir()?.join(&terminal.socket))
         .stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
         .stderr(Stdio::from(slave))
@@ -238,6 +260,8 @@ mod tests {
         let agent = Agent { view, requests };
         let message = |runtime: &str| Message {
             runtime: runtime.into(),
+            id: String::new(),
+            mode: String::new(),
             text: "hello".into(),
         };
         assert!(!agent.send(message("old")).await.unwrap());
