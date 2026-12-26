@@ -6,7 +6,27 @@ mod web;
 use agent::{Agent, Terminal};
 use anyhow::{Context, Result, ensure};
 
-const PROJECT: &str = "project:wetware";
+struct Project {
+    name: &'static str,
+    checkout: &'static str,
+    terminal: &'static str,
+    socket: &'static str,
+}
+
+const PROJECTS: &[Project] = &[
+    Project {
+        name: "wetware",
+        checkout: "tools-wetware",
+        terminal: "wetware-project",
+        socket: "project.sock",
+    },
+    Project {
+        name: "tools",
+        checkout: "tools",
+        terminal: "wetware-tools",
+        socket: "tools.sock",
+    },
+];
 const OWNER: &str = "alpha";
 use std::{
     env, fs,
@@ -61,17 +81,18 @@ async fn main() -> Result<()> {
         },
     )];
     if config.name == OWNER {
-        terminals.push((
-            PROJECT.into(),
-            Terminal {
-                name: "wetware-project",
-                id: "project-wetware".into(),
-                cwd: env::home_dir()
-                    .context("missing home")?
-                    .join("Git/tools-wetware"),
-                socket: "project.sock",
-            },
-        ));
+        let git = env::home_dir().context("missing home")?.join("Git");
+        for project in PROJECTS {
+            terminals.push((
+                format!("project:{}", project.name),
+                Terminal {
+                    name: project.terminal,
+                    id: format!("project-{}", project.name),
+                    cwd: git.join(project.checkout),
+                    socket: project.socket,
+                },
+            ));
+        }
     }
     let mut agents = std::collections::BTreeMap::new();
     for (key, terminal) in terminals {
