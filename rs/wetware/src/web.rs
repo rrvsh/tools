@@ -30,7 +30,7 @@ type Failure = StatusCode;
 struct Index<'a> {
     host: &'a str,
     peers: Vec<&'a str>,
-    project: Option<&'a str>,
+    projects: Vec<&'a str>,
 }
 
 #[derive(serde::Deserialize)]
@@ -59,10 +59,11 @@ async fn index(State(web): State<Web>) -> Html<String> {
     Html(
         Index {
             host: &web.config.name,
-            project: web
+            projects: web
                 .views
-                .contains_key(crate::PROJECT)
-                .then_some(crate::PROJECT),
+                .keys()
+                .filter_map(|key| key.strip_prefix("project:"))
+                .collect(),
             peers: web.config.peers.keys().map(String::as_str).collect(),
         }
         .render()
@@ -163,7 +164,9 @@ async fn guard(State(web): State<Web>, req: Request, next: Next) -> Response {
 fn remote_agents(peers: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut remote = peers.clone();
     if let Some(origin) = peers.get(crate::OWNER) {
-        remote.insert(crate::PROJECT.into(), origin.clone());
+        for project in crate::PROJECTS {
+            remote.insert(format!("project:{}", project.name), origin.clone());
+        }
     }
     remote
 }
@@ -287,11 +290,12 @@ mod tests {
     #[test]
     fn project_requires_its_owner_and_cannot_shadow_a_host() {
         let mut peers = BTreeMap::from([("wetware".into(), "https://host".into())]);
-        assert!(!remote_agents(&peers).contains_key(crate::PROJECT));
+        assert_eq!(remote_agents(&peers), peers);
         peers.insert("alpha".into(), "https://owner".into());
         let routes = remote_agents(&peers);
         assert_eq!(routes["wetware"], "https://host");
-        assert_eq!(routes[crate::PROJECT], "https://owner");
+        assert_eq!(routes["project:wetware"], "https://owner");
+        assert_eq!(routes["project:tools"], "https://owner");
     }
 
     #[test]

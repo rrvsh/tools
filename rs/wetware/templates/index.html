@@ -15,10 +15,10 @@
 <button data-host="{{host}}" aria-pressed="true">{{host}}<small>connecting</small></button>
 {% for name in peers %}<button data-host="{{name}}" aria-pressed="false">{{name}}<small>connecting</small></button>{% endfor %}
 </div>
-{% if let Some(key) = project %}
+{% if !projects.is_empty() %}
 <div role="group" aria-labelledby="projects">
 <h1 id="projects">projects</h1>
-<button data-host="{{key}}" aria-pressed="false">wetware<small>connecting</small></button>
+{% for name in projects %}<button data-host="project:{{name}}" aria-pressed="false">{{name}}<small>connecting</small></button>{% endfor %}
 </div>
 {% endif %}
 </nav>
