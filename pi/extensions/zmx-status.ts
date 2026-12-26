@@ -198,6 +198,7 @@ export const createZmxStatusExtension = (dependencies: Dependencies = {}) => {
 
     const update = (nextState: ZmxPiState) => {
       state = nextState;
+      pi.events.emit("wetware:activity", { agents:activeSubagents, jobs:activeBackgroundTasks });
       if (!session) return Promise.resolve();
       const currentSession = session;
       const heartbeat = Math.floor(now() / 1_000);

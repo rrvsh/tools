@@ -10,7 +10,7 @@ pub struct Config {
     pub peers: BTreeMap<String, String>,
 }
 
-fn label(s: &str) -> bool {
+pub fn label(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 63
         && !s.starts_with('-')
@@ -122,6 +122,57 @@ pub async fn local(
     let output = child.wait_with_output().await?;
     ensure!(output.status.success(), "peer unavailable");
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+// Only stream a local agent, never another peer's directory or relayed view.
+pub async fn follow(
+    origin: &str,
+    key: &str,
+    tx: &tokio::sync::watch::Sender<Snapshot>,
+) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    let mut child = Command::new("curl")
+        .kill_on_drop(true)
+        .args([
+            "-q",
+            "--silent",
+            "--fail",
+            "--no-buffer",
+            "--noproxy",
+            "*",
+            "--connect-timeout",
+            "4",
+        ])
+        .arg(format!("{origin}/live/{key}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut line = Vec::new();
+    loop {
+        if tx.receiver_count() <= 1 {
+            return Ok(());
+        }
+        line.clear();
+        let mut limited = (&mut reader).take(4 * 1024 * 1024);
+        timeout(
+            Duration::from_secs(22),
+            limited.read_until(b'\n', &mut line),
+        )
+        .await??;
+        ensure!(line.last() == Some(&b'\n'), "invalid peer event");
+        if let Some(data) = line.strip_prefix(b"data:") {
+            let next: Snapshot = serde_json::from_slice(data)?;
+            tx.send_if_modified(|old| {
+                if *old == next {
+                    false
+                } else {
+                    *old = next;
+                    true
+                }
+            });
+        }
+    }
 }
 
 #[cfg(test)]
