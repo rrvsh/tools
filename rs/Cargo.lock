@@ -1831,6 +1831,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "wetware-peer"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "getrandom",
+ "libc",
+ "mime_guess",
+ "rusqlite",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
