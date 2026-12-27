@@ -249,8 +249,13 @@ async function discover(h: string) {
         $("resume").hidden = false;
         controls();
       } else if (row) {
-        if (channel?.signal.aborted) void openThread();
-        $("sessions").textContent = title(row) + " · " + h;
+        if (channel?.signal.aborted) {
+          // Reconnecting transport must not execute newly saved JavaScript.
+          channel = new AbortController();
+          void connect(channel.signal);
+        }
+        if (channel && !document.hidden) void refreshStyle(channel.signal);
+        $("thread-title").textContent = title(row);
         $("resume").hidden = true;
       }
     }
@@ -555,6 +560,33 @@ async function connect(signal: AbortSignal) {
     delay = Math.min(delay * 2, 15000);
   }
 }
+const threadStyle = document.createElement("style");
+threadStyle.id = "thread-style";
+let styleRevision = -1;
+async function refreshStyle(signal: AbortSignal) {
+  if (localStorage.getItem("disabled") === "yes" || !id) return;
+  const selected = key;
+  try {
+    const response = await api(
+      host,
+      "threads/" + id,
+      undefined,
+      AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    );
+    const doc = await response.json();
+    if (
+      signal.aborted ||
+      selected !== key ||
+      doc.revision <= styleRevision ||
+      localStorage.getItem("disabled") === "yes"
+    )
+      return;
+    styleRevision = doc.revision;
+    threadStyle.textContent = typeof doc.css === "string" ? doc.css : "";
+  } catch {
+    // Retain the last working style until the next discovery refresh.
+  }
+}
 async function openThread() {
   const next = location.hash.slice(1);
   if (!/^[a-z0-9-]+\/[a-zA-Z0-9_-]+$/.test(next)) {
@@ -573,6 +605,9 @@ async function openThread() {
   first = true;
   earlier = [];
   follow = true;
+  threadStyle.textContent = "";
+  styleRevision = -1;
+  document.head.append(threadStyle);
   remove("thread", $("local"));
   release(log);
   $("history").replaceChildren();
@@ -612,6 +647,7 @@ async function openThread() {
   void connect(signal);
   void discover(host);
   void restoreModule("thread", signal);
+  void refreshStyle(signal);
 }
 async function command(op: string, text?: string) {
   if (!s || !online) throw Error("not connected");

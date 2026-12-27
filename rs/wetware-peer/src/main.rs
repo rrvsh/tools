@@ -203,10 +203,17 @@ async fn document(
     State(a): State<App>,
     Path(id): Path<String>,
     method: axum::http::Method,
+    Query(query): Query<HashMap<String, String>>,
     body: Option<Json<V>>,
 ) -> Result<Json<V>, Status> {
     if (method == axum::http::Method::PUT) != body.is_some() || !valid(&id) {
         return Err(Status::BAD_REQUEST);
+    }
+    if let Some(runtime) = query.get("runtime") {
+        let (_, peer) = sessions::unique(&a, &id).await?;
+        if peer["runtime"] != runtime.as_str() {
+            return Err(Status::CONFLICT);
+        }
     }
     let mut conn = db(&a.root).map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
     let tx = conn

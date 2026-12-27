@@ -8,6 +8,7 @@ import socket
 import socketserver
 import subprocess
 import tempfile
+import sys
 import threading
 import time
 import unittest
@@ -102,8 +103,24 @@ class Peer(unittest.TestCase):
         self.assertEqual(self.call(f"files?path={path}", Range="bytes=6-")[0], 416)
         self.assertEqual(self.call("files?path=relative")[0], 400)
 
+    def test_ui(self):
+        binary = Path(os.environ['WETWARE_TEST_BINARY']).with_name('wetware-ui')
+        cli = [binary] if binary.exists() else [sys.executable, Path(__file__).parents[1] / 'ui.py']
+        env = dict(os.environ, HOME=str(self.home), WETWARE_SESSION_ID='test', WETWARE_RUNTIME='first')
+        self.assertEqual(self.call('threads/test', {'revision': 0, 'source': 'keep'}, 'PUT')[0], 200)
+        css = '#log { color: white }'
+        for args, code in [(['read'], 0), (['apply', '1'], 0), (['apply', '1'], 1), (['rollback', '2'], 0)]:
+            result = subprocess.run([*cli, *args], env=env, text=True, input=css, capture_output=True)
+            self.assertEqual(result.returncode, code, result.stderr)
+        doc = json.loads(self.call('threads/test')[1])
+        self.assertEqual(doc, dict(revision=3, source='keep', css='', previousCss=css))
+        env['WETWARE_RUNTIME'] = 'stale'
+        self.assertNotEqual(subprocess.run([*cli, 'rollback', '3'], env=env, capture_output=True).returncode, 0)
+        self.assertEqual(json.loads(self.call('threads/test')[1]), doc)
+
     def test_thread_revision(self):
         data = {"revision": 0, "source": "test"}
+        self.assertEqual(self.call("threads/test?runtime=stale", data, "PUT")[0], 409)
         self.assertEqual(self.call("threads/test", data, "PUT")[0], 200)
         self.assertEqual(self.call("threads/test", data, "PUT")[0], 409)
         self.assertEqual(self.call("threads/test", dict(data, revision=1), "GET")[0], 400)

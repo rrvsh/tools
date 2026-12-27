@@ -1,0 +1,27 @@
+# Wetware direct sessions (v0.5)
+
+The client on port 8452 talks directly to Pi sessions. It does not replace the older machine-agent service on 8445.
+
+## Preview a style in the current conversation
+
+Run these commands **inside the owning Pi terminal**, after the updated bridge has loaded. A terminal opened before the update may need `/reload` while idle. `wetware-ui` uses the bridge's session ID, runtime and local Unix socket. There is no hostname, URL or thread argument.
+
+```sh
+wetware-ui read
+# If read returned revision 7:
+printf '%s\n' '#log article.user { color: var(--gold); }' | wetware-ui apply 7
+# If apply returned revision 8:
+wetware-ui rollback 8
+```
+
+Apply replaces the entire thread stylesheet (64 KiB maximum). Preserve other rules from `read` if you want to keep them. Pass empty input to clear it. Rollback swaps the last two stylesheets. A stale revision, stale runtime or competing writer is an error: read the current state again and reconcile rather than retrying blindly. A successful write means saved, not visually verified.
+
+Open clients pick up styles at their next session refresh (normally within 15 seconds while visible). Use **sessions → refresh** for an immediate check. Switching conversations clears the old style. For recovery, open `/?rescue` and disable modifications. Treat CSS as trusted code: it can hide controls or misrepresent the conversation. Use **settings → interface code** for JavaScript; discovery never hot-runs newly saved scripts.
+
+Style the existing `#picker`, `.session[aria-current=true]`, `#thread-title`, `#log article.user`, `details.tool`, `details[data-call]`, `#composer`, `#draft` and `#send`. Theme properties include `--sea`, `--gold`, `--wine`, `--deep`, `--edge`, `--width` and `--space`. Prefer these hooks over replacing DOM nodes, which can break streaming, selection and drafts.
+
+## Validation
+
+Build `nix build .#wetware-peer`. Run `WETWARE_TEST_BINARY=$PWD/result/bin/wetware-peer python3 apps/wetware/tests/peer.py` in the development shell. This starts a disposable peer with a synthetic Pi socket.
+
+To test the client, copy `result/share/wetware/client/` and `tests/client.html` into one temporary directory and serve it on a fresh loopback origin. Open `/client.html`. The fixture intercepts API calls and uses synthetic messages. A passing run sets the page title to `PASS`. Do not serve this fixture on the real app origin.

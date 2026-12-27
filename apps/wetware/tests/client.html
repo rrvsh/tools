@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="stylesheet" href="/screen.css" />
+  <title>Wetware fixture</title>
+  <main id="app"></main>
+  <script type="module">
+    // Serve alongside the packaged client on an isolated localhost origin.
+    const host = location.hostname.split(".")[0];
+    const row = {
+      id: "demo",
+      name: "wetware",
+      state: "idle",
+      tools: [],
+      runtime: "fixture",
+      queue: [],
+    };
+    const other = { ...row, id: "other", name: "tools" };
+    const tool = (id) => ({
+      id,
+      role: "toolResult",
+      tool: "read",
+      text: id,
+      duration: 100,
+      failed: id === "c",
+    });
+    const user = {
+      id: "u",
+      role: "user",
+      text: "can we hide the tool output without losing the errors?",
+    };
+    const reply = {
+      id: "r",
+      role: "assistant",
+      text: "Yes. Fold consecutive calls into one row. Keep failures visible.",
+    };
+    let stream,
+      seq = 0,
+      css = "",
+      revision = 0;
+    const files = [];
+    const snapshots = (calls, extra = []) =>
+      stream.enqueue(
+        new TextEncoder().encode(
+          "data: " +
+            JSON.stringify({
+              ...row,
+              seq: ++seq,
+              entries: [user, ...calls.map(tool), reply, ...extra],
+            }) +
+            "\n\n",
+        ),
+      );
+    const nativeFetch = window.fetch;
+    window.fetch = async (input, init) => {
+      const url = new URL(input, location.href);
+      if (url.origin === location.origin) return nativeFetch(input, init);
+      if (url.pathname === "/v1/sessions")
+        return Response.json({
+          sessions: [row, other],
+          origins: [location.origin],
+        });
+      if (url.pathname.startsWith("/v1/threads/"))
+        return Response.json({
+          revision,
+          css: url.pathname.endsWith("demo") ? css : "",
+          source: "",
+        });
+      if (url.pathname === "/v1/files") {
+        files.push(url.searchParams.get("path"));
+        const png = Uint8Array.from(
+          atob(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          ),
+          (c) => c.charCodeAt(0),
+        );
+        return new Response(png, {
+          headers: {
+            "content-type": "image/png",
+            "content-length": String(png.length),
+          },
+        });
+      }
+      if (url.pathname.endsWith("/events"))
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              stream = controller;
+              if (url.pathname.includes("/demo/")) snapshots(["b", "c"]);
+              else
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    "data: " +
+                      JSON.stringify({ ...other, entries: [], seq: ++seq }) +
+                      "\n\n",
+                  ),
+                );
+            },
+          }),
+        );
+      throw Error("Unexpected request " + url.pathname);
+    };
+    const until = async (condition) => {
+      const end = performance.now() + 4000;
+      while (!condition()) {
+        if (performance.now() > end) throw Error("Timeout: " + condition);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+    const $ = (s) => document.querySelector(s);
+    try {
+      history.replaceState(null, "", "#" + host + "/demo");
+      await import("/boot.js");
+      await until(() => $(".tool.failed"));
+      const heading = $(".tool > summary");
+      heading.focus();
+      snapshots(["a", "b", "c"]);
+      await until(() => $('[data-call="a"]'));
+      if (document.activeElement !== heading) throw Error("lost batch focus");
+      $(".tool").open = true;
+      $('[data-call="c"]').open = true;
+      const focused = $('[data-call="c"] summary');
+      focused.focus();
+      for (const calls of [
+        ["b", "c", "d"],
+        ["a", "b", "c", "d"],
+        ["c", "d"],
+      ]) {
+        snapshots(calls);
+        await until(
+          () =>
+            [...document.querySelectorAll("[data-call]")]
+              .map((x) => x.dataset.call)
+              .join() === calls.join(),
+        );
+        if (!$(".tool").open || !$('[data-call="c"]').open)
+          throw Error("lost disclosure state");
+        if (document.activeElement !== focused) throw Error("lost focus");
+      }
+      $(".tool").open = false;
+      snapshots(
+        ["c", "d"],
+        [
+          {
+            id: "links",
+            role: "assistant",
+            text: "![a](/home/example/Agents/artifacts/a.png)\n\n[b](/home/example/Agents/artifacts/b.png)\n\n![c](/home/example/Agents/artifacts/../c.png)\n\n![d](other:/home/example/Agents/artifacts/d.png)",
+          },
+        ],
+      );
+      await until(() => $("#history img")?.naturalWidth === 1);
+      if (files.join() !== "/home/example/Agents/artifacts/a.png")
+        throw Error("unexpected image fetch");
+      snapshots(["c", "d"]);
+      await until(() => !$("#history [data-url]"));
+      css = "#log{--test:ok}";
+      revision++;
+      const { refresh } = await import("/chat.js");
+      await until(() => $("#thread-style"));
+      refresh();
+      await until(() => $("#thread-style").textContent === css);
+      location.hash = host + "/other";
+      await until(
+        () =>
+          $("#thread-title").textContent === "tools" &&
+          !$("#thread-style").textContent,
+      );
+      location.hash = host + "/demo";
+      await until(
+        () => $(".tool.failed") && $("#thread-style").textContent === css,
+      );
+      document.title = "PASS";
+    } catch (error) {
+      document.title = "FAIL: " + error.message;
+      throw error;
+    }
+  </script>
+</html>

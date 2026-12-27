@@ -39,6 +39,9 @@
         ];
         buildInputs = [ pkgs.sqlite ];
         postInstall = ''
+          install -Dm644 ${../../apps/wetware/ui.py} "$out/share/wetware/ui.py"
+          makeWrapper ${pkgs.python3}/bin/python3 "$out/bin/wetware-ui" \
+            --add-flags "-I $out/share/wetware/ui.py"
           client=$out/share/wetware/client
           mkdir -p "$client"
           cp ${../../apps/wetware/pi/bridge.ts} "$out/share/wetware/bridge.ts"

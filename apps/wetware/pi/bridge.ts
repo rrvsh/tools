@@ -295,6 +295,8 @@ export default function wetware(pi: ExtensionAPI) {
     ctx = c;
     runtime = randomUUID();
     owner[marker] = runtime;
+    process.env.WETWARE_SESSION_ID = c.sessionManager.getSessionId();
+    process.env.WETWARE_RUNTIME = runtime;
     mkdirSync(root, { recursive: true, mode: 0o700 });
     socket = root + "/" + runtime.slice(0, 16) + ".pi";
     server.listen(socket);
@@ -312,7 +314,11 @@ export default function wetware(pi: ExtensionAPI) {
   });
   pi.on("session_shutdown", () => {
     if (!ctx) return;
-    if (owner[marker] === runtime) delete owner[marker];
+    if (owner[marker] === runtime) {
+      delete owner[marker];
+      delete process.env.WETWARE_SESSION_ID;
+      delete process.env.WETWARE_RUNTIME;
+    }
     ctx = undefined;
     clearInterval(pulse);
     clearTimeout(update);

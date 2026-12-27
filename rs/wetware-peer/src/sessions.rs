@@ -57,7 +57,7 @@ async fn runtimes(a: &Peer) -> Result<Vec<(PathBuf, V)>> {
     }
     Ok(live)
 }
-async fn unique(a: &Peer, id: &str) -> Result<(PathBuf, V), Status> {
+pub(super) async fn unique(a: &Peer, id: &str) -> Result<(PathBuf, V), Status> {
     let mut all = runtimes(a)
         .await
         .map_err(|_| Status::SERVICE_UNAVAILABLE)?
