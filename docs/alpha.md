@@ -6,6 +6,28 @@ inventory, process paths or listeners publicly. Vendor helpers can be legitimate
 An offline evaluation without cached inputs reports unavailable, not a clean bill of health.
 Nix's optional dry-run estimate is separate because it can prune stale root metadata.
 
+## Firefox
+
+Home Manager installs Mozilla's signed `firefox-bin-unwrapped` bundle at
+`/Applications/Firefox.app`. The fixed path keeps the same installation ID.
+The weekly flake update proposes newer releases; activation installs them.
+Mozilla's own security updates stay enabled. A newer signed browser is never
+rolled back to the version in the lock file. Close Firefox before an upgrade.
+An existing dedicated Browse runtime is updated separately at its hidden path;
+close it only after checking for active automation. Do not point a headless
+browser at the desktop app or the personal profile.
+
+The shared `programs.firefox.policies` settings are applied via macOS defaults.
+Check `defaults read org.mozilla.firefox EnterprisePoliciesEnabled` and
+`about:policies` → Active and Errors after restarting Firefox. Keep profile
+registration, credentials, Sync data and personal bookmarks outside Nix.
+Declaring Home Manager profiles also claims `profiles.ini`.
+
+For a one-time migration from the cask, verify the new build and back up the
+closed app and profile data first. Remove only the `firefox` cask without zap
+before switching: the Homebrew cleanup check rejects undeclared casks. Keep
+the backup until Spotlight, Dock and a cold launch select the expected profile.
+
 ## One-time reconciliation
 
 1. Keep a rollback generation and a private backup outside synced folders. Before

@@ -15,6 +15,7 @@ in
       cfg.modules.darwin.rosetta-builder
       cfg.modules.darwin.slskd
       cfg.modules.darwin.musicgrabber
+      cfg.modules.darwin.alpha-firefox
       {
         nix.gc = {
           automatic = true;
