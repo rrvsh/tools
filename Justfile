@@ -150,6 +150,11 @@ zmk-flash keyboard half:
 
 test: test-fish test-nix test-rb-exact test-rs test-ts test-patina
 
+test-wetware-peer:
+  cargo test --locked --manifest-path rs/Cargo.toml -p wetware-peer
+  cargo build --locked --manifest-path rs/Cargo.toml -p wetware-peer
+  WETWARE_TEST_BINARY="$PWD/rs/target/debug/wetware-peer" python3 apps/wetware/tests/peer.py -v
+
 test-wetware:
   for file in rs/wetware/assets/*.js; do node --check "$file"; done
   node --experimental-strip-types --test rs/wetware/client.test.mjs
