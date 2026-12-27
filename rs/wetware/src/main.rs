@@ -64,6 +64,25 @@ async fn main() -> Result<()> {
         .open("daemon.lock")?;
     lock.try_lock()
         .context("another wetware daemon owns this directory")?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create("zmx")?;
+    ensure!(
+        Path::new("zmx").symlink_metadata()?.is_dir(),
+        "unsafe zmx directory"
+    );
+    // A live Pi retains its -e argument across daemon upgrades. Publish a
+    // regular file atomically so /reload sees the current bridge, not a store path.
+    let mut bridge = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open("bridge.ts.next")?;
+    std::io::Write::write_all(&mut bridge, include_bytes!("../extension.ts"))?;
+    fs::rename("bridge.ts.next", "bridge.ts")?;
     fs::create_dir_all("sessions")?;
     ensure!(Path::new("sessions").symlink_metadata()?.is_dir());
     let config = peers::Config::load().await?;

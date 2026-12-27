@@ -2,9 +2,17 @@
 
 Each machine runs one Wetware daemon and a host Pi terminal named `wetware`
 in ZMX. All managed Pi sessions start in the user's home directory. Projects
-are independent conversations, not working directories. On the owner,
-`zmx attach wetware-project` opens Wetware and `zmx attach wetware-tools`
-opens Tools. Patina's terminal picker runs separately.
+are independent conversations, not working directories. Wetware uses ZMX's native
+socket directory so ordinary `zmx list` and the Patina picker do not mix
+managed agents with interactive sessions. From outside ZMX, use:
+
+```sh
+env ZMX_DIR="$HOME/.local/state/wetware/zmx" zmx list
+env ZMX_DIR="$HOME/.local/state/wetware/zmx" zmx attach wetware
+```
+
+On the project owner, substitute `wetware-project` or `wetware-tools`.
+Do not set this variable in the login environment.
 
 By default Alpha owns projects. To change the project list, put a JSON array
 such as `["tools","wetware","notes"]` in `~/.config/wetware/projects.json`
@@ -24,7 +32,7 @@ Set `WETWARE_PORT` to choose a different loopback port. This mode trusts
 local processes on the machine. Do not expose it through a proxy or tunnel.
 There is no additional password. A prompt has the same authority as your Pi.
 
-Run `zmx attach wetware` for the terminal, including approval dialogs. Detach
+Use the private attach command above for the terminal, including approval dialogs. Detach
 rather than quitting Pi. The supervisor recreates a missing terminal with
 backoff. It will not replace a running session with the same name. If the host
 stays unavailable, check for a name collision, an extension load error or a
@@ -32,11 +40,19 @@ different ZMX socket directory.
 
 Wetware keeps sockets, a daemon lock and Pi session files in
 `~/.local/state/wetware`. Only service state belongs here.
-The project has a separate socket, conversation ID and working directory.
+Each project has a separate socket and conversation ID.
 The host conversation ID is based on the machine name; changing that name starts
 a separate conversation. Restarting the daemon reconnects to the same terminal.
-After an extension upgrade, restart the managed terminal between turns to load
-the new extension. Stop the service before permanently ending that terminal.
+On startup the daemon atomically installs the packaged extension at
+`~/.local/state/wetware/bridge.ts`. Once an agent is idle and has no child
+work left, use Pi's `/reload` to load a new bridge without ending the session.
+
+One-time migration: an existing terminal started with an old store path or
+checkout still uses that path. The supervisor checks both socket directories
+and leaves a same-name session alone. After upgrading the daemon, quit the
+old Pi when idle, then verify the replacement appears in the private list
+and resumes the same history. Do not launch two writers against a session.
+Stop the service before permanently ending a managed terminal.
 
 ## Peering
 
