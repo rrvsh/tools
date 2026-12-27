@@ -85,7 +85,7 @@ Singles are written as flat `Artist - Title` files. Album downloads may create a
 MusicGrabber currently:
 
 - preserves acquired audio instead of transcoding it;
-- rejects known lossy candidates below the configured 240 kbps floor;
+- leaves minimum bitrate to MusicGrabber settings (disabled by default);
 - writes ReplayGain against its fixed `-18 LUFS` reference without changing audio samples;
 - preserves existing ReplayGain measurements;
 - writes watched-playlist names into `COMMENT` tags when applicable;
