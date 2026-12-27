@@ -25,7 +25,11 @@ in
           options = "--delete-older-than 14d";
         };
         homebrew = {
-          casks = [ "rekordbox" ];
+          # Firefox selects a profile by install path. Keep it stable across Nix updates.
+          casks = [
+            "firefox"
+            "rekordbox"
+          ];
           # Reject drift without uninstalling apps or touching the DJ library.
           onActivation.cleanup = "check";
         };
@@ -34,7 +38,19 @@ in
           askForPasswordDelay = 0;
         };
         home-manager.sharedModules = [
-          ({ lib, ... }: {
+          ({ lib, pkgs, ... }: {
+            # Replace a version-specific Firefox pin without resetting the rest of the Dock.
+            home.activation.alphaFirefoxDock = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+              dockutil=${lib.getExe pkgs.dockutil}
+              pin=$("$dockutil" --list | /usr/bin/awk -F '\t' '$1 == "Firefox" && $3 == "persistentApps" {print $2}')
+              if [[ -d /Applications/Firefox.app && "$pin" != file:///Applications/Firefox.app/ ]]; then
+                if [[ -n "$pin" ]]; then
+                  run "$dockutil" --add /Applications/Firefox.app --replacing Firefox
+                else
+                  run "$dockutil" --add /Applications/Firefox.app
+                fi
+              fi
+            '';
             # Change only Spotlight's binding, not the other symbolic shortcuts.
             home.activation.alphaDesktop = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
               run /usr/bin/defaults -currentHost write com.apple.screensaver idleTime -int 600

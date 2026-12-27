@@ -58,9 +58,12 @@ in
       home-manager.sharedModules = [ cfg.modules.homeManager.firefox ];
     };
     homeManager.firefox =
-      { pkgs, ... }:
+      { pkgs, hostName, ... }:
       {
-        home.packages = lib.lists.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.firefox-bin;
+        # Alpha uses the native cask instead of a second Spotlight trampoline.
+        home.packages = lib.lists.optional (
+          pkgs.stdenv.hostPlatform.isDarwin && hostName != "alpha"
+        ) pkgs.firefox-bin;
         programs.firefox = {
           enable = true;
           package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.firefox;
