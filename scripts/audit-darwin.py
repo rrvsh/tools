@@ -1,6 +1,7 @@
 """Inventory a local Tools Mac without installing software or running cleanup."""
 
 from collections import defaultdict
+import configparser
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,8 @@ if platform.system() != "Darwin":
     raise SystemExit("Run this on the Mac being inspected.")
 
 home = Path.home()
+# Non-interactive shells may omit the macOS administration utilities.
+os.environ["PATH"] = os.pathsep.join([os.environ["PATH"], "/usr/sbin", "/sbin"])
 os.environ.update(HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1")
 
 
@@ -74,6 +77,27 @@ for root in [Path("/Applications"), home / "Applications"]:
 for name, paths in sorted(bundles.items()):
     print("multiple:" if len(paths) > 1 else " ", *paths, sep="  ")
 
+print("\nFirefox desktop launch targets (Browse uses a separate profile)")
+spotlight = inspect("mdfind", 'kMDItemFSName == "Firefox.app"c')
+if spotlight is not None:
+    matches = spotlight.splitlines()
+    print("Spotlight:", len(matches), *matches)
+dock = inspect("defaults", "export", "com.apple.dock", "-")
+if dock:
+    for tile in plistlib.loads(dock.encode()).get("persistent-apps", []):
+        data = tile.get("tile-data", {})
+        if data.get("bundle-identifier") == "org.mozilla.firefox":
+            print("Dock:", data.get("file-data", {}).get("_CFURLString", "unknown"))
+registry = configparser.ConfigParser(interpolation=None)
+try:
+    with (home / "Library/Application Support/Firefox/profiles.ini").open() as file:
+        registry.read_file(file)
+    profiles = [s for s in registry if s.startswith("Profile")]
+    defaults = {registry[s].get("Default") for s in registry if s.startswith("Install")}
+    print("Registered profiles:", len(profiles), "distinct install defaults:", len(defaults))
+except (configparser.Error, UnicodeError, OSError):
+    print("Unreadable Firefox profile registry")
+
 print("\nLocal launch plists (vendor helpers may be intentional)")
 for root in [home / "Library/LaunchAgents", Path("/Library/LaunchAgents"), Path("/Library/LaunchDaemons")]:
     for path in sorted(root.glob("*.plist")):
@@ -85,7 +109,11 @@ for root in [home / "Library/LaunchAgents", Path("/Library/LaunchAgents"), Path(
         owner = "unknown" if not declared else "declared" if label in declared["labels"] else "review"
         print(owner, path.name)
 print("\nUser jobs: PID / last exit / label")
+jobs = {}
 for line in (inspect("launchctl", "list") or "").splitlines():
+    fields = line.split(maxsplit=2)
+    if len(fields) == 3 and fields[0].isdigit():
+        jobs[fields[0]] = fields[2]
     if "com.apple." not in line:
         print(line)
 print("\nGlobal npm package directories and mise installs")
@@ -93,9 +121,25 @@ for root in [Path("/opt/homebrew/lib/node_modules"), Path("/usr/local/lib/node_m
              home / ".local/share/mise/installs"]:
     if root.is_dir():
         print(root, sorted(p.name for p in root.iterdir() if not p.name.startswith(".")))
-print("\nTop resident processes (KiB; shared pages may repeat)")
-rows = (inspect("ps", "-axo", "rss=,pcpu=,pid=,comm=") or "").splitlines()
-print("\n".join(sorted(rows, key=lambda line: int(line.split()[0]), reverse=True)[:20]))
+# Attribute a launchd job by its actual PID, not just an executable name.
+processes = []
+for row in (inspect("ps", "-axo", "rss=,pcpu=,pid=,comm=") or "").splitlines():
+    fields = row.split(maxsplit=3)
+    if len(fields) != 4:
+        continue
+    rss, cpu, pid, command = fields
+    label = jobs.get(pid)
+    if label and declared and label in declared["labels"]:
+        source = f"declared job: {label}"
+    elif command.startswith("/nix/store/"):
+        source = "Nix executable"
+    else:
+        source = label or "-"
+    processes.append((int(rss), float(cpu), pid, Path(command).name, source))
+for column, title in enumerate(["resident memory", "CPU"]):
+    print(f"\nTop by {title}: RSS KiB (shared pages may repeat), CPU %, PID, name, source")
+    for process in sorted(processes, key=lambda item: item[column], reverse=True)[:15]:
+        print(*process)
 print("\nSystem jobs (unprivileged summary)")
 for line in (inspect("launchctl", "print", "system") or "").splitlines():
     fields = line.split()
