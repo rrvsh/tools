@@ -28,9 +28,11 @@
 <path stroke="#598679" d="M9 2H2v20h7"/><path stroke="currentColor" d="M7 5h16M7 12h12M7 19h16"/>
 </svg><span>{{host}}</span>
 </button>
-<section tabindex="0" aria-label="conversation"></section>
-<button id="latest" hidden>↓ latest</button>
+<section tabindex="0" aria-label="conversation">
+<div id="turns"></div>
 <aside id="outbox" aria-label="message queue"></aside>
+</section>
+<button id="latest" hidden>↓ latest</button>
 <form>
 <div role="status"></div>
 <textarea aria-label="message" placeholder="which version is installed?" rows="1" maxlength="12000" required></textarea>
