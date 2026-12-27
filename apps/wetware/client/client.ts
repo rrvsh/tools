@@ -96,6 +96,7 @@ async function install(scope: string, source: string, prev?: Change) {
   localStorage.removeItem("disabled");
 }
 async function editor(scope: string) {
+  const originalKey = key;
   const f = form(scope + " · interface code");
   const text = node("textarea");
   text.setAttribute("aria-label", "module source");
@@ -118,6 +119,8 @@ async function editor(scope: string) {
   text.value = old.source || "";
   const run = async (code: string) => {
     try {
+      if (scope === "thread" && originalKey !== key)
+        throw Error("session changed");
       await install(scope, code, old);
       dialog.close();
     } catch (e) {
@@ -257,9 +260,14 @@ export async function start(app: HTMLElement) {
   more.id = "earlier";
   more.hidden = true;
   log.append(more, history);
+  // Images and fonts can finish loading after the transcript was reconciled.
+  new ResizeObserver(() => {
+    if (follow && !history.querySelector("details[open]:focus-within"))
+      bottom();
+  }).observe(history);
   draft.id = "draft";
   draft.rows = 1;
-  draft.placeholder = "What changed since yesterday?";
+  draft.placeholder = "what changed?";
   draft.maxLength = 32000;
   draft.disabled = true;
   draft.setAttribute("aria-label", "message");
@@ -355,6 +363,9 @@ export async function start(app: HTMLElement) {
   void openThread();
   refresh();
   setInterval(refresh, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refresh();
+  });
   void restoreModule("global");
 }
 import { setReading } from "./chat.js";

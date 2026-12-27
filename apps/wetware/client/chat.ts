@@ -51,6 +51,11 @@ const save = (records: Record<string, unknown>) =>
 function notice(text: string) {
   $("notice").textContent = text;
 }
+mobile.addEventListener("change", () => {
+  const visible = !!menu.getClientRects().length;
+  $("pane").inert = visible && mobile.matches;
+  $("sessions").setAttribute("aria-expanded", String(visible));
+});
 function drawer(on: boolean) {
   $("workspace").classList.toggle("open", on);
   $("workspace").classList.toggle("closed", !on);
@@ -93,6 +98,11 @@ function picker() {
   const activeEl = document.activeElement as HTMLElement;
   const target = activeEl?.dataset.key;
   const frag = document.createDocumentFragment();
+  const nav = node("header", "sessions");
+  const close = button("‹", () => drawer(false));
+  close.setAttribute("aria-label", "close sessions");
+  nav.append(close);
+  frag.append(nav);
   const recent = [] as HTMLElement[];
   for (const h of hosts.toSorted(
     (a, b) => Number(available.has(b)) - Number(available.has(a)),
@@ -104,9 +114,11 @@ function picker() {
       add.setAttribute("aria-label", "new session on " + h);
       heading.append(add);
     } else heading.append(node("small", "unavailable"));
-    frag.append(heading);
+    const group = node("section");
+    frag.append(group);
+    group.append(heading);
     if (available.has(h) && !rows.length)
-      frag.append(node("small", "no sessions"));
+      group.append(node("small", "no sessions"));
     for (const row of rows) {
       const k = h + "/" + row.id;
       const item = button(title(row), () => {
@@ -176,9 +188,9 @@ function picker() {
       ]
         .filter(Boolean)
         .join(" · ");
-      if (info) item.append(node("small", info));
+      item.append(node("small", info || "idle"));
       if (row.state === "saved") recent.push(item);
-      else frag.append(item);
+      else group.append(item);
     }
   }
   if (recent.length) {
@@ -225,6 +237,7 @@ async function discover(h: string) {
       if (row?.conflict) {
         channel?.abort();
         online = false;
+        first = true;
         notice("multiple writers · sending suspended");
         controls();
       } else if (row?.unregistered) {
@@ -296,15 +309,33 @@ function anchor() {
   const el = Array.from(log.querySelectorAll<HTMLElement>("[data-entry]")).find(
     (n) => n.getBoundingClientRect().bottom > rect.top,
   );
+  const call = el?.matches("details[open]")
+    ? Array.from(el.querySelectorAll<HTMLElement>("[data-call]")).find(
+        (row) =>
+          row.getBoundingClientRect().top <= rect.top &&
+          row.getBoundingClientRect().bottom > rect.top,
+      )
+    : undefined;
   return el
-    ? { id: el.dataset.entry, y: el.getBoundingClientRect().top - rect.top }
+    ? {
+        id: el.dataset.entry,
+        call: call?.dataset.call,
+        y: (call || el).getBoundingClientRect().top - rect.top,
+      }
     : null;
 }
 function restore(pos: ReturnType<typeof anchor>) {
   if (!pos) return;
-  const el = Array.from(log.querySelectorAll<HTMLElement>("[data-entry]")).find(
-    (n) => n.dataset.entry === pos.id,
-  );
+  const call =
+    pos.call &&
+    Array.from(
+      log.querySelectorAll<HTMLElement>("details[open] [data-call]"),
+    ).find((row) => row.dataset.call === pos.call);
+  const el =
+    call ||
+    Array.from(log.querySelectorAll<HTMLElement>("[data-entry]")).find(
+      (n) => n.dataset.entry === pos.id,
+    );
   if (el)
     log.scrollTop +=
       el.getBoundingClientRect().top - log.getBoundingClientRect().top - pos.y;
@@ -336,6 +367,22 @@ function render() {
       id: p.request,
       request: p.request,
     });
+  // A page boundary can move the first call of an expanded group.
+  const expanded = new Set(
+    Array.from(
+      history.querySelectorAll<HTMLElement>("details.tool[open] [data-call]"),
+      (row) => row.dataset.call,
+    ),
+  );
+  const calls = new Map(
+    Array.from(
+      history.querySelectorAll<HTMLDetailsElement>("[data-call]"),
+      (row) => [row.dataset.call, row],
+    ),
+  );
+  const focused = history.contains(document.activeElement)
+    ? (document.activeElement as HTMLElement)
+    : null;
   const old = new Map(
     Array.from(history.children).map((n) => [
       (n as HTMLElement).dataset.entry,
@@ -343,7 +390,14 @@ function render() {
     ]),
   );
   let cursor = history.firstElementChild;
-  for (const entry of entries) {
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    const batch: Entry[] = [];
+    if (entry.role === "toolResult") {
+      batch.push(entry);
+      while (entries[index + 1]?.role === "toolResult")
+        batch.push(entries[++index]);
+    }
     const eid = entry.request || entry.id;
     const prev = old.get(eid);
     old.delete(eid);
@@ -356,14 +410,49 @@ function render() {
         ? "delivery unconfirmed"
         : p.state || "queued " + (p.mode === "followUp" ? "follow-up" : "steer")
       : "";
-    const version = entry.id === "live" ? entry.text : entry.id + label;
+    const version = batch.length
+      ? JSON.stringify(batch.map((call) => call.id))
+      : entry.id === "live"
+        ? entry.text
+        : entry.id + label;
     let el = prev;
     if (!el || el.dataset.version !== version) {
-      el = renderEntry(entry, host, entry.id === "live" ? prev : undefined);
+      if (batch.length) {
+        const group = node("details", "", "tool");
+        const failures = batch.filter((call) => call.failed).length;
+        const seconds =
+          batch.reduce((sum, call) => sum + (call.duration || 0), 0) / 1000;
+        const summary = [
+          batch.length + (batch.length === 1 ? " tool call" : " tool calls"),
+        ];
+        if (failures) summary.push(failures + " failed");
+        if (seconds) summary.push(Number(seconds.toFixed(1)) + "s");
+        group.classList.toggle("failed", !!failures);
+        group.open = batch.some((call) => expanded.has(call.id));
+        const heading =
+          focused?.matches(".tool > summary") &&
+          batch.some((call) =>
+            focused.parentElement?.contains(calls.get(call.id) ?? null),
+          )
+            ? focused
+            : node("summary");
+        heading.textContent = summary.join(" · ");
+        group.append(heading);
+        const list = node("div");
+        for (const call of batch) {
+          const row = calls.get(call.id) || renderEntry(call, host);
+          row.dataset.call = call.id;
+          list.append(row);
+        }
+        group.append(list);
+        el = group;
+      } else
+        el = renderEntry(entry, host, entry.id === "live" ? prev : undefined);
       el.dataset.entry = eid;
       el.dataset.version = version;
       if (label) el.append(node("small", label));
-      if (entry.truncated) el.append(node("small", "excerpt · truncated"));
+      if (!batch.length && entry.truncated)
+        el.append(node("small", "excerpt · truncated"));
       if (p && ["not sent", "delivery unconfirmed"].includes(label))
         el.append(
           button("edit", () => {
@@ -396,6 +485,8 @@ function render() {
     release(el);
     el.remove();
   }
+  if (focused?.isConnected && document.activeElement !== focused)
+    focused.focus({ preventScroll: true });
   $("earlier").hidden = entries.length < 100 || !online;
   controls();
   if (follow) bottom();
@@ -413,7 +504,7 @@ function receive(snapshot: Snapshot) {
   s = snapshot;
   online = true;
   pending = outstanding(pending, s);
-  $("sessions").textContent = title(s) + " · " + host;
+  $("thread-title").textContent = title(s);
   $("resume").hidden = true;
   if (first) {
     notice("");
@@ -489,7 +580,8 @@ async function openThread() {
   $("resume").hidden = true;
   draft.disabled = true;
   draft.value = "";
-  $("sessions").textContent = host;
+  $("thread-title").dataset.host = host;
+  $("thread-title").textContent = host;
   notice("connecting");
   if (mobile.matches) drawer(false);
   picker();
@@ -509,7 +601,7 @@ async function openThread() {
   }));
   s = cached;
   if (cached) {
-    $("sessions").textContent = title(cached) + " · " + host;
+    $("thread-title").textContent = title(cached);
     notice("cached · " + new Date(cached.saved).toLocaleString());
   } else notice("no cached messages");
   render();

@@ -27,19 +27,40 @@ export function fileAddress(value: string, peer: string) {
     return;
   }
 }
-function fileLink(ref: { host: string; path: string }, title: string) {
+const loading = new WeakMap<Element, AbortController>();
+function fileLink(
+  ref: { host: string; path: string },
+  title: string,
+  inline = false,
+) {
   const wrap = node("span");
   const { path, host } = ref;
   const show = button(title || path, async () => {
     show.disabled = true;
+    const controller = new AbortController();
+    loading.set(wrap, controller);
+    wrap.dataset.loading = "";
     try {
       const r = await api(
         host,
         "files?path=" + encodeURIComponent(path),
         undefined,
-        AbortSignal.timeout(120000),
+        AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
       );
+      if (
+        inline &&
+        (!/^image\/(png|jpeg|gif|webp)$/i.test(
+          r.headers.get("content-type") || "",
+        ) ||
+          Number(r.headers.get("content-length") || Infinity) >
+            16 * 1024 * 1024)
+      ) {
+        controller.abort();
+        inline = false;
+        return;
+      }
       const blob = await r.blob();
+      if (controller.signal.aborted || !wrap.isConnected) return;
       const url = URL.createObjectURL(blob);
       wrap.dataset.url = url;
       const save = node("a", "save " + path.split("/").pop());
@@ -81,10 +102,16 @@ function fileLink(ref: { host: string; path: string }, title: string) {
     } catch {
       show.textContent = "unavailable · retry " + title;
     } finally {
+      loading.delete(wrap);
+      delete wrap.dataset.loading;
       show.disabled = false;
     }
   });
   wrap.append(show);
+  if (inline)
+    queueMicrotask(() => {
+      if (wrap.isConnected) show.click();
+    });
   return wrap;
 }
 function enhance(block: HTMLElement, peer: string) {
@@ -94,8 +121,18 @@ function enhance(block: HTMLElement, peer: string) {
     const raw = a.getAttribute("href") || a.getAttribute("src") || "";
     const label = a.textContent || a.getAttribute("alt") || raw;
     const file = fileAddress(raw, peer);
-    if (file) a.replaceWith(fileLink(file, label));
-    else if (!/^https?:\/\//i.test(raw)) a.replaceWith(node("span", label));
+    if (file) {
+      // Inline only standalone Markdown images from this peer's artifact directory.
+      const inline =
+        a instanceof HTMLImageElement &&
+        file.host === peer &&
+        a.parentElement?.tagName === "P" &&
+        a.parentElement.childNodes.length === 1 &&
+        /^\/(?:home|Users)\/[\w-]+\/Agents\/artifacts\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(png|jpe?g|webp|gif)$/i.test(
+          file.path,
+        );
+      a.replaceWith(fileLink(file, label, inline));
+    } else if (!/^https?:\/\//i.test(raw)) a.replaceWith(node("span", label));
     else if (a instanceof HTMLImageElement) {
       const open = node("a", label || "open image");
       open.href = raw;
@@ -176,13 +213,14 @@ function enhance(block: HTMLElement, peer: string) {
   }
 }
 export function release(n: Element) {
+  for (const e of n.querySelectorAll("[data-loading]")) loading.get(e)?.abort();
   for (const e of n.querySelectorAll<HTMLElement>("[data-url]"))
     if (e.dataset.url) URL.revokeObjectURL(e.dataset.url);
 }
 export function renderEntry(entry: Entry, peer: string, old?: HTMLElement) {
   const text = entry.text;
   if (entry.role === "toolResult") {
-    const details = node("details", "", "tool");
+    const details = node("details", "", entry.failed ? "failed" : "");
     details.append(
       node(
         "summary",
@@ -190,6 +228,7 @@ export function renderEntry(entry: Entry, peer: string, old?: HTMLElement) {
       ),
       node("pre", text),
     );
+    if (entry.truncated) details.append(node("small", "excerpt · truncated"));
     return details;
   }
   if (entry.role === "user") return node("article", text, "user");
