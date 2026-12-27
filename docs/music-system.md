@@ -4,6 +4,10 @@ The current music system has one narrow job: MusicGrabber acquires playable loca
 
 The system does not yet organise the inbox, generate portable playlists, create stems or synchronize DJ-application analysis.
 
+## Package source
+
+Tools locks [musicgrabber-nix](https://github.com/rrvsh/musicgrabber-nix), which builds [our MusicGrabber fork](https://github.com/rrvsh/musicgrabber). Review new GitLab releases in the fork first, then update and test the package before refreshing the `musicgrabber` input in Tools. Updating the lock does not restart either service.
+
 ## Current components
 
 | Component | Role |
