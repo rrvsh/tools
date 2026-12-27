@@ -872,11 +872,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1798336255,
-        "narHash": "sha256-+zQqdU3jfwmW5zhlSesOwoyVTWQ2iQ7EFE+6yQoVW+Y=",
+        "lastModified": 1798360201,
+        "narHash": "sha256-qePEF8CBBBTItoj7f6EUNqNPGsKPO4OQlTpK1b5BHl4=",
         "owner": "rrvsh",
         "repo": "musicgrabber-nix",
-        "rev": "75bee7de045d33419a4115992c31cb4d708ade5f",
+        "rev": "b5d5057bc8dd216881ef9d02859a04aada465daf",
         "type": "github"
       },
       "original": {
