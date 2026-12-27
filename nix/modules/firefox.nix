@@ -48,22 +48,42 @@ let
     );
 in
 {
-  config.flake.allowedUnfreePackages = [ "firefox-bin" ];
+  config.flake.allowedUnfreePackages = [
+    "firefox-bin"
+    "firefox-bin-unwrapped"
+  ];
   config.flake.modules = {
-    darwin.firefox = {
-      nixpkgs.overlays = [ inputs.nixpkgs-firefox-darwin.overlay ];
-      home-manager.sharedModules = [ cfg.modules.homeManager.firefox ];
-    };
+    darwin.firefox =
+      {
+        config,
+        lib,
+        pkgs,
+        ...
+      }:
+      {
+        options.tools.firefox.darwinPackage = lib.mkOption {
+          type = lib.types.nullOr lib.types.package;
+          default = pkgs.firefox-bin;
+          description = "Firefox package to expose through Home Manager, or null for an external installation.";
+        };
+        config = {
+          nixpkgs.overlays = [ inputs.nixpkgs-firefox-darwin.overlay ];
+          home-manager.sharedModules = [
+            cfg.modules.homeManager.firefox
+            {
+              home.packages = lib.optional (
+                config.tools.firefox.darwinPackage != null
+              ) config.tools.firefox.darwinPackage;
+            }
+          ];
+        };
+      };
     nixos.firefox = {
       home-manager.sharedModules = [ cfg.modules.homeManager.firefox ];
     };
     homeManager.firefox =
-      { pkgs, hostName, ... }:
+      { pkgs, ... }:
       {
-        # Alpha uses the native cask instead of a second Spotlight trampoline.
-        home.packages = lib.lists.optional (
-          pkgs.stdenv.hostPlatform.isDarwin && hostName != "alpha"
-        ) pkgs.firefox-bin;
         programs.firefox = {
           enable = true;
           package = if pkgs.stdenv.hostPlatform.isDarwin then null else pkgs.firefox;
