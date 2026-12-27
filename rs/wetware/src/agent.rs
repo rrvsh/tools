@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{env, fs::File, os::fd::FromRawFd, path::Path, process::Stdio, time::Duration};
+use std::{env, fs::File, os::fd::FromRawFd, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -165,19 +165,26 @@ async fn supervise(terminal: Terminal, agent: watch::Receiver<Snapshot>) {
 }
 
 async fn launch(terminal: &Terminal) -> Result<()> {
-    let sessions = timeout(
-        Duration::from_secs(5),
-        zmx().args(["list", "--short"]).output(),
-    )
-    .await??;
-    ensure!(sessions.status.success(), "cannot read zmx sessions");
-    // A same-name session without our private bridge may belong to someone
-    // else. Never type into it, relabel it, or kill it.
-    if String::from_utf8(sessions.stdout)?
-        .lines()
-        .any(|n| n == terminal.name)
-    {
-        return Ok(());
+    let private = env::current_dir()?.join("zmx");
+    // An old bridge may still be reconnecting after an upgrade. Never start a
+    // second writer for its session file, even across ZMX namespaces.
+    for directory in [None, Some(&private)] {
+        let mut list = zmx();
+        if let Some(dir) = directory {
+            list.env("ZMX_DIR", dir);
+        }
+        let sessions = timeout(
+            Duration::from_secs(5),
+            list.args(["list", "--short"]).output(),
+        )
+        .await??;
+        ensure!(sessions.status.success(), "cannot read zmx sessions");
+        if String::from_utf8(sessions.stdout)?
+            .lines()
+            .any(|n| n == terminal.name)
+        {
+            return Ok(());
+        }
     }
 
     let mut master = -1;
@@ -208,12 +215,8 @@ async fn launch(terminal: &Terminal) -> Result<()> {
         }
         pair
     };
-    let extension = env::var_os("WETWARE_EXTENSION").unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("extension.ts")
-            .into()
-    });
     let mut child = zmx()
+        .env("ZMX_DIR", private)
         .current_dir(&terminal.cwd)
         .args([
             "attach",
@@ -225,7 +228,7 @@ async fn launch(terminal: &Terminal) -> Result<()> {
         ])
         .arg(env::current_dir()?.join("sessions"))
         .arg("-e")
-        .arg(extension)
+        .arg(env::current_dir()?.join("bridge.ts"))
         .env("TERM", "xterm-256color")
         .env("WETWARE_ID", &terminal.id)
         .env("WETWARE_TERMINAL", &terminal.name)

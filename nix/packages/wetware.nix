@@ -42,8 +42,7 @@
           wrapProgram "$out/bin/wetware" \
             --set WETWARE_JS "$out/share/wetware" \
             --prefix PATH : "${lib.makeBinPath tools}" \
-            --set WETWARE_FONT "${pkgs.cozette}/share/fonts/truetype/CozetteVector.ttf" \
-            --set WETWARE_EXTENSION "$out/share/wetware/extension.ts"
+            --set WETWARE_FONT "${pkgs.cozette}/share/fonts/truetype/CozetteVector.ttf"
         '';
         meta.mainProgram = "wetware";
       };
