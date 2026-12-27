@@ -59,9 +59,6 @@ form button:disabled{background:#32151f;color:var(--sage);cursor:default}
 #actions{display:flex;align-items:end;gap:.4ch}
 #actions button:not(#send),#outbox button,.library button{color:var(--sea);background:none;padding:0 .7ch;min-height:44px}
 #actions button:disabled:not(#send){color:var(--sage)}
-#outbox{max-height:25dvh;overflow:auto;flex:none;margin:0 1ch}
-#outbox article{margin:0 0 .4em}
-#outbox small{color:var(--sage)}
 .library{display:block;height:auto;max-width:84ch}
 .library section{overflow:visible}
 .library article{margin:1em 0;padding:0}

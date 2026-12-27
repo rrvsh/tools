@@ -8,6 +8,7 @@ const latest = document.querySelector("#latest");
 const mobile = matchMedia("(max-width:760px)");
 const hosts = Array.from(directory.querySelectorAll("[data-host]"));
 const log = document.querySelector("section");
+const turns = document.querySelector("#turns");
 const form = document.querySelector("form");
 const editor = form.querySelector("textarea");
 const send = form.querySelector("#send");
@@ -92,7 +93,7 @@ function render() {
   if (shown) follow = log.scrollHeight - log.clientHeight - log.scrollTop < 24;
   snapshot.turns.forEach((turn, i) => {
     const old = shown?.turns[i],
-      node = log.children[i];
+      node = turns.children[i];
     if (old?.role === turn.role && old.text === turn.text && old.streaming === turn.streaming)
       return;
     const article = message(
@@ -100,10 +101,10 @@ function render() {
       old?.role === "assistant" && turn.role === "assistant" ? node : null,
       active,
     );
-    if (!node) log.append(article);
+    if (!node) turns.append(article);
     else if (node !== article) node.replaceWith(article);
   });
-  while (log.childElementCount > snapshot.turns.length) log.lastElementChild.remove();
+  while (turns.childElementCount > snapshot.turns.length) turns.lastElementChild.remove();
   shown = snapshot;
   if (follow) log.scrollTop = log.scrollHeight;
   latest.hidden = follow;
@@ -140,7 +141,7 @@ function renderQueue() {
   const host = active,
     draft = drafts.get(host);
   const waiting = snapshot?.queue || [];
-  const entries = draft.pending.filter((p) => !waiting.some((q) => q.id === p.id)).concat(waiting);
+  const entries = waiting.concat(draft.pending.filter((p) => !waiting.some((q) => q.id === p.id)));
   outbox.replaceChildren();
   for (const entry of entries) {
     const row = element("article", entry.text, "user");
@@ -171,14 +172,13 @@ function renderQueue() {
     }
     outbox.append(row);
   }
-  outbox.scrollTop = outbox.scrollHeight;
 }
 
 function openHost(button) {
   if (active === button.dataset.host) return;
   stream?.close();
   if (shown) {
-    cache.set(active, { shown, nodes: Array.from(log.children), top: log.scrollTop, follow });
+    cache.set(active, { shown, nodes: Array.from(turns.children), top: log.scrollTop, follow });
     if (cache.size > 5) cache.delete(cache.keys().next().value);
   }
   active = button.dataset.host;
@@ -196,9 +196,9 @@ function openHost(button) {
   cache.delete(active);
   shown = saved?.shown;
   follow = latest.hidden = saved?.follow ?? true;
-  log.replaceChildren(...(saved?.nodes || []));
-  if (saved) log.scrollTop = follow ? log.scrollHeight : saved.top;
+  turns.replaceChildren(...(saved?.nodes || []));
   renderQueue();
+  if (saved) log.scrollTop = follow ? log.scrollHeight : saved.top;
   controls();
   const source = (stream = new EventSource("/events/" + active));
   source.onerror = () => {
@@ -304,7 +304,7 @@ function navigate() {
   if (!target && location.hash) {
     stream?.close();
     stream = snapshot = shown = active = undefined;
-    log.replaceChildren(element("article", "agent unavailable"));
+    turns.replaceChildren(element("article", "agent unavailable"));
     toggle.querySelector("span").textContent = "unavailable";
     editor.value = "";
     editor.disabled = send.disabled = true;
