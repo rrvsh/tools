@@ -8,11 +8,20 @@ async fn call(path: &FilePath, request: &V) -> Result<V> {
     timeout(Duration::from_secs(4), async {
         let mut stream = UnixStream::connect(path).await?;
         stream.write_all(format!("{request}\n").as_bytes()).await?;
+        let stream_pid = stream.peer_cred()?.pid();
         let mut reply = String::new();
         BufReader::new(stream.take(32 * 1024 * 1024))
             .read_line(&mut reply)
             .await?;
-        Ok(serde_json::from_str(&reply)?)
+        let mut reply: V = serde_json::from_str(&reply)?;
+        // Older v0.5 extensions did not report their PID. The Unix socket
+        // identifies the process without trusting its display name.
+        if request["op"] == "status"
+            && let Some(pid) = stream_pid
+        {
+            reply["pid"] = json!(pid);
+        }
+        Ok(reply)
     })
     .await?
 }
@@ -42,6 +51,10 @@ async fn runtimes(a: &Peer) -> Result<Vec<(PathBuf, V)>> {
             Err(e) => return Err(e),
         }
     }
+    for row in discovery::unregistered(a, &live).await? {
+        // No path means this process is visible but cannot receive commands.
+        live.push((PathBuf::new(), row));
+    }
     Ok(live)
 }
 async fn unique(a: &Peer, id: &str) -> Result<(PathBuf, V), Status> {
@@ -53,6 +66,9 @@ async fn unique(a: &Peer, id: &str) -> Result<(PathBuf, V), Status> {
     let first = all.next().ok_or(Status::NOT_FOUND)?;
     if all.next().is_some() {
         return Err(Status::CONFLICT);
+    }
+    if first.0.as_os_str().is_empty() {
+        return Err(Status::PRECONDITION_REQUIRED);
     }
     Ok(first)
 }
@@ -70,6 +86,7 @@ pub async fn list(State(a): State<App>) -> Result<Json<V>, Status> {
         );
         rows.push(item);
     }
+    rows.sort_by_key(|row| row["pid"].as_u64());
     let conn = db(&a.root).map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
     let mut stmt = conn
         .prepare("SELECT id,name FROM sessions ORDER BY rowid DESC")

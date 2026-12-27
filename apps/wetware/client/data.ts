@@ -1,5 +1,8 @@
 export type Row = {
   terminal?: string;
+  pid?: number;
+  legacy?: string;
+  unregistered?: boolean;
   id: string;
   name: string;
   state: string;

@@ -42,6 +42,9 @@ in
           wetware
           peer
         ];
+        # Pi discovers user extensions on startup and /reload, including
+        # terminals opened outside either Wetware application.
+        home.file.".pi/agent/extensions/wetware-v05.ts".source = "${peer}/share/wetware/bridge.ts";
         launchd.agents.wetware-peer = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
           enable = true;
           config = {

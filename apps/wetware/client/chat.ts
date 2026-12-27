@@ -110,23 +110,67 @@ function picker() {
     for (const row of rows) {
       const k = h + "/" + row.id;
       const item = button(title(row), () => {
+        if (row.conflict || row.unregistered) {
+          const f = form(title(row) + " · " + h);
+          if (row.conflict) {
+            f.append(
+              node(
+                "p",
+                "Multiple Pi processes claim this history. Sending is blocked until the duplicate is resolved.",
+              ),
+            );
+            for (const peer of rows.filter((r) => r.id === row.id)) {
+              f.append(
+                node(
+                  "p",
+                  [
+                    peer.terminal,
+                    "PID " + peer.pid,
+                    peer.pid === row.pid ? "selected" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                ),
+              );
+            }
+          } else {
+            f.append(
+              node(
+                "p",
+                "This terminal started before automatic discovery. Run /reload in Pi when idle to enable direct controls here. No restart is needed.",
+              ),
+            );
+            if (row.legacy) {
+              const link = node("a", "open in original Wetware");
+              link.href =
+                "https://" + h + ".tail26e972.ts.net:8445/#" + row.legacy;
+              link.target = "_blank";
+              link.rel = "noreferrer";
+              f.append(link);
+            }
+          }
+          f.append(button("close", () => dialog.close()));
+          return;
+        }
         if (key === k) {
           drawer(false);
           return;
         }
         location.hash = k;
       });
-      item.dataset.key = k;
+      item.dataset.key = row.conflict ? k + ":" + row.pid : k;
       item.className = "session";
       item.setAttribute("aria-current", String(k === key));
       const info = [
         row.conflict
-          ? "writer conflict"
+          ? "writer conflict · " + (row.terminal || row.pid)
           : !available.has(h)
             ? "cached"
-            : row.state === "idle"
-              ? ""
-              : row.state,
+            : row.unregistered
+              ? "reload for controls"
+              : row.state === "idle"
+                ? ""
+                : row.state,
         row.jobs ? row.jobs + " jobs" : "",
         row.agents ? row.agents + " agents" : "",
       ]
@@ -181,13 +225,18 @@ async function discover(h: string) {
       if (row?.conflict) {
         channel?.abort();
         online = false;
-        notice("two writers · sending suspended");
+        notice("multiple writers · sending suspended");
+        controls();
+      } else if (row?.unregistered) {
+        online = false;
+        notice("run /reload in the idle Pi terminal for controls");
         controls();
       } else if (row?.state === "saved") {
         online = false;
         $("resume").hidden = false;
         controls();
       } else if (row) {
+        if (channel?.signal.aborted) void openThread();
         $("sessions").textContent = title(row) + " · " + h;
         $("resume").hidden = true;
       }
@@ -389,6 +438,7 @@ async function connect(signal: AbortSignal) {
     } catch (e) {
       if (signal.aborted) return;
       if (e instanceof Failure && e.status === 409) {
+        channel?.abort();
         notice("writer conflict · review both branches before sending");
         online = false;
         controls();

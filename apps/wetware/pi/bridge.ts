@@ -44,6 +44,10 @@ function visible(m: Message) {
 }
 export default function wetware(pi: ExtensionAPI) {
   if (process.env.PI_SUBAGENT_CHILD === "1") return;
+  // Terminals launched by an earlier peer also pass -e. Claim once per
+  // active Pi session, and release on /reload or a session switch.
+  const marker = Symbol.for("wetware.v05.active");
+  const owner = globalThis as typeof globalThis & { [marker]?: string };
   const root = homedir() + "/.local/state/wetware-v05";
   let ctx: ExtensionContext | undefined,
     runtime = "",
@@ -68,6 +72,7 @@ export default function wetware(pi: ExtensionAPI) {
   function status() {
     const sm = ctx!.sessionManager;
     return {
+      pid: process.pid,
       id: sm.getSessionId(),
       name:
         sm.getSessionName() ||
@@ -286,9 +291,10 @@ export default function wetware(pi: ExtensionAPI) {
     for (const w of watchers) w.destroy();
   });
   pi.on("session_start", (_, c) => {
-    if (c.mode !== "tui" || !c.sessionManager.getSessionFile()) return;
+    if (c.mode !== "tui" || owner[marker]) return;
     ctx = c;
     runtime = randomUUID();
+    owner[marker] = runtime;
     mkdirSync(root, { recursive: true, mode: 0o700 });
     socket = root + "/" + runtime.slice(0, 16) + ".pi";
     server.listen(socket);
@@ -305,6 +311,8 @@ export default function wetware(pi: ExtensionAPI) {
     }, 3500);
   });
   pi.on("session_shutdown", () => {
+    if (!ctx) return;
+    if (owner[marker] === runtime) delete owner[marker];
     ctx = undefined;
     clearInterval(pulse);
     clearTimeout(update);

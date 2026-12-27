@@ -24,6 +24,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::io::ReaderStream;
+mod discovery;
 mod sessions;
 struct Peer {
     home: PathBuf,
