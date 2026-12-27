@@ -1,0 +1,416 @@
+@font-face {
+  font-family: cozette;
+  src: url(/font.ttf);
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  --sea: #86ecd2;
+  --sage: #b0c3bc;
+  --deep: #0d2924;
+  --gold: #e3b873;
+  --wine: #9b2345;
+  --size: clamp(21px, 1.6vw, 26px);
+  --width: 81ch;
+  --space: 1.4em;
+  --line: 1.35;
+  --family: cozette, monospace;
+  font: var(--size)/var(--line) var(--family);
+  background: black;
+  color: white;
+  overflow-wrap: anywhere;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+pre,
+figure,
+ul,
+ol {
+  margin: 0;
+}
+button,
+input,
+select,
+textarea,
+code,
+pre {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+}
+button,
+a,
+summary {
+  color: var(--sea);
+  cursor: pointer;
+}
+button,
+a {
+  text-underline-offset: 0.2em;
+}
+button {
+  min-height: 40px;
+  padding: 0 0.5ch;
+}
+button:hover,
+a:hover {
+  text-decoration: underline;
+}
+button:disabled {
+  color: #899899;
+  cursor: default;
+}
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+::selection {
+  background: var(--sea);
+  color: black;
+}
+textarea::selection,
+input::selection {
+  background: var(--wine);
+  color: white;
+}
+textarea,
+input,
+select {
+  background: #121715;
+  caret-color: #e56284;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.35em 0.7ch;
+}
+textarea {
+  resize: vertical;
+  width: 100%;
+  display: block;
+}
+textarea:focus-visible {
+  outline: 1px solid var(--sea);
+}
+small,
+summary,
+.muted,
+::placeholder,
+time {
+  font: inherit;
+  color: var(--sage);
+}
+[hidden] {
+  display: none !important;
+}
+#app {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+#workspace {
+  display: grid;
+  grid-template-columns: var(--rail, 25ch) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+#picker {
+  overflow: auto;
+  padding: 1em 1ch 2em 2ch;
+  background: black;
+}
+#picker h2 {
+  font: inherit;
+  color: var(--sage);
+  margin: 1em 0 0.25em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#picker h2 button {
+  min-width: 4ch;
+}
+#picker .session {
+  width: 100%;
+  text-align: left;
+  display: block;
+  padding: 0.25em 0.8ch;
+  color: white;
+  white-space: normal;
+}
+#picker small {
+  display: block;
+}
+#picker .session[aria-current="true"] {
+  color: var(--sea);
+  background: var(--deep);
+}
+#picker footer {
+  margin-top: 2em;
+}
+#pane {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#pane > header,
+#composer,
+#global {
+  width: min(100%, var(--width));
+  padding: 0.4em 2ch;
+  margin: 0 auto;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  flex-wrap: wrap;
+}
+.end {
+  margin-left: auto;
+}
+#log {
+  flex: 1;
+  overflow: auto;
+  scrollbar-color: #426259 black;
+  overflow-anchor: none;
+  padding: 1em 0;
+  min-height: 0;
+  outline-offset: -3px;
+}
+#log > *,
+#outbox > *,
+#history > * {
+  max-width: var(--width);
+  margin-inline: auto;
+}
+#log article,
+#log details.tool {
+  padding: 0 2ch;
+  margin-bottom: var(--space);
+}
+#log article.user {
+  white-space: pre-wrap;
+  color: var(--gold);
+}
+#log article small {
+  display: block;
+  color: var(--sage);
+}
+article :is(p, h1, h2, h3, h4, blockquote, ul, ol, table, pre) {
+  margin: 0 0 0.65em;
+}
+article :is(h1, h2, h3, h4) {
+  font-size: 1.13em;
+  font-weight: normal;
+  color: var(--sea);
+}
+article :is(ul, ol) {
+  padding-inline-start: 2.7ch;
+}
+article table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+}
+td,
+th {
+  text-align: left;
+  padding: 0.25em 1ch;
+  border-bottom: 1px solid #46665d;
+}
+pre,
+code {
+  background: var(--deep);
+}
+pre {
+  overflow: auto;
+  padding: 0.7em 1ch;
+  white-space: var(--wrap, pre);
+}
+:not(pre) > code {
+  padding: 0.05em 0.3ch;
+}
+article blockquote {
+  margin-inline: 0.5ch;
+  color: var(--sage);
+}
+article :is(img, video, audio, iframe) {
+  display: block;
+  max-width: 100%;
+  max-height: 55dvh;
+  border: 0;
+}
+iframe {
+  width: 100%;
+  height: 48dvh;
+}
+article button {
+  margin-right: 1ch;
+}
+.kw {
+  color: #ff86a4;
+}
+.str {
+  color: var(--gold);
+}
+.num {
+  color: #90caff;
+}
+.tool pre {
+  white-space: pre-wrap;
+  max-height: 45dvh;
+}
+#draft {
+  background: none;
+  padding: 0.4em 0;
+  resize: none;
+  max-height: 30dvh;
+  outline: none;
+}
+#draft:focus {
+  box-shadow: inset 0 -1px var(--sea);
+}
+#composer {
+  padding-bottom: max(0.65em, env(safe-area-inset-bottom));
+}
+#composer:focus-within #send:not(:disabled),
+.primary {
+  background: var(--wine);
+  color: white;
+  padding-inline: 1.3ch;
+}
+#notice:empty,
+#activity:empty,
+#global:empty,
+#local:empty {
+  display: none;
+}
+#notice {
+  color: var(--gold);
+}
+#activity {
+  color: var(--sage);
+}
+dialog {
+  background: #0d1614;
+  color: white;
+  border: none;
+  max-width: min(76ch, 96vw);
+  width: 100%;
+  padding: 1em 2ch;
+  overflow: auto;
+}
+dialog::backdrop {
+  background: #000b;
+}
+dialog h2 {
+  font: inherit;
+  color: var(--sea);
+  margin-bottom: 0.65em;
+}
+dialog label {
+  display: block;
+  margin-bottom: 0.45em;
+}
+dialog input {
+  min-height: 44px;
+}
+dialog textarea {
+  height: 34dvh;
+}
+dialog p {
+  margin-bottom: 0.65em;
+}
+#earlier {
+  display: block;
+}
+#quote {
+  max-height: 20dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+#cover {
+  display: none;
+}
+#composer .row:has(#send) {
+  flex-wrap: nowrap;
+}
+#empty {
+  padding: 2em 2ch;
+}
+#global:not(:empty),
+#local:not(:empty) {
+  padding: 0.3em 1ch;
+  background: var(--deep);
+}
+@media (max-width: 52rem) {
+  :root {
+    --size: 21px;
+  }
+  #workspace {
+    display: flex;
+  }
+  #pane {
+    width: 100%;
+  }
+  #picker {
+    display: none;
+  }
+  #workspace.open #picker {
+    display: block;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(82vw, 32ch);
+    z-index: 4;
+  }
+  #workspace.open #cover {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: #000a;
+    z-index: 3;
+  }
+  #pane > header,
+  #composer,
+  #log article,
+  #log details.tool {
+    padding-inline: 1.2ch;
+  }
+  button,
+  summary {
+    min-height: 44px;
+  }
+  #pane > header {
+    padding-block: 0.1em;
+  }
+  .row {
+    gap: 0.5ch;
+  }
+  dialog {
+    padding: 1em;
+  }
+  #composer {
+    padding-top: 0.1em;
+  }
+}
+@media (min-width: 52.01rem) {
+  #workspace.closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #workspace.closed #picker {
+    display: none;
+  }
+}
