@@ -164,6 +164,31 @@ async fn supervise(terminal: Terminal, agent: watch::Receiver<Snapshot>) {
     }
 }
 
+fn saved_session(dir: &std::path::Path, id: &str) -> Result<Option<std::path::PathBuf>> {
+    use std::io::{BufRead, BufReader};
+    let suffix = format!("_{id}.jsonl");
+    let mut found = None;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_name().to_string_lossy().ends_with(&suffix) {
+            continue;
+        }
+        ensure!(
+            found.is_none() && entry.file_type()?.is_file(),
+            "ambiguous or invalid session for {id}"
+        );
+        let mut header = String::new();
+        BufReader::new(File::open(entry.path())?).read_line(&mut header)?;
+        let session: serde_json::Value = serde_json::from_str(&header)?;
+        ensure!(
+            session["type"] == "session" && session["id"] == id,
+            "unexpected session identity for {id}"
+        );
+        found = Some(entry.path());
+    }
+    Ok(found)
+}
+
 async fn launch(terminal: &Terminal) -> Result<()> {
     let private = env::current_dir()?.join("zmx");
     // An old bridge may still be reconnecting after an upgrade. Never start a
@@ -215,18 +240,22 @@ async fn launch(terminal: &Terminal) -> Result<()> {
         }
         pair
     };
-    let mut child = zmx()
+    let sessions = env::current_dir()?.join("sessions");
+    let mut child = zmx();
+    child
         .env("ZMX_DIR", private)
         .current_dir(&terminal.cwd)
-        .args([
-            "attach",
-            &terminal.name,
-            "pi",
-            "--session-id",
-            &terminal.id,
-            "--session-dir",
-        ])
-        .arg(env::current_dir()?.join("sessions"))
+        .args(["attach", &terminal.name, "pi"]);
+    // --session-id only finds sessions created in this cwd. After migration
+    // that silently creates a second conversation instead of resuming the first.
+    if let Some(file) = saved_session(&sessions, &terminal.id)? {
+        child.arg("--session").arg(file);
+    } else {
+        child.args(["--session-id", &terminal.id]);
+    }
+    let mut child = child
+        .arg("--session-dir")
+        .arg(sessions)
         .arg("-e")
         .arg(env::current_dir()?.join("bridge.ts"))
         .env("TERM", "xterm-256color")
@@ -249,6 +278,23 @@ async fn launch(terminal: &Terminal) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_exact_history_across_working_directories() {
+        let dir = env::temp_dir().join(format!("wetware-history-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let id = "project-demo";
+        assert!(saved_session(&dir, id).unwrap().is_none());
+        let file = dir.join("old_project-demo.jsonl");
+        std::fs::write(&file, r#"{"type":"session","id":"other"}"#).unwrap();
+        assert!(saved_session(&dir, id).is_err());
+        let header = r#"{"type":"session","id":"project-demo","cwd":"/old"}"#;
+        std::fs::write(&file, header).unwrap();
+        assert_eq!(saved_session(&dir, id).unwrap(), Some(file));
+        std::fs::write(dir.join("another_project-demo.jsonl"), header).unwrap();
+        assert!(saved_session(&dir, id).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[tokio::test]
     async fn runtime_scoped_delivery_and_disconnect() {
