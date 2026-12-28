@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import socket
 import socketserver
+import sqlite3
 import subprocess
 import tempfile
 import sys
@@ -92,6 +93,46 @@ class Peer(unittest.TestCase):
                 self.assertEqual(self.bridge.sent, [])
             finally:
                 other.shutdown()
+
+    def test_unregistered_writer_is_not_a_session(self):
+        control = self.home / ".local/state/zmx-threads/control"
+        control.mkdir(parents=True)
+        # The peer verifies kernel credentials, a controlling TTY and an explicit Pi ID.
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        fixture = self.home / "writer.py"
+        fixture.write_text("""
+import fcntl, os, socket, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+s = socket.socket(socket.AF_UNIX)
+s.bind(f'{sys.argv[1]}/{os.getpid()}.sock')
+s.listen()
+print('ready', flush=True)
+while True:
+    s.accept()[0].close()
+""")
+        with sqlite3.connect(self.root / "state.sqlite") as db:
+            db.execute("INSERT INTO sessions VALUES ('saved', 'draft', 'one')")
+        for sid in ("test", "saved"):
+            with subprocess.Popen(
+                ["pi", str(fixture), str(control), "--session-id", sid],
+                executable=sys.executable, stdin=slave, stdout=subprocess.PIPE,
+                start_new_session=True, text=True,
+            ) as proc:
+                try:
+                    self.assertEqual(proc.stdout.readline().strip(), "ready")
+                    rows = json.loads(self.call("sessions")[1])["sessions"]
+                    if sid == "test":
+                        self.assertEqual([r["id"] for r in rows], ["test", "saved"])
+                        self.assertTrue(rows[0]["conflict"])
+                        self.assertEqual(self.call("sessions/test/commands", dict(op="send", request="blocked", runtime="first"))[0], 409)
+                        self.assertEqual(self.bridge.sent, [])
+                    else:
+                        self.assertEqual([r["id"] for r in rows], ["test"])
+                        self.assertEqual(self.call("sessions", dict(name="draft", resume="saved", request="two"))[0], 409)
+                finally:
+                    proc.terminate()
 
     def test_access(self):
         self.assertEqual(self.call("sessions", Origin="https://bad.invalid")[0], 403)

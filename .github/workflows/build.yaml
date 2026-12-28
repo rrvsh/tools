@@ -85,4 +85,6 @@ jobs:
         run: nix develop -c just test-patina
 
       - name: Check Wetware
-        run: nix develop -c just test-wetware
+        run: |
+          nix develop -c just test-wetware-peer
+          nix build --no-link .#wetware-peer

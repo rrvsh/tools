@@ -1,5 +1,5 @@
-//! Compatibility for terminals started before automatic Pi registration.
-//! Process metadata is a hint for display and conflict detection, never a send target.
+//! An explicit Pi writer without a bridge can block a second writer, but
+//! only a registered bridge can appear in the directory or receive commands.
 use super::*;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use tokio::process::Command;
@@ -27,12 +27,14 @@ fn launch_id(args: &str) -> Option<&str> {
     None
 }
 
-pub async fn unregistered(a: &Peer, live: &[(PathBuf, V)]) -> Result<Vec<V>> {
-    // zmx-status created these PID-tagged sockets before v0.5. Never write
-    // to them: they control migrations and do not implement Wetware commands.
+pub async fn writer_ids(
+    a: &Peer,
+    live: &[(PathBuf, V)],
+) -> Result<std::collections::HashSet<String>> {
+    // Inspect only authenticated local Pi control sockets, never the full process list.
     let control = a.home.join(".local/state/zmx-threads/control");
     if !control.is_dir() {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
     let mut ids = vec![];
     for entry in fs::read_dir(control)? {
@@ -70,7 +72,7 @@ pub async fn unregistered(a: &Peer, live: &[(PathBuf, V)]) -> Result<Vec<V>> {
         }
     }
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
     // Only query Pi control PIDs, and never publish command lines or paths.
     let result = Command::new("ps")
@@ -81,9 +83,9 @@ pub async fn unregistered(a: &Peer, live: &[(PathBuf, V)]) -> Result<Vec<V>> {
         result.status.success() || result.status.code() == Some(1),
         "cannot inspect Pi terminals"
     );
-    let mut rows = vec![];
+    let mut writers = std::collections::HashSet::new();
     for line in String::from_utf8_lossy(&result.stdout).lines() {
-        let Some((pid, line)) = line.trim().split_once(char::is_whitespace) else {
+        let Some((_, line)) = line.trim().split_once(char::is_whitespace) else {
             continue;
         };
         let Some((tty, args)) = line.trim_start().split_once(char::is_whitespace) else {
@@ -99,19 +101,11 @@ pub async fn unregistered(a: &Peer, live: &[(PathBuf, V)]) -> Result<Vec<V>> {
         {
             continue;
         }
-        let pid = pid.parse::<u32>()?;
-        let id = launch_id(args).map_or_else(|| format!("terminal-{pid}"), str::to_owned);
-        let legacy = a.home.join(".local/state/wetware/sessions");
-        let route = if args.contains(&format!("--session-dir {} ", legacy.display())) {
-            id.strip_prefix("project-")
-                .map(|p| format!("projects/{p}"))
-                .or_else(|| id.strip_prefix("wetware-").map(|h| format!("hosts/{h}")))
-        } else {
-            None
-        };
-        rows.push(json!({"id":id,"pid":pid,"name":id,"state":"terminal","terminal":tty,"legacy":route,"unregistered":true}));
+        if let Some(id) = launch_id(args) {
+            writers.insert(id.to_owned());
+        }
     }
-    Ok(rows)
+    Ok(writers)
 }
 
 #[cfg(test)]

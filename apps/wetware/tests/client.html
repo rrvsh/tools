@@ -58,7 +58,11 @@
       if (url.origin === location.origin) return nativeFetch(input, init);
       if (url.pathname === "/v1/sessions")
         return Response.json({
-          sessions: [row, other],
+          sessions: [
+            row,
+            other,
+            { id: "unknown", name: "unknown", state: "terminal" },
+          ],
           origins: [location.origin],
         });
       if (url.pathname.startsWith("/v1/threads/"))
@@ -170,6 +174,8 @@
       await until(
         () => $(".tool.failed") && $("#thread-style").textContent === css,
       );
+      if ($("#picker").textContent.includes("unknown"))
+        throw Error("non-session listed");
       document.title = "PASS";
     } catch (error) {
       document.title = "FAIL: " + error.message;

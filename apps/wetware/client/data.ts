@@ -1,8 +1,6 @@
 export type Row = {
   terminal?: string;
   pid?: number;
-  legacy?: string;
-  unregistered?: boolean;
   id: string;
   name: string;
   state: string;
@@ -15,6 +13,12 @@ export type Row = {
   conflict?: boolean;
   seq: number;
 };
+export function selectable(row: Row) {
+  return (
+    row.state === "saved" ||
+    (typeof row.runtime === "string" && row.runtime.length > 0)
+  );
+}
 export type Entry = {
   id: string;
   text: string;

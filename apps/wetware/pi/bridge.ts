@@ -44,8 +44,7 @@ function visible(m: Message) {
 }
 export default function wetware(pi: ExtensionAPI) {
   if (process.env.PI_SUBAGENT_CHILD === "1") return;
-  // Terminals launched by an earlier peer also pass -e. Claim once per
-  // active Pi session, and release on /reload or a session switch.
+  // One socket per Pi process, even if the extension is loaded twice.
   const marker = Symbol.for("wetware.v05.active");
   const owner = globalThis as typeof globalThis & { [marker]?: string };
   const root = homedir() + "/.local/state/wetware-v05";

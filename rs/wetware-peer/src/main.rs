@@ -277,13 +277,6 @@ async fn main() -> Result<()> {
     let listener = UnixListener::bind(&sock)?;
     db(&root)?.execute_batch("CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY,data TEXT NOT NULL);CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL, creation TEXT UNIQUE NOT NULL);CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY,session TEXT NOT NULL,body TEXT NOT NULL,result TEXT NOT NULL);")?;
     let assets = PathBuf::from(env::var("WETWARE_CLIENT")?);
-    // Existing Pi processes keep a stable extension path across package upgrades.
-    let bridge = assets.with_file_name("bridge.ts");
-    if bridge != root.join("bridge.ts") {
-        let tmp = root.join(format!("bridge-{}.tmp", token()));
-        fs::copy(bridge, &tmp)?;
-        fs::rename(tmp, root.join("bridge.ts"))?;
-    }
     let origins: Vec<_> = env::var("WETWARE_ORIGINS")?
         .split(',')
         .map(String::from)

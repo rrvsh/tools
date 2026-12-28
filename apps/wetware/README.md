@@ -1,6 +1,16 @@
 # Wetware direct sessions (v0.5)
 
-The client on port 8452 talks directly to Pi sessions. It does not replace the older machine-agent service on 8445.
+The client on port 8452 talks directly to Pi sessions. Home Manager installs the peer, CLI and Pi extension. Open a terminal running Pi or use **+** on an available machine. The directory shows registered Pi sessions and saved conversations. The peer never starts a machine agent or recreates a stopped terminal.
+
+The peer listens on `~/.local/state/wetware-v05/web.sock`. On a configured host, expose it only through private Tailscale Serve:
+
+```sh
+tailscale serve --bg --https=8452 "unix:$HOME/.local/state/wetware-v05/web.sock"
+```
+
+Anyone with access can run prompts and read files with the account's permissions. Never use a public proxy or Funnel. Pi owns the transcript. The browser caches messages and drafts; review an uncertain send before trying it again.
+
+Removing the previous service does not migrate or delete its history, stop detached terminals, or remove externally configured Serve routes. Check for unfinished jobs before closing terminals and remove obsolete routes separately.
 
 ## Preview a style in the current conversation
 

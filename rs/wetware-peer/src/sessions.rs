@@ -14,8 +14,7 @@ async fn call(path: &FilePath, request: &V) -> Result<V> {
             .read_line(&mut reply)
             .await?;
         let mut reply: V = serde_json::from_str(&reply)?;
-        // Older v0.5 extensions did not report their PID. The Unix socket
-        // identifies the process without trusting its display name.
+        // Authenticate process identity with the socket, not the payload.
         if request["op"] == "status"
             && let Some(pid) = stream_pid
         {
@@ -51,24 +50,21 @@ async fn runtimes(a: &Peer) -> Result<Vec<(PathBuf, V)>> {
             Err(e) => return Err(e),
         }
     }
-    for row in discovery::unregistered(a, &live).await? {
-        // No path means this process is visible but cannot receive commands.
-        live.push((PathBuf::new(), row));
-    }
     Ok(live)
 }
 pub(super) async fn unique(a: &Peer, id: &str) -> Result<(PathBuf, V), Status> {
-    let mut all = runtimes(a)
+    let live = runtimes(a).await.map_err(|_| Status::SERVICE_UNAVAILABLE)?;
+    if discovery::writer_ids(a, &live)
         .await
         .map_err(|_| Status::SERVICE_UNAVAILABLE)?
-        .into_iter()
-        .filter(|(_, v)| v["id"] == id);
+        .contains(id)
+    {
+        return Err(Status::CONFLICT);
+    }
+    let mut all = live.into_iter().filter(|(_, v)| v["id"] == id);
     let first = all.next().ok_or(Status::NOT_FOUND)?;
     if all.next().is_some() {
         return Err(Status::CONFLICT);
-    }
-    if first.0.as_os_str().is_empty() {
-        return Err(Status::PRECONDITION_REQUIRED);
     }
     Ok(first)
 }
@@ -76,13 +72,18 @@ pub async fn list(State(a): State<App>) -> Result<Json<V>, Status> {
     let live = runtimes(&a)
         .await
         .map_err(|_| Status::SERVICE_UNAVAILABLE)?;
+    let writers = discovery::writer_ids(&a, &live)
+        .await
+        .map_err(|_| Status::SERVICE_UNAVAILABLE)?;
     let mut rows = vec![];
     for (_, mut item) in live.iter().cloned() {
         item["conflict"] = json!(
-            live.iter()
-                .filter(|(_, other)| other["id"] == item["id"])
-                .count()
-                > 1
+            item["id"].as_str().is_some_and(|id| writers.contains(id))
+                || live
+                    .iter()
+                    .filter(|(_, other)| other["id"] == item["id"])
+                    .count()
+                    > 1
         );
         rows.push(item);
     }
@@ -100,7 +101,7 @@ pub async fn list(State(a): State<App>) -> Result<Json<V>, Status> {
             if v["name"].as_str().unwrap_or_default().is_empty() {
                 v["name"] = json!(name)
             }
-        } else {
+        } else if !writers.contains(&id) {
             rows.push(json!({"id":id,"name":name,"state":"saved"}))
         }
     }
@@ -278,7 +279,12 @@ pub async fn create(State(a): State<App>, Json(c): Json<V>) -> Result<Response, 
     let live = runtimes(&a)
         .await
         .map_err(|_| Status::SERVICE_UNAVAILABLE)?;
-    if live.iter().any(|(_, r)| r["id"] == id || r["name"] == name) {
+    if live.iter().any(|(_, r)| r["id"] == id || r["name"] == name)
+        || discovery::writer_ids(&a, &live)
+            .await
+            .map_err(|_| Status::SERVICE_UNAVAILABLE)?
+            .contains(&id)
+    {
         return Err(Status::CONFLICT);
     }
     if c["resume"].is_null() {
@@ -374,8 +380,6 @@ async fn launch(a: &Peer, id: &str, name: &str, resume: bool) -> Result<()> {
     let mut child = cmd
         .arg("--session-dir")
         .arg(sessions)
-        .arg("-e")
-        .arg(a.root.join("bridge.ts"))
         .stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
         .stderr(Stdio::from(slave))

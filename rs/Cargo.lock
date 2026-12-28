@@ -1817,20 +1817,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wetware"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "askama",
- "axum",
- "futures-util",
- "libc",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "wetware-peer"
 version = "0.5.0"
 dependencies = [

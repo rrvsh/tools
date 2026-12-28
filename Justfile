@@ -155,11 +155,6 @@ test-wetware-peer:
   cargo build --locked --manifest-path rs/Cargo.toml -p wetware-peer
   WETWARE_TEST_BINARY="$PWD/rs/target/debug/wetware-peer" python3 apps/wetware/tests/peer.py -v
 
-test-wetware:
-  for file in rs/wetware/assets/*.js; do node --check "$file"; done
-  node --experimental-strip-types --test rs/wetware/client.test.mjs
-  cargo test --locked --manifest-path rs/Cargo.toml -p wetware
-
 test-patina:
   python3 -B -m unittest discover -s py -p patina_thread_test.py
   node --experimental-strip-types --test pi/extensions/zmx-{move,status}.test.ts

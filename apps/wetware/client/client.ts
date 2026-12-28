@@ -1,5 +1,5 @@
 import { layout, template, shellExample } from "./interface.js";
-import { api, read, type Snapshot, type Row } from "./data.js";
+import { api, read, selectable, type Snapshot, type Row } from "./data.js";
 import { node, button } from "./reader.js";
 import { actions, mount, remove, type Change } from "./boot.js";
 import {
@@ -354,7 +354,9 @@ export async function start(app: HTMLElement) {
   for (const [name, handler] of Object.entries(handlers))
     actions.set(name, handler);
   await Promise.all(
-    hosts.map(async (h) => dir.set(h, (await read<Row[]>("list:" + h)) || [])),
+    hosts.map(async (h) =>
+      dir.set(h, ((await read<Row[]>("list:" + h)) || []).filter(selectable)),
+    ),
   );
   picker();
   controls();

@@ -5,6 +5,7 @@ import {
   watch,
   Failure,
   outstanding,
+  selectable,
   type Row,
   type Pending,
   type Snapshot,
@@ -122,44 +123,27 @@ function picker() {
     for (const row of rows) {
       const k = h + "/" + row.id;
       const item = button(title(row), () => {
-        if (row.conflict || row.unregistered) {
+        if (row.conflict) {
           const f = form(title(row) + " · " + h);
-          if (row.conflict) {
+          f.append(
+            node(
+              "p",
+              "Multiple Pi processes claim this history. Sending is blocked until the duplicate is resolved.",
+            ),
+          );
+          for (const peer of rows.filter((r) => r.id === row.id)) {
             f.append(
               node(
                 "p",
-                "Multiple Pi processes claim this history. Sending is blocked until the duplicate is resolved.",
+                [
+                  peer.terminal,
+                  "PID " + peer.pid,
+                  peer.pid === row.pid ? "selected" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
               ),
             );
-            for (const peer of rows.filter((r) => r.id === row.id)) {
-              f.append(
-                node(
-                  "p",
-                  [
-                    peer.terminal,
-                    "PID " + peer.pid,
-                    peer.pid === row.pid ? "selected" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
-                ),
-              );
-            }
-          } else {
-            f.append(
-              node(
-                "p",
-                "This terminal started before automatic discovery. Run /reload in Pi when idle to enable direct controls here. No restart is needed.",
-              ),
-            );
-            if (row.legacy) {
-              const link = node("a", "open in original Wetware");
-              link.href =
-                "https://" + h + ".tail26e972.ts.net:8445/#" + row.legacy;
-              link.target = "_blank";
-              link.rel = "noreferrer";
-              f.append(link);
-            }
           }
           f.append(button("close", () => dialog.close()));
           return;
@@ -178,11 +162,9 @@ function picker() {
           ? "writer conflict · " + (row.terminal || row.pid)
           : !available.has(h)
             ? "cached"
-            : row.unregistered
-              ? "reload for controls"
-              : row.state === "idle"
-                ? ""
-                : row.state,
+            : row.state === "idle"
+              ? ""
+              : row.state,
         row.jobs ? row.jobs + " jobs" : "",
         row.agents ? row.agents + " agents" : "",
       ]
@@ -219,6 +201,7 @@ async function discover(h: string) {
     const data: Directory = await (
       await api(h, "sessions", undefined, AbortSignal.timeout(4000))
     ).json();
+    data.sessions = data.sessions.filter(selectable);
     available.add(h);
     dir.set(h, data.sessions);
     if (h === local) {
@@ -239,10 +222,6 @@ async function discover(h: string) {
         online = false;
         first = true;
         notice("multiple writers · sending suspended");
-        controls();
-      } else if (row?.unregistered) {
-        online = false;
-        notice("run /reload in the idle Pi terminal for controls");
         controls();
       } else if (row?.state === "saved") {
         online = false;
