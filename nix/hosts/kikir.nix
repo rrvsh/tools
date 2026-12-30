@@ -49,30 +49,6 @@ in
               };
             }
             {
-              programs.mcp.servers = {
-                atlassian = {
-                  url = "https://mcp.atlassian.com/v2/mcp";
-                  exposure = "codemode";
-                };
-                datadog = {
-                  url = "https://mcp.us5.datadoghq.com/v1/mcp";
-                  exposure = "codemode";
-                };
-                figma = {
-                  url = "https://mcp.figma.com/mcp";
-                  exposure = "codemode";
-                  # Figma currently rejects clients outside its MCP catalog.
-                  oauth.clientName = "Claude Code";
-                };
-                slack = {
-                  url = "https://mcp.slack.com/mcp";
-                  exposure = "codemode";
-                  oauth = {
-                    clientId = "556588767717.12269619509622";
-                    callbackPort = 3118;
-                  };
-                };
-              };
               home.packages = with pkgs; [
                 awscli2
                 kubectl
