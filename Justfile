@@ -150,9 +150,10 @@ zmk-flash keyboard half:
 
 test: test-fish test-nix test-rb-exact test-rs test-ts test-patina
 
-test-wetware:
-  node --check rs/wetware/assets/wetware.js
-  cargo test --locked --manifest-path rs/Cargo.toml -p wetware
+test-wetware-peer:
+  cargo test --locked --manifest-path rs/Cargo.toml -p wetware-peer
+  cargo build --locked --manifest-path rs/Cargo.toml -p wetware-peer
+  WETWARE_TEST_BINARY="$PWD/rs/target/debug/wetware-peer" python3 apps/wetware/tests/peer.py -v
 
 test-patina:
   python3 -B -m unittest discover -s py -p patina_thread_test.py

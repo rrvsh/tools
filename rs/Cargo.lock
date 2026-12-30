@@ -1817,17 +1817,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "wetware"
-version = "0.1.0"
+name = "wetware-peer"
+version = "0.5.0"
 dependencies = [
  "anyhow",
- "askama",
  "axum",
  "futures-util",
+ "getrandom",
  "libc",
- "serde",
+ "mime_guess",
+ "rusqlite",
  "serde_json",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

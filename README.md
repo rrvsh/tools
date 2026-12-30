@@ -3,7 +3,7 @@ caa 10032026
 
 these are the tools i currently use :3
 
-[Wetware](docs/wetware.md) runs persistent Pi terminals for hosts and projects with a web interface for local and peer conversations.
+[Wetware](apps/wetware/README.md) opens local and remote Pi sessions directly in the browser.
 
 [Patina](docs/patina.md) is the terminal session picker. Build it with `nix build .#patina`.
 
