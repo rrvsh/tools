@@ -23,6 +23,7 @@ in
         { pkgs, ... }:
         {
           users.users.rafiq.uid = lib.mkForce 502;
+          homebrew.casks = [ "cloudflare-warp" ];
           # UTM forwards the guest's SSH port on the Mac's loopback interface only.
           programs.ssh.extraConfig = ''
             Host clio
