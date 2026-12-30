@@ -120,19 +120,6 @@ in
           value = 5.4;
           unit = "GB";
         };
-        artifactExtensions = [
-          "csv"
-          "html"
-          "json"
-          "log"
-          "md"
-          "svg"
-          "toml"
-          "txt"
-          "xml"
-          "yaml"
-          "yml"
-        ];
         memoryHosts = builtins.attrNames (removeAttrs syncthingDevices [ "perseus" ]);
         memoryWorker = pkgs.writeShellApplication {
           name = "pi-memory-sync";
@@ -147,43 +134,29 @@ in
             }
           '';
         };
+        # Match large local trees before any exceptions so Syncthing can skip traversal.
         agentsIgnorePatterns = [
-          # Git checkouts are local. Only completed per-host bundles travel.
-          "/pi-memory"
-          "/pi-memory-sync/.pi-memory-*.tmp*"
-          "/.session-drain/"
-          "/.session-drain/**"
+          "/artifacts"
+          "/research"
           "/worktrees"
-          "**/.cargo-home/"
-          "**/.cargo-home/**"
-          "**/.venv/"
-          "**/.venv/**"
-          "**/node_modules/"
-          "**/node_modules/**"
-          "**/target/"
-          "**/target/**"
-          "/research/lumen/"
-          "/research/lumen/**"
-          "/artifacts/sessions/"
-          "/artifacts/sessions/**"
-          "/artifacts/tachyon-codex-static-spike*.html"
-          "/artifacts/codex-device-helper*"
-          "!/artifacts/"
-          "!/artifacts/**/"
-        ]
-        ++ lib.concatMap (extension: [
-          "!/artifacts/*.${extension}"
-          "!/artifacts/**/*.${extension}"
-        ]) artifactExtensions
-        ++ [ "/artifacts/**" ];
+          "/pi-memory"
+          "!/MEMORY.md"
+          "!/memory/*.md"
+          "!/memory/**/*.md"
+          "!/pi-memory-sync/*.bundle"
+          "!/scripts"
+          "!/shared"
+          "*"
+        ];
       in
       {
         home = {
           activation.agentsStignore = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            run rm -f ${config.home.homeDirectory}/Agents/.stignore
+            # Replace the rules atomically so a scan never sees an unrestricted folder.
             run ${pkgs.coreutils}/bin/install -Dm0644 ${
               pkgs.writeText "agents-stignore" (lib.concatStringsSep "\n" agentsIgnorePatterns + "\n")
-            } ${config.home.homeDirectory}/Agents/.stignore
+            } ${config.home.homeDirectory}/Agents/.stignore.new
+            run mv -f ${config.home.homeDirectory}/Agents/.stignore.new ${config.home.homeDirectory}/Agents/.stignore
           '';
           activation.piSessionsStignore = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             run rm -f ${config.home.homeDirectory}/.pi/agent/sessions/.stignore
