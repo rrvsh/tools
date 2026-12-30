@@ -44,6 +44,7 @@ in
     homeManager.pi-agent =
       {
         config,
+        hostName,
         lib,
         pkgs,
         ...
@@ -93,10 +94,44 @@ in
         };
         programs.mcp = {
           enable = true;
-          servers.linear = {
-            url = "https://mcp.linear.app/mcp";
-            exposure = "codemode";
-          };
+          servers = {
+            linear = {
+              url = "https://mcp.linear.app/mcp";
+              exposure = "codemode";
+            };
+          }
+          # Desktop guests also import Pi, but work integrations are host opt-ins.
+          //
+            lib.optionalAttrs
+              (builtins.elem hostName [
+                "alpha"
+                "kikir"
+                "nemesis"
+              ])
+              {
+                atlassian = {
+                  url = "https://mcp.atlassian.com/v2/mcp";
+                  exposure = "codemode";
+                };
+                datadog = {
+                  url = "https://mcp.us5.datadoghq.com/v1/mcp";
+                  exposure = "codemode";
+                };
+                figma = {
+                  url = "https://mcp.figma.com/mcp";
+                  exposure = "codemode";
+                  # Figma currently rejects clients outside its MCP catalog.
+                  oauth.clientName = "Claude Code";
+                };
+                slack = {
+                  url = "https://mcp.slack.com/mcp";
+                  exposure = "codemode";
+                  oauth = {
+                    clientId = "556588767717.12269619509622";
+                    callbackPort = 3118;
+                  };
+                };
+              };
         };
         programs.pi-coding-agent = {
           enable = true;
