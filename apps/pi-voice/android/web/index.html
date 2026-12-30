@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Train voice</title>
+  <link rel="stylesheet" href="voice.css">
+  <script defer src="voice.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Train voice</h1>
+    <section aria-label="Call controls">
+      <div class="state"><strong id="connection">Idle</strong><span id="mic">Mic off</span></div>
+      <p id="status" role="status">Ready to call.</p>
+      <p id="foreground" role="alert" hidden>Foreground only. Enable Train voice notifications to keep calling when locked or in another app.</p>
+      <div class="actions">
+        <button id="call" aria-describedby="voiceHint" disabled>Call</button>
+        <button id="mute" disabled>Mute</button>
+        <button id="stop" disabled>Stop</button>
+      </div>
+      <audio id="remote" autoplay></audio>
+      <div class="voice">
+        <label for="voice">Voice</label>
+        <select id="voice" aria-describedby="voiceHint">
+          <option value="">Default</option>
+          <option value="custom">Describe a voice…</option>
+          <!-- English API names: developers.openai.com/api/docs/guides/live-conversations#voice-options -->
+          <optgroup label="English">
+            <option value="pearl">Pearl · Australian · feminine</option>
+            <option value="quartz">Quartz · Australian · feminine</option>
+            <option value="ripple">Ripple · Australian · masculine</option>
+            <option value="halo">Halo · British · feminine</option>
+            <option value="vesper">Vesper · British · masculine</option>
+            <option value="aabha">Aabha · Indian · feminine</option>
+            <option value="willow">Willow · Irish · feminine</option>
+            <option value="stone">Stone · Irish · masculine</option>
+            <option value="gleam">Gleam · North American · feminine</option>
+            <option value="meridian">Meridian · North American · masculine</option>
+            <option value="beacon">Beacon · Filipino · masculine</option>
+            <option value="delta">Delta · Southern U.S. · feminine</option>
+            <option value="cinder">Cinder · Southern U.S. · masculine</option>
+          </optgroup>
+        </select>
+      </div>
+      <div id="custom" hidden>
+        <label for="voicePrompt">Voice description</label>
+        <textarea id="voicePrompt" rows="3" placeholder="A warm, low adult voice with a British accent, gentle rasp and unhurried pace." autocomplete="off" spellcheck="false" aria-describedby="voiceHint"></textarea>
+      </div>
+      <small id="voiceHint" role="status"></small>
+      <button id="reconnect" aria-describedby="voiceHint" hidden disabled>Apply &amp; reconnect</button>
+    </section>
+    <button id="update">Check for update</button>
+    <details id="settings">
+      <summary>Settings</summary>
+      <label for="token">Pairing code</label>
+      <input id="token" placeholder="0123456789abcdef0123456789abcdef" pattern="[0-9a-f]{32}" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="hint">
+      <small id="hint"></small>
+      <button id="forget" hidden>Forget pairing</button>
+    </details>
+    <section id="conversation" aria-label="Conversation" aria-live="polite"></section>
+  </main>
+</body>
+</html>

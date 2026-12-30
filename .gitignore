@@ -6,6 +6,13 @@ result
 # Session profiling artifacts
 sessions/profiles/
 
+# Pi voice pilot: generated bundles, local dependencies and Android signing material
+/apps/pi-voice/android/build/
+/apps/pi-voice/**/*.keystore
+/apps/pi-voice/**/*.jks
+/pi/extensions/pi-voice/node_modules/
+/pi/extensions/pi-voice/live.cjs
+
 # Life Events local state and build output
 life-events/android/.gradle/
 life-events/android/build/

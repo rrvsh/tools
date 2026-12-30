@@ -65,6 +65,7 @@ in
       cfg.modules.nixos.gtnh-server
       cfg.modules.nixos.gtnh-backups
       cfg.modules.nixos.life-events
+      cfg.modules.nixos.pi-voice
     ];
     extraMachineConfig =
       {
