@@ -240,6 +240,16 @@ async fn document(
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
         tx.commit().map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
     }
+    // Discovery checks every 15 seconds. Do not transfer unchanged bundles
+    // or their rollback copies on the active thread's refresh path.
+    if method == axum::http::Method::GET && query.contains_key("since") {
+        if query["since"] == data["revision"].to_string() {
+            return Ok(Json(json!({ "revision": data["revision"] })));
+        }
+        return Ok(Json(json!({
+            "revision": data["revision"], "css": data["css"], "source": data["source"]
+        })));
+    }
     Ok(Json(data))
 }
 #[tokio::main]

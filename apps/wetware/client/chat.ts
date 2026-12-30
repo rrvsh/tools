@@ -13,7 +13,7 @@ import {
   type Entry,
 } from "./data.js";
 import { node, button, renderEntry, release } from "./reader.js";
-import { remove } from "./boot.js";
+import { mount, remove, type Change } from "./boot.js";
 import { settings, restoreModule } from "./client.js";
 export const local = location.hostname.split(".")[0];
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -233,7 +233,7 @@ async function discover(h: string) {
           channel = new AbortController();
           void connect(channel.signal);
         }
-        if (channel && !document.hidden) void refreshStyle(channel.signal);
+        if (channel && !draft.disabled && !document.hidden) void refreshThread(channel.signal);
         $("thread-title").textContent = title(row);
         $("resume").hidden = true;
       }
@@ -541,29 +541,32 @@ async function connect(signal: AbortSignal) {
 }
 const threadStyle = document.createElement("style");
 threadStyle.id = "thread-style";
-let styleRevision = -1;
-async function refreshStyle(signal: AbortSignal) {
+let threadRevision = -1;
+let threadSource = "";
+export async function activateThread(doc: Change & { css?: string }) {
+  if (doc.revision <= threadRevision || localStorage.getItem("disabled") === "yes") return;
+  threadRevision = doc.revision;
+  threadStyle.textContent = typeof doc.css === "string" ? doc.css : "";
+  const code = typeof doc.source === "string" ? doc.source : "";
+  // CSS-only updates must not reset a running editor or its undo history.
+  if (code === threadSource) return;
+  threadSource = code;
+  if (code) await mount("thread", $("local"), host, id, code);
+  else remove("thread", $("local"));
+}
+async function refreshThread(signal: AbortSignal) {
   if (localStorage.getItem("disabled") === "yes" || !id) return;
-  const selected = key;
   try {
     const response = await api(
       host,
-      "threads/" + id,
+      "threads/" + id + "?since=" + threadRevision,
       undefined,
       AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     );
     const doc = await response.json();
-    if (
-      signal.aborted ||
-      selected !== key ||
-      doc.revision <= styleRevision ||
-      localStorage.getItem("disabled") === "yes"
-    )
-      return;
-    styleRevision = doc.revision;
-    threadStyle.textContent = typeof doc.css === "string" ? doc.css : "";
+    if (!signal.aborted) await activateThread(doc);
   } catch {
-    // Retain the last working style until the next discovery refresh.
+    if (!signal.aborted) notice("thread tools unavailable");
   }
 }
 async function openThread() {
@@ -585,7 +588,9 @@ async function openThread() {
   earlier = [];
   follow = true;
   threadStyle.textContent = "";
-  styleRevision = -1;
+  threadRevision = -1;
+  threadSource = "";
+  remove("project", $("project"));
   document.head.append(threadStyle);
   remove("thread", $("local"));
   release(log);
@@ -625,8 +630,8 @@ async function openThread() {
   }
   void connect(signal);
   void discover(host);
-  void restoreModule("thread", signal);
-  void refreshStyle(signal);
+  void restoreModule("project").catch(() => notice("project tools unavailable"));
+  void refreshThread(signal);
 }
 async function command(op: string, text?: string) {
   if (!s || !online) throw Error("not connected");

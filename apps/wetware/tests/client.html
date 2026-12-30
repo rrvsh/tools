@@ -38,6 +38,7 @@
     let stream,
       seq = 0,
       css = "",
+      source = "",
       revision = 0;
     const files = [];
     const snapshots = (calls, extra = []) =>
@@ -69,7 +70,7 @@
         return Response.json({
           revision,
           css: url.pathname.endsWith("demo") ? css : "",
-          source: "",
+          source: url.pathname.endsWith("demo") ? source : "",
         });
       if (url.pathname === "/v1/files") {
         files.push(url.searchParams.get("path"));
@@ -115,7 +116,10 @@
     const $ = (s) => document.querySelector(s);
     try {
       history.replaceState(null, "", "#" + host + "/demo");
+      localStorage.setItem("membership:" + host + "/demo", "notes");
+      localStorage.setItem("project:notes", 'export default ({root}) => { root.textContent = "notes" }');
       await import("/boot.js");
+      await until(() => $("#project")?.textContent === "notes");
       await until(() => $(".tool.failed"));
       const heading = $(".tool > summary");
       heading.focus();
@@ -158,17 +162,29 @@
         throw Error("unexpected image fetch");
       snapshots(["c", "d"]);
       await until(() => !$("#history [data-url]"));
+      source = 'export default ({root}) => { root.textContent = "one" }';
       css = "#log{--test:ok}";
       revision++;
       const { refresh } = await import("/chat.js");
       await until(() => $("#thread-style"));
       refresh();
       await until(() => $("#thread-style").textContent === css);
+      await until(() => $("#local").textContent === "one");
+      const mounted = $("#local").firstChild;
+      css = "#log{--test:two}";
+      revision++;
+      refresh();
+      await until(() => $("#thread-style").textContent === css);
+      if ($("#local").firstChild !== mounted) throw Error("CSS remounted module");
+      source = source.replace("one", "two");
+      revision++;
+      refresh();
+      await until(() => $("#local").textContent === "two");
       location.hash = host + "/other";
       await until(
         () =>
           $("#thread-title").textContent === "tools" &&
-          !$("#thread-style").textContent,
+          !$("#thread-style").textContent && !$("#local").textContent && !$("#project").textContent,
       );
       location.hash = host + "/demo";
       await until(
@@ -176,6 +192,7 @@
       );
       if ($("#picker").textContent.includes("unknown"))
         throw Error("non-session listed");
+      await until(() => $("#local").textContent === "two" && $("#project").textContent === "notes");
       document.title = "PASS";
     } catch (error) {
       document.title = "FAIL: " + error.message;

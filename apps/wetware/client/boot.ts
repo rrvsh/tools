@@ -19,6 +19,7 @@ export function action(name: string, ...args: string[]) {
 }
 const safe = location.search.includes("rescue");
 const active = new Map<string, AbortController>();
+const pending = new Map<string, AbortController>();
 export type Change = { source: string; revision: number; previous?: string };
 export async function mount(
   scope: string,
@@ -29,12 +30,15 @@ export async function mount(
 ) {
   const previous = active.get(scope);
   const current = new AbortController();
+  pending.get(scope)?.abort();
+  pending.set(scope, current);
   const container = node("div");
   const url = URL.createObjectURL(
     new Blob([source], { type: "text/javascript" }),
   );
   try {
     const mod = await import(url);
+    if (current.signal.aborted) return;
     if (typeof mod.default !== "function")
       throw Error("export a default function");
     const unmount = await mod.default({
@@ -47,6 +51,11 @@ export async function mount(
       read,
       write,
     } satisfies Mount);
+    // Navigation or a newer apply can win while an async module starts.
+    if (current.signal.aborted) {
+      if (typeof unmount === "function") unmount();
+      return;
+    }
     if (typeof unmount === "function")
       current.signal.addEventListener("abort", unmount, { once: true });
     previous?.abort();
@@ -56,10 +65,13 @@ export async function mount(
     current.abort();
     throw err;
   } finally {
+    if (pending.get(scope) === current) pending.delete(scope);
     URL.revokeObjectURL(url);
   }
 }
 export function remove(scope: string, root: HTMLElement) {
+  pending.get(scope)?.abort();
+  pending.delete(scope);
   active.get(scope)?.abort();
   active.delete(scope);
   root.replaceChildren();

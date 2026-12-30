@@ -261,6 +261,7 @@ article button {
 #notice:empty,
 #activity:empty,
 #global:empty,
+#project:empty,
 #local:empty {
   display: none;
 }
@@ -291,6 +292,7 @@ dialog p {
   padding: 2em 2ch;
 }
 #global:not(:empty),
+#project:not(:empty),
 #local:not(:empty) {
   padding: 0.3em 1ch;
   background: var(--deep);

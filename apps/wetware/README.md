@@ -26,7 +26,24 @@ wetware-ui rollback 8
 
 Apply replaces the entire thread stylesheet (64 KiB maximum). Preserve other rules from `read` if you want to keep them. Pass empty input to clear it. Rollback swaps the last two stylesheets. A stale revision, stale runtime or competing writer is an error: read the current state again and reconcile rather than retrying blindly. A successful write means saved, not visually verified.
 
-Open clients pick up styles at their next session refresh (normally within 15 seconds while visible). Use **sessions → refresh** for an immediate check. Switching conversations clears the old style. For recovery, open `/?rescue` and disable modifications. Treat CSS as trusted code: it can hide controls or misrepresent the conversation. Use **settings → interface code** for JavaScript; discovery never hot-runs newly saved scripts.
+Open clients pick up styles at their next session refresh (normally within 15 seconds while visible). Use **sessions → refresh** for an immediate check. Switching conversations clears the old style. For recovery, open `/?rescue` and disable modifications. Treat CSS as trusted code: it can hide controls or misrepresent the conversation. Discovery also runs changed thread JavaScript. Only connect peers you trust to run code in this browser.
+
+## Change the running interface
+
+**Settings → interface code** edits trusted ES modules. A thread module follows the conversation on its peer. On this device, assign the same project name to several threads to share a project module. Clear the name to leave the project. Global tools run across the device’s conversations. Shell code replaces the entire interface. Project membership, project code, global code and shell code live in this browser origin, not on the peer. Scope determines when code runs, not its permissions. Modules have full application access.
+
+From the owning Pi terminal, use `wetware-ui --module read`, `wetware-ui --module apply REV < editor.mjs` or `wetware-ui --module rollback REV`. CSS and JavaScript share a revision but keep independent rollback copies. Bundle imports into a single file (896 KiB maximum from the CLI). A saved module is not necessarily a working one. Check the browser after applying it.
+
+```js
+export default function ({root, signal, host, id, action}) {
+  const button = document.createElement('button');
+  button.textContent = 'refresh';
+  button.addEventListener('click', () => action('refresh'), {signal});
+  root.append(button);
+}
+```
+
+Use the supplied root for new controls. For changes outside it, return a cleanup function that restores only what that instance owns. A replacement starts before the old instance is removed. Honor the abort signal during asynchronous work. Open `/?rescue` directly if a module breaks navigation.
 
 Style the existing `#picker`, `.session[aria-current=true]`, `#thread-title`, `#log article.user`, `details.tool`, `details[data-call]`, `#composer`, `#draft` and `#send`. Theme properties include `--sea`, `--gold`, `--wine`, `--deep`, `--edge`, `--width` and `--space`. Prefer these hooks over replacing DOM nodes, which can break streaming, selection and drafts.
 

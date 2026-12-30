@@ -159,6 +159,16 @@ while True:
         self.assertNotEqual(subprocess.run([*cli, 'rollback', '3'], env=env, capture_output=True).returncode, 0)
         self.assertEqual(json.loads(self.call('threads/test')[1]), doc)
 
+    def test_module(self):
+        cli = [sys.executable, Path(__file__).parents[1] / 'ui.py', '--module']
+        env = dict(os.environ, HOME=str(self.home), WETWARE_SESSION_ID='test', WETWARE_RUNTIME='first')
+        for args, code in [(['apply', '0'], 0), (['apply', '0'], 1), (['rollback', '1'], 0)]:
+            result = subprocess.run([*cli, *args], env=env, text=True, input='export default () => {}', capture_output=True)
+            self.assertEqual(result.returncode, code, result.stderr)
+        self.assertEqual(json.loads(self.call('threads/test?since=2')[1]), {'revision': 2})
+        self.assertEqual(json.loads(self.call('threads/test?since=1')[1]), {'revision': 2, 'source': '', 'css': None})
+        self.assertEqual(json.loads(self.call('threads/test')[1])['previous'], 'export default () => {}')
+
     def test_thread_revision(self):
         data = {"revision": 0, "source": "test"}
         self.assertEqual(self.call("threads/test?runtime=stale", data, "PUT")[0], 409)

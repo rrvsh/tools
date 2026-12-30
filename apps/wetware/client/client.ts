@@ -19,6 +19,7 @@ import {
   bottom,
   render,
   openThread,
+  activateThread,
   command,
   send,
   log,
@@ -37,33 +38,24 @@ import {
 } from "./chat.js";
 const disabled = () => localStorage.getItem("disabled") === "yes";
 const modulePath = () => `threads/${id}`;
-export async function restoreModule(scope: string, signal?: AbortSignal) {
+const projectName = () => localStorage.getItem("membership:" + key) || "";
+const storageKey = (scope: string) =>
+  scope === "project" ? "project:" + projectName() : scope;
+
+export async function restoreModule(scope: "project" | "global") {
   if (disabled()) return;
-  const thread = scope === "thread";
-  const root = $(thread ? "local" : "global");
-  const h = host,
-    k = id;
-  try {
-    let code = localStorage.getItem("global") || "";
-    if (thread) {
-      const saved: Change = await (
-        await api(h, modulePath(), undefined, signal)
-      ).json();
-      code = saved.source;
-      if (signal?.aborted || id !== k || host !== h) return;
-    }
-    if (code) await mount(scope, root, h, k, code);
-  } catch {
-    if (!signal?.aborted && thread) notice("thread tools unavailable");
-  }
+  if (scope === "project" && !projectName()) return;
+  const code = localStorage.getItem(storageKey(scope));
+  if (code) await mount(scope, $(scope), host, id, code);
 }
 async function install(scope: string, source: string, prev?: Change) {
-  if (!["global", "thread", "shell"].includes(scope))
+  if (!["global", "project", "thread", "shell"].includes(scope))
     throw Error("unknown scope");
   const h = host,
     k = id,
     path = modulePath();
-  const root = scope === "global" ? $("global") : $("local");
+  const root = $(scope === "thread" || scope === "shell" ? "local" : scope);
+  const storage = storageKey(scope);
   if (scope === "shell") {
     localStorage.setItem("previous-shell", localStorage.getItem(scope) || "");
     if (source) {
@@ -78,25 +70,28 @@ async function install(scope: string, source: string, prev?: Change) {
   if (scope === "thread") {
     const old: Change = prev || (await (await api(h, path)).json());
     if (!k || h !== host || k !== id) throw Error("session changed");
-    await api(
+    const result = await api(
       h,
       path,
       { ...old, source, previous: old.source },
       undefined,
       "PUT",
     );
+    const doc = await result.json();
     if (h !== host || k !== id) return;
+    localStorage.removeItem("disabled");
+    await activateThread(doc);
+    return;
   }
   if (source) await mount(scope, root, h, k, source);
   else remove(scope, root);
-  if (scope === "global") {
-    localStorage.setItem("previous-global", localStorage.getItem(scope) || "");
-    localStorage.setItem(scope, source);
-  }
+  localStorage.setItem("previous-" + storage, localStorage.getItem(storage) || "");
+  localStorage.setItem(storage, source);
   localStorage.removeItem("disabled");
 }
 async function editor(scope: string) {
   const originalKey = key;
+  const storage = storageKey(scope);
   const f = form(scope + " · interface code");
   const text = node("textarea");
   text.setAttribute("aria-label", "module source");
@@ -109,8 +104,8 @@ async function editor(scope: string) {
         ? await (await api(host, modulePath())).json()
         : {
             revision: 0,
-            source: localStorage.getItem(scope) || "",
-            previous: localStorage.getItem("previous-" + scope) || "",
+            source: localStorage.getItem(storage) || "",
+            previous: localStorage.getItem("previous-" + storage) || "",
           };
   } catch {
     f.append("unavailable", button("back", settings));
@@ -119,7 +114,7 @@ async function editor(scope: string) {
   text.value = old.source || "";
   const run = async (code: string) => {
     try {
-      if (scope === "thread" && originalKey !== key)
+      if ((scope === "thread" || scope === "project") && originalKey !== key)
         throw Error("session changed");
       await install(scope, code, old);
       dialog.close();
@@ -206,6 +201,24 @@ export function settings() {
   f.append(appearance);
   const tools = node("details");
   tools.append(node("summary", "interface code"));
+  if (key) {
+    const selected = key;
+    const label = node("label", "project · this device ");
+    const input = node("input");
+    input.placeholder = "music";
+    input.value = projectName();
+    label.append(input);
+    tools.append(label, button("set project", async () => {
+      if (selected !== key) return;
+      const name = input.value.trim();
+      if (name) localStorage.setItem("membership:" + key, name);
+      else localStorage.removeItem("membership:" + key);
+      remove("project", $("project"));
+      settings();
+      await restoreModule("project").catch(() => notice("project tools unavailable"));
+    }));
+    if (projectName()) tools.append(button("project · " + projectName(), () => editor("project")));
+  }
   for (const scope of ["thread", "global", "shell"]) {
     if (scope !== "thread" || online)
       tools.append(button(scope, () => editor(scope)));
@@ -368,6 +381,6 @@ export async function start(app: HTMLElement) {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refresh();
   });
-  void restoreModule("global");
+  void restoreModule("global").catch(() => notice("global tools unavailable"));
 }
 import { setReading } from "./chat.js";
