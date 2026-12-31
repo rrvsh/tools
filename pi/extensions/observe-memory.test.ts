@@ -8,6 +8,8 @@ import { execFile } from "node:child_process";
 
 import observeMemoryExtension, {
   MEMORY_SECTION_NAME,
+  type ObservationInput,
+  type ObservationResult,
   observeMemory,
   updateMemoryPrompt,
 } from "./observe-memory.ts";
@@ -25,6 +27,94 @@ const observation = {
   metadata: { type: "feedback" as const },
   content: "Review every changed file, including staged files.",
 };
+
+function registeredObserve(directory: string, getSessionId = () => "session-two") {
+  const ctx = { sessionManager: { getSessionId } };
+  type Tool = {
+    execute: (
+      id: string,
+      input: ObservationInput,
+      signal: undefined,
+      update: undefined,
+      context: typeof ctx,
+    ) => Promise<{ content: { type: string; text: string }[]; details: ObservationResult }>;
+  };
+  let tool: Tool;
+  const previous = process.env.PI_MEMORY_DIR;
+  process.env.PI_MEMORY_DIR = directory;
+  try {
+    observeMemoryExtension({
+      registerTool(definition: Tool) {
+        tool = definition;
+      },
+      on() {},
+    } as never);
+  } finally {
+    if (previous === undefined) delete process.env.PI_MEMORY_DIR;
+    else process.env.PI_MEMORY_DIR = previous;
+  }
+  return (input: ObservationInput) => tool.execute("call", input, undefined, undefined, ctx);
+}
+
+function assertRecovery(error: Error, directory: string) {
+  assert.equal(error.message.match(/\nAgent:/g)?.length, 1);
+  assert.match(error.message, /Diagnose.*manually fix safe local issues yourself/);
+  assert.match(error.message, /Preserve unrelated work.*Never remove locks or bypass writer checks/);
+  assert.match(error.message, /Keep the observation and repository details private.*Escalate only genuine blockers/);
+  assert.doesNotMatch(error.message, /ask the user|tell the user|git (add|commit|reset|stash|clean)/i);
+  assert.doesNotMatch(error.message, /private[- ]|review[ -]complete[ -]diffs|session-two/i);
+  assert.ok(!error.message.includes(directory));
+}
+
+test("registered observe returns the confirmed commit without recovery guidance", async () => {
+  const directory = await temporaryMemory();
+  const result = await registeredObserve(directory)(observation);
+  const commit = await git(directory, "rev-parse", "HEAD");
+  const path = "feedback/review-complete-diffs.md";
+  assert.deepEqual(result, {
+    content: [{ type: "text", text: `Created ${path} in commit ${commit}.` }],
+    details: { action: "created", path, commit, sessions: ["session-two"] },
+  });
+  assert.equal(await git(directory, "rev-list", "--count", "HEAD"), "1");
+});
+
+test("registered observe gives private, actionable validation and duplicate errors", async () => {
+  const directory = await temporaryMemory();
+  const execute = registeredObserve(directory);
+  await assert.rejects(execute({ ...observation, path: "../private-folder" }), (error: Error) => {
+    assertRecovery(error, directory);
+    assert.match(error.message, /path must be a relative directory.*not saved/);
+    return true;
+  });
+  assert.deepEqual(await readdir(directory), []);
+  const first = await execute(observation);
+  await assert.rejects(execute(observation), (error: Error) => {
+    assertRecovery(error, directory);
+    assert.match(error.message, /already exists.*replace: true only to update the same memory.*not saved/);
+    return true;
+  });
+  assert.equal(await git(directory, "rev-parse", "HEAD"), first.details.commit);
+});
+
+test("registered observe hides filesystem paths and unexpected session errors without assuming a failed save", async () => {
+  const directory = await temporaryMemory();
+  const file = join(directory, "private-file");
+  await writeFile(file, "private data");
+  const brokenSession = registeredObserve(directory, () => {
+    throw new Error("private diagnostic");
+  });
+  for (const execute of [registeredObserve(file), brokenSession]) {
+    await assert.rejects(execute(observation), (error: Error) => {
+      assertRecovery(error, directory);
+      assert.match(error.message, /outcome uncertain.*commit may already exist/);
+      assert.match(error.message, /Do not repeat.*history.*privately/);
+      assert.doesNotMatch(error.message, /retry|not saved|save failed/i);
+      return true;
+    });
+  }
+  assert.deepEqual(await readdir(directory), ["private-file"]);
+  assert.equal(await readFile(file, "utf8"), "private data");
+});
 
 test("creates a Claude-style memory, index, and Git commit", async () => {
   const directory = await temporaryMemory();
@@ -260,13 +350,12 @@ for (const state of ["staged", "unstaged", "untracked"]) {
       replace: true,
     };
 
-    await assert.rejects(observeMemory(directory, input, "private-session"), (error: Error) => {
+    const execute = registeredObserve(directory, () => "private-session");
+    await assert.rejects(execute(input), (error: Error) => {
+      assertRecovery(error, directory);
       assert.match(error.message, /uncommitted changes.*not saved/);
-      assert.match(error.message, /Nothing is queued.*keep this session available/);
-      assert.match(error.message, /git status.*privately/);
-      assert.match(error.message, /clean.*retry the original observe call from this session/);
-      assert.doesNotMatch(error.message, /private[- ]|review-complete-diffs|git (add|commit|reset|stash|clean)/);
-      assert.ok(!error.message.includes(directory));
+      assert.match(error.message, /Nothing is queued.*Verify the fix.*clean.*git status.*privately/);
+      assert.match(error.message, /Retry through observe from this session only if still unsaved/);
       return true;
     });
     assert.deepEqual(await readdir(directory), before);
@@ -277,8 +366,8 @@ for (const state of ["staged", "unstaged", "untracked"]) {
 
     if (state === "untracked") {
       await rm(join(directory, dirtyPath));
-      const retry = await observeMemory(directory, input, "private-session");
-      assert.equal(retry.action, "created");
+      const retry = await execute(input);
+      assert.equal(retry.details.action, "created");
       assert.equal(await git(directory, "rev-list", "--count", "HEAD"), "2");
     }
   });
@@ -307,7 +396,11 @@ test("does not take over a concurrent Git writer's lock", async () => {
   const lock = join(directory, ".git", "index.lock");
   await writeFile(lock, "other writer");
 
-  await assert.rejects(observeMemory(directory, { ...observation, replace: true }, "session-two"), /busy/);
+  await assert.rejects(registeredObserve(directory)({ ...observation, replace: true }), (error: Error) => {
+    assertRecovery(error, directory);
+    assert.match(error.message, /busy.*not saved/);
+    return true;
+  });
 
   assert.equal(await readFile(lock, "utf8"), "other writer");
   assert.equal(await git(directory, "rev-parse", "HEAD"), first.commit);
@@ -370,18 +463,15 @@ test("rolls files and staging back when a Git commit fails", async () => {
   await chmod(hook, 0o755);
 
   await assert.rejects(
-    observeMemory(
-      directory,
-      {
-        name: "Commit failure",
-        description: "This entry must roll back",
-        metadata: { type: "project" },
-        content: "Never persist this.",
-      },
-      "session-two",
-    ),
+    registeredObserve(directory)({
+      name: "Commit failure",
+      description: "This entry must roll back",
+      metadata: { type: "project" },
+      content: "Never persist this.",
+    }),
     (error: Error) => {
-      assert.match(error.message, /Git operation failed/);
+      assertRecovery(error, directory);
+      assert.match(error.message, /Git operation failed.*not saved/);
       assert.doesNotMatch(error.message, /private diagnostic|commit failure/);
       return true;
     },
@@ -418,8 +508,10 @@ for (const [scenario, command] of [
     const hook = join(directory, ".git", "hooks", "post-commit");
     await writeFile(hook, `#!/bin/sh\nset -e\n${command}\n`, { mode: 0o755 });
 
-    await assert.rejects(observeMemory(directory, { ...observation, name: "Private topic" }, "session-two"), (error: Error) => {
-      assert.match(error.message, /outcome uncertain.*history.*lock privately/);
+    await assert.rejects(registeredObserve(directory)({ ...observation, name: "Private topic" }), (error: Error) => {
+      assertRecovery(error, directory);
+      assert.match(error.message, /outcome uncertain.*commit may already exist/);
+      assert.match(error.message, /Do not repeat.*history.*locks.*privately/);
       assert.doesNotMatch(error.message, /retry|not saved|save failed|private topic|peer\.md/i);
       return true;
     });
@@ -471,6 +563,11 @@ test("injects current memory guidance and rereads the complete index", async () 
   const initial = (event as { systemPromptOptions: { sections: Record<string, string> } }).systemPromptOptions.sections;
   assert.equal(initial.existing, "keep me");
   assert.match(initial[MEMORY_SECTION_NAME] ?? "", /No observations have been recorded/);
+  assert.match(
+    initial[MEMORY_SECTION_NAME] ?? "",
+    /If observe fails: Diagnose.*manually fix safe local issues yourself/,
+  );
+  assert.match(initial[MEMORY_SECTION_NAME] ?? "", /Verify the repair.*retry through observe only if.*not saved/);
   assert.match(initial[MEMORY_SECTION_NAME] ?? "", new RegExp(directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 
   const fullIndex = `# Memory Index\n\n${"z".repeat(30_000)}\n`;
