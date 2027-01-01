@@ -173,7 +173,7 @@ test-rs:
   cargo test --manifest-path rs/Cargo.toml --all
 
 test-ts:
-  node --experimental-strip-types --test pi/extensions/*.test.ts
+  node --experimental-strip-types --test pi/extensions/*.test.ts apps/wetware/tests/bridge.test.ts
 
 # Opt in: exercises the installed Pi CLI, which isn't a CI dependency.
 test-pi-reload:

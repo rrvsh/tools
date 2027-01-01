@@ -52,6 +52,7 @@ export default function wetware(pi: ExtensionAPI) {
     runtime = "",
     socket = "",
     turn = "",
+    aborting = "",
     streaming = "",
     compacting = false,
     waiting = false,
@@ -67,6 +68,8 @@ export default function wetware(pi: ExtensionAPI) {
     string,
     Command & { submitted?: boolean; failed?: boolean }
   >();
+  // A later Stop must not replay a request cancelled by Escape in a previous run.
+  let submittedThisRun = new WeakSet<Command>();
   let update: NodeJS.Timeout | undefined, pulse: NodeJS.Timeout | undefined;
   function status() {
     const sm = ctx!.sessionManager;
@@ -166,12 +169,20 @@ export default function wetware(pi: ExtensionAPI) {
     }, 45);
   }
   function pump() {
-    if (!ctx || blocked || compacting || starting || (waiting && !ctx.isIdle()))
+    if (
+      !ctx ||
+      aborting ||
+      blocked ||
+      compacting ||
+      starting ||
+      (waiting && !ctx.isIdle())
+    )
       return;
     waiting = false;
     for (const item of queue.values()) {
       if (item.submitted || item.failed) continue;
       item.submitted = true;
+      submittedThisRun.add(item);
       starting = ctx.isIdle();
       // Pi normalises text parts. A custom entry keeps the receipt outside model-visible text.
       try {
@@ -257,7 +268,13 @@ export default function wetware(pi: ExtensionAPI) {
           pi.setSessionName(cmd.text);
           changed();
         } else if (cmd.op === "abort" && cmd.turn && turn === cmd.turn) {
-          ctx.abort();
+          aborting = turn;
+          try {
+            ctx.abort();
+          } catch (error) {
+            aborting = "";
+            throw error;
+          }
         } else if (
           cmd.op === "stop" &&
           ctx.isIdle() &&
@@ -327,8 +344,9 @@ export default function wetware(pi: ExtensionAPI) {
     if (server.listening) server.close();
     if (socket) rmSync(socket, { force: true });
     queue.clear();
+    submittedThisRun = new WeakSet();
     tools.clear();
-    turn = streaming = "";
+    aborting = turn = streaming = "";
     waiting = starting = compacting = blocked = false;
   });
   pi.on("agent_start", () => {
@@ -337,7 +355,20 @@ export default function wetware(pi: ExtensionAPI) {
     changed();
     pump();
   });
-  pi.on("agent_settled", () => {
+  pi.on("agent_settled", ({ aborted }) => {
+    // Stop can discard Pi's queue. message_start already removed delivered requests.
+    if (
+      aborting &&
+      aborting === turn &&
+      aborted &&
+      ctx?.isIdle() &&
+      !ctx.hasPendingMessages()
+    ) {
+      for (const item of queue.values())
+        if (submittedThisRun.has(item) && !item.failed) item.submitted = false;
+    }
+    submittedThisRun = new WeakSet();
+    aborting = "";
     turn = streaming = "";
     starting = false;
     changed();
