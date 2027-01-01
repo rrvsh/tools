@@ -24,14 +24,6 @@ in
         {
           users.users.rafiq.uid = lib.mkForce 502;
           homebrew.casks = [ "cloudflare-warp" ];
-          # UTM forwards the guest's SSH port on the Mac's loopback interface only.
-          programs.ssh.extraConfig = ''
-            Host clio
-              HostName 127.0.0.1
-              Port 2223
-              HostKeyAlias clio
-            Host *
-          '';
           home-manager.sharedModules = [
             {
               # Release shared shortcuts while UTM has focus; restore them on return to macOS.
@@ -42,7 +34,6 @@ in
                 mode.guest.binding.alt-ctrl-esc = "mode main";
               };
               home = {
-                sessionVariables.ZMX_PICKER_HOSTS = "alpha,clio,nemesis";
                 file.".testcontainers.properties".text =
                   "docker.host=unix:///Users/rafiq/.colima/default/docker.sock\n";
                 sessionVariables.TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock";

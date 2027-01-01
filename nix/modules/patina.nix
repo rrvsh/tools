@@ -20,7 +20,7 @@ in
       let
         picker = cfg.packages.${pkgs.stdenv.hostPlatform.system}.patina;
         daemon = "${picker}/bin/zmx-pickerd";
-        # User services don't read the shell profile. Keep host-specific guest entries.
+        # User services don't read the shell profile. Use the same peers as the CLI.
         hosts = config.home.sessionVariables.ZMX_PICKER_HOSTS;
       in
       {
