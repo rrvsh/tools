@@ -72,13 +72,15 @@ A valid replacement creates a commit even when its resulting files are unchanged
 
 The memory repository must be clean before `observe` runs. Staged, unstaged and non-ignored untracked changes block the call, even with `replace: true` or `status.showUntrackedFiles=no`. A dirty refusal creates no topic directory, files or commit.
 
-### Recovering an unsaved observation
+### Recovering from an observe error
 
-If the tool reports an **uncertain outcome**, the commit may already exist. Do not retry, remove locks or report a failed save. Ask the user to inspect local history, status and any remaining lock privately. The steps below apply only to a confirmed unsaved observation.
+When `observe` execution throws, the same Pi tool error includes an `Agent:` comment. The agent handles routine recovery. There is no separate log, queue, fallback file or automatic retry. Pi schema checks before execution and prompt index reads are not save attempts.
 
-1. Tell the user the observation was **not saved**. Do not repeat the lesson, file names, status output or diffs. The original tool call in this Pi session is the retry source; there is no queue, fallback file or automatic retry. Keep the session available.
-2. Ask the user to run `git status --short --untracked-files=normal` privately in the configured memory directory (`PI_MEMORY_DIR` or the default above), wait for other writers to finish and resolve their own edits. Do not stage, commit, stash, discard changes or remove locks on their behalf.
-3. Once the user confirms the repository is clean, retry the original `observe` call in that session. If an entry now exists, check the intended change rather than forcing `replace`. Only report success after a confirmed commit.
+1. **Check the outcome privately.** If the error says **outcome uncertain**, a commit may already exist. Do not repeat the call or report a failed save. Inspect local history, status and locks in the configured memory directory. If the commit exists, do not save it again. If you cannot determine the outcome safely, stop and escalate.
+2. **Diagnose and manually fix safe local issues yourself.** For example, correct invalid input or wait for another writer to finish. If the memory repository is initialized, check `git status --short --untracked-files=normal` privately. Preserve unrelated work, including staged and untracked files. Never remove locks, bypass writer checks or write the observation directly. If an entry exists, use `replace: true` only for a deliberate update to that same memory.
+3. **Verify before retrying.** Confirm the issue is fixed, the observation is still unsaved and any existing memory repository is clean. Only then retry through `observe` using the original input from this session with any necessary corrections. Report success only after verifying the commit.
+
+Involve the user only for a genuine blocker, such as unclear ownership of edits or missing permission. State what is needed without quoting the observation, file names, Git output or other private details.
 
 Pi runs `observe` sequentially. The extension checks staged content and verifies the commit's parent, tree and Git indexes before publishing. In bundle mode, the extension and worker also share a local transaction lock. Use only trusted hooks that do not change staging. Never sync a live checkout.
 
