@@ -1,3 +1,39 @@
+let
+  systemUuid = "03560274-043c-0535-ab06-e50700080009";
+  linuxUuid = "40e609c8-6601-421d-939c-d7b640746a2c";
+  windowsUuid = "7b5102ae-bcca-46e3-93c6-d9d905328de4";
+  linuxPath = ''\EFI\systemd\systemd-bootx64.efi'';
+  windowsPath = ''\EFI\Microsoft\Boot\bootmgfw.efi'';
+  entry = ''
+    title Windows 11
+    efi /EFI/nemesis/windows.efi
+    sort-key o_windows
+  '';
+  # EFI GPT signatures and modern SMBIOS UUIDs use mixed-endian GUID bytes.
+  buildTools = pkgs: ''
+    ${pkgs.python3}/bin/python3 - <<'PY' > identity.h
+    import uuid
+    for name, value in [("system", "${systemUuid}"), ("linux", "${linuxUuid}"), ("windows", "${windowsUuid}")]:
+        print("static const UINT8 %s_uuid[] = {%s};" % (name, ",".join(map(str, uuid.UUID(value).bytes_le))))
+    print(r'static const CHAR16 linux_path[] = L${builtins.toJSON linuxPath};')
+    print(r'static const CHAR16 windows_path[] = L${builtins.toJSON windowsPath};')
+    PY
+    include=${pkgs.edk2.src}/MdePkg/Include
+    cc=${pkgs.llvmPackages.clang-unwrapped}/bin/clang
+    flags=(-Wall -Wextra -Werror -I. -isystem "$include" -isystem "$include/X64" -fshort-wchar)
+    build_efi() {
+      "$cc" "''${flags[@]}" --target=x86_64-pc-windows-msvc -ffreestanding -mno-red-zone -Oz -c "$1" -o app.obj
+      ${pkgs.lld}/bin/lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /timestamp:0 /out:"$2" app.obj
+    }
+  '';
+  helper =
+    pkgs:
+    pkgs.runCommand "nemesis-windows.efi" { } ''
+      ${buildTools pkgs}
+      build_efi ${./nemesis-firmware-boot/windows.c} "$out"
+      test "$(stat -c %s "$out")" -le 1048576
+    '';
+in
 {
   config.flake.modules.nixos.nemesis-firmware-boot =
     { pkgs, ... }:
@@ -15,16 +51,10 @@
             import subprocess
             import sys
 
-            physical_system_uuid = "03560274-043c-0535-ab06-e50700080009"
+            physical_system_uuid = "${systemUuid}"
             targets = {
-                "linux": (
-                    "40e609c8-6601-421d-939c-d7b640746a2c",
-                    r"\EFI\systemd\systemd-bootx64.efi",
-                ),
-                "windows": (
-                    "7b5102ae-bcca-46e3-93c6-d9d905328de4",
-                    r"\EFI\Microsoft\Boot\bootmgfw.efi",
-                ),
+                "linux": ("${linuxUuid}", r"${linuxPath}"),
+                "windows": ("${windowsUuid}", r"${windowsPath}"),
             }
 
             def run(*args, check=True):
@@ -117,6 +147,10 @@
       };
     in
     {
+      boot.loader.systemd-boot = {
+        extraFiles."EFI/nemesis/windows.efi" = helper pkgs;
+        extraEntries."windows-11.conf" = entry;
+      };
       environment.systemPackages = [ bootOrder ];
       systemd.services.nemesis-boot-order = {
         description = "Reconcile the Nemesis UEFI boot order";
@@ -131,4 +165,38 @@
         };
       };
     };
+
+  config.perSystem = { lib, pkgs, ... }: {
+    checks = lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+      nemesis-windows = pkgs.runCommandCC "nemesis-windows-test" { } ''
+        ${buildTools pkgs}
+        cp ${./nemesis-firmware-boot/windows.c} windows.c
+        "$CC" "''${flags[@]}" ${./nemesis-firmware-boot/windows.test.c} -o test
+        ./test
+        touch "$out"
+      '';
+      nemesis-windows-ovmf =
+        pkgs.runCommand "nemesis-windows-ovmf"
+          {
+            nativeBuildInputs = [
+              pkgs.qemu
+              pkgs.gptfdisk
+              pkgs.dosfstools
+              pkgs.mtools
+              (pkgs.python3.withPackages (ps: [
+                ps.virt-firmware
+                ps.pexpect
+              ]))
+            ];
+          }
+          ''
+            ${buildTools pkgs}
+            build_efi ${./nemesis-firmware-boot/marker.c} marker.efi
+            python3 ${./nemesis-firmware-boot/ovmf.py} ${pkgs.OVMF.fd}/FV \
+              ${pkgs.systemd}/lib/systemd/boot/efi/systemd-bootx64.efi ${helper pkgs} \
+              ${pkgs.writeText "windows-11.conf" entry} ${systemUuid} ${linuxUuid} ${windowsUuid}
+            touch "$out"
+          '';
+    };
+  };
 }

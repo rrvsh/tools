@@ -103,7 +103,7 @@ setterm --cursor on
 
 Nemesis can boot its dedicated Windows 11 installation either natively or as the `zagreus` libvirt VM. Both paths use the same physical NVMe disk. Never mount the Windows partitions manually while the VM is running.
 
-The VM starts automatically when Nemesis boots. The host does not enable the `/mnt/windows` automount at boot; a clean VM shutdown restores it for Linux access. To start the VM manually after a shutdown, run:
+The VM starts on demand, not at boot. To start it, run:
 
 ```bash
 virsh start zagreus
@@ -135,7 +135,9 @@ Avoid `virsh destroy zagreus` except for recovery. Windows hibernation and Fast 
 
 The host normally connects through the declarative `br0` NetworkManager bridge so the VM has its own LAN address. The direct `wired` profile remains declared as a manual recovery path but does not autoconnect.
 
-Check native-boot readiness or reboot directly into Windows with:
+### Native Windows 11
+
+Shut down `zagreus` cleanly before restarting the host. The boot menu cannot check the previous guest shutdown or disk state. From Linux, use the guarded command to check readiness or reboot directly into Windows:
 
 ```bash
 reboot-to-windows --check
@@ -143,6 +145,10 @@ reboot-to-windows
 ```
 
 The guarded helper resolves the Windows firmware entry by its ESP identity and loader path, sets UEFI `BootNext`, verifies it, and then reboots. It does not use an EDK2 shell device mapping. Nemesis also repairs the persistent physical order at boot: UEFI USB entries, systemd-boot, Windows Boot Manager, then remaining entries.
+
+At power-on, hold **Space** to open the normally hidden systemd-boot menu. Select **Windows 11**, press **Enter**, then press **Y** to confirm. Any other key or a 15-second timeout returns to the menu. The EFI helper checks the physical machine and current Linux firmware entry, finds the first active matching Windows entry after Linux, and refuses to replace an existing `BootNext`. It verifies the one-shot request before restarting. Firmware starts Windows Boot Manager on its own EFI partition; the helper never opens the Windows disk or changes the persistent order.
+
+If the helper refuses, select NixOS and run `sudo nemesis-boot-order check`. If it warns that `BootNext` may still be armed, inspect `sudo efibootmgr -v` before rebooting. If Windows was accidentally made preferred or default, highlight the entry and toggle **d** (preferred) or **D** (default) off, or [clear the overrides from NixOS](#systemd-boot-efi-persistent-entry-overrides).
 
 The Windows-side native-boot guard is tracked in [`windows/nemesis-boot-order`](windows/nemesis-boot-order). It only reorders existing entries, does nothing inside `zagreus`, and never changes Windows Boot Manager's internal default. The Quickshell power menu uses the same guarded native-reboot command.
 

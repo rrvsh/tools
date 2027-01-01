@@ -85,6 +85,10 @@ Common commit types:
 
 Treat each review comment as an example of a possible general rule. Address the specific comment, then persist any non-obvious durable principle in the applicable `AGENTS.md`. Do not persist task-specific details.
 
+### Target validation
+
+Validate a safety-sensitive target the way its consumer resolves it. A matching suffix is not proof of identity when a prefix can change dispatch; test that case explicitly.
+
 ### Code comments
 
 Add concise comments for non-obvious behavior, scoped overrides, and safety boundaries. Explain why the behavior exists rather than restating the code.
