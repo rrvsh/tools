@@ -17,6 +17,105 @@
       queue: [],
     };
     const other = { ...row, id: "other", name: "tools" };
+    const id = "0123456789abcdef".repeat(2);
+    const voice = {
+      ...row,
+      id,
+      terminal: "ww-" + id,
+      runtime: crypto.randomUUID(),
+    };
+    let command;
+    const relay = "https://nemesis.tail26e972.ts.net:8455";
+    const requests = [],
+      events = [],
+      peers = [],
+      mics = [];
+    let configured = false,
+      onStart,
+      onAccepted,
+      permission;
+    class Stream {
+      constructor(tracks) {
+        this.tracks = tracks;
+      }
+      getTracks() {
+        return this.tracks;
+      }
+      getAudioTracks() {
+        return this.tracks;
+      }
+    }
+    const track = () => ({
+      kind: "audio",
+      enabled: true,
+      stop() {
+        this.stopped = true;
+      },
+    });
+    window.MediaStream = Stream;
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        async getUserMedia({ audio, video }) {
+          if (audio !== true || video !== false) throw Error("not audio only");
+          const mic = track();
+          mics.push(mic);
+          await permission;
+          return new Stream([mic]);
+        },
+      },
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "srcObject", {
+      writable: true,
+    });
+    let playing;
+    HTMLMediaElement.prototype.play = async function () {
+      playing = this;
+    };
+    window.RTCPeerConnection = class {
+      iceGatheringState = "complete";
+      constructor() {
+        peers.push(this);
+      }
+      addTrack(mic) {
+        this.mic = mic;
+      }
+      createDataChannel(name) {
+        return (this.channel = {
+          name,
+          close() {
+            this.closed = true;
+          },
+        });
+      }
+      async createOffer() {
+        return { type: "offer", sdp: "synthetic" };
+      }
+      async setLocalDescription(offer) {
+        this.localDescription = offer;
+      }
+      async setRemoteDescription(answer) {
+        if (
+          answer.type !== "answer" ||
+          answer.sdp !== "synthetic-answer" ||
+          this.mic.enabled
+        )
+          throw Error("bad answer or premature mic");
+        this.remote = track();
+        this.ontrack({ track: this.remote });
+        this.connectionState = "connected";
+        this.onconnectionstatechange();
+      }
+      close() {
+        this.closed = true;
+      }
+    };
+    const sent = (type) => requests.filter((r) => r.body?.type === type);
+    const answer = { type: "answer", sdp: "synthetic-answer" };
+    const control = (action) => ({
+      type: "control",
+      action,
+      id: crypto.randomUUID(),
+    });
     const tool = (id) => ({
       id,
       role: "toolResult",
@@ -57,6 +156,39 @@
     window.fetch = async (input, init) => {
       const url = new URL(input, location.href);
       if (url.origin === location.origin) return nativeFetch(input, init);
+      if (url.origin === relay) {
+        const headers = new Headers(init.headers);
+        const call = headers.get("X-Voice-Call");
+        const body = init.body && JSON.parse(init.body);
+        requests.push({
+          path: url.pathname,
+          call,
+          body,
+          keepalive: init.keepalive,
+        });
+        if (
+          !/^[a-f0-9-]{36}$/.test(call) ||
+          init.credentials !== "omit" ||
+          headers.has("Authorization") ||
+          url.search ||
+          init.redirect !== "error"
+        )
+          throw Error("unsafe relay request");
+        if (url.pathname === "/web/status" && init.method === "GET")
+          return Response.json({ configured });
+        if (url.pathname === "/web/events" && init.method === "GET")
+          return Response.json(events.splice(0));
+        if (
+          url.pathname === "/web/send" &&
+          init.method === "POST" &&
+          headers.get("Content-Type") === "application/json"
+        ) {
+          if (body.type === "start") await onStart;
+          if (body.phase === "accepted") await onAccepted;
+          return Response.json({});
+        }
+        throw Error("unexpected voice request");
+      }
       if (url.pathname === "/v1/sessions")
         return Response.json({
           sessions: [
@@ -87,6 +219,10 @@
           },
         });
       }
+      if (url.pathname === `/v1/sessions/${id}/commands`) {
+        command = JSON.parse(init.body);
+        return Response.json({ state: "accepted" }, { status: 202 });
+      }
       if (url.pathname.endsWith("/events"))
         return new Response(
           new ReadableStream({
@@ -97,7 +233,11 @@
                 controller.enqueue(
                   new TextEncoder().encode(
                     "data: " +
-                      JSON.stringify({ ...other, entries: [], seq: ++seq }) +
+                      JSON.stringify({
+                        ...(url.pathname.includes(id) ? voice : other),
+                        entries: [],
+                        seq: ++seq,
+                      }) +
                       "\n\n",
                   ),
                 );
@@ -193,6 +333,177 @@
       if ($("#picker").textContent.includes("unknown"))
         throw Error("non-session listed");
       await until(() => $("#local").textContent === "two" && $("#project").textContent === "notes");
+      const calls = () =>
+        [...document.querySelectorAll("dialog button")].find(
+          (b) => b.textContent === "Use for calls",
+        );
+      $("#options").click();
+      if (calls() || !$("#call").hidden) throw Error("ineligible call target");
+      $("dialog").close();
+      location.hash = host + "/" + id;
+      await until(() => window.wetware.action("snapshot")?.id === id);
+      if (!$("#call").hidden) throw Error("non-Nemesis call target");
+      location.hash = "nemesis/" + id;
+      await until(() => !$("#call").hidden);
+      $("#options").click();
+      calls().click();
+      await until(() => $("dialog").textContent.includes("Selected for calls"));
+      if (
+        command.op !== "useForCalls" ||
+        command.runtime !== voice.runtime ||
+        !command.request
+      )
+        throw Error("unguarded call target");
+      $("dialog").close();
+      const phone = $("#pane header #call");
+      const status = () => $("#voice [role=status]").textContent;
+      const end = () => $("#voice button:last-child").click();
+      const mute = $("#voice button");
+      if (
+        !phone.getClientRects().length ||
+        !phone.getAttribute("aria-label") ||
+        requests.length ||
+        mics.length ||
+        peers.length
+      )
+        throw Error("call not tap-only");
+      command = undefined;
+      phone.click();
+      await until(() => !$("#voice a").hidden && !phone.disabled);
+      const setup = $("#voice a");
+      if (
+        setup.href !== relay + "/setup" ||
+        setup.target !== "_blank" ||
+        setup.rel !== "noopener noreferrer" ||
+        mics.length ||
+        requests.length !== 1
+      )
+        throw Error("unsafe setup");
+      configured = true;
+      let grant;
+      permission = new Promise((resolve) => (grant = resolve));
+      phone.click();
+      await until(() => mics.length === 1);
+      end();
+      permission = undefined;
+      events.push(answer);
+      phone.click();
+      phone.click();
+      await until(() => status() === "call active");
+      grant();
+      await until(() => mics[0].stopped);
+      const [start] = sent("start");
+      if (
+        sent("start").length !== 1 ||
+        command ||
+        peers.length !== 1 ||
+        start.body.target !== id ||
+        start.body.runtime !== voice.runtime ||
+        start.body.sdp !== "synthetic" ||
+        Object.keys(start.body).length !== 4 ||
+        peers[0].channel.name !== "oai-events" ||
+        !mics[1].enabled ||
+        playing?.srcObject.getTracks()[0] !== peers[0].remote ||
+        new Set(requests.slice(0, 3).map((r) => r.call)).size !== 3 ||
+        requests.slice(2).some((r) => r.call !== start.call)
+      )
+        throw Error("wrong browser call or duplicate start");
+      mute.click();
+      if (mics[1].enabled || mute.textContent !== "unmute")
+        throw Error("local mute");
+      mute.click();
+      const silence = control("mute");
+      events.push(
+        silence,
+        control("status"),
+        control("unmute"),
+        silence,
+        { ...control("voice"), voice: "pearl" },
+        control("unknown"),
+      );
+      await until(() => sent("controlResult").length >= 5);
+      const results = sent("controlResult").map((r) => r.body);
+      if (
+        results.map((r) => r.phase).join() !==
+          "complete,complete,failed,failed,failed" ||
+        !results[0].muted ||
+        !results[1].muted ||
+        results[2].ok ||
+        results[3].ok ||
+        results[4].ok ||
+        mics[1].enabled ||
+        sent("start").length !== 1
+      )
+        throw Error("unsafe control");
+      // A delayed remote unmute must never open the mic, even if the relay
+      // has already discarded the command. Only a new local tap can do so.
+      events.push(control("unmute"));
+      await until(() => sent("controlResult").length === 6);
+      if (mics[1].enabled || sent("controlResult").at(-1).body.ok)
+        throw Error("late unmute opened microphone");
+      mute.click();
+      if (!mics[1].enabled) throw Error("local unmute failed");
+      let acceptEnd;
+      onAccepted = new Promise((resolve) => (acceptEnd = resolve));
+      events.push(control("end"));
+      await until(() => sent("controlResult").at(-1).body.phase === "accepted");
+      if (mics[1].stopped || sent("stop").length)
+        throw Error("ended before acknowledgement");
+      acceptEnd();
+      await until(() => !phone.disabled);
+      if (
+        requests.at(-2).body?.phase !== "accepted" ||
+        requests.at(-1).body?.type !== "stop" ||
+        !mics[1].stopped ||
+        !peers[0].remote.stopped ||
+        !peers[0].channel.closed ||
+        !peers[0].closed ||
+        playing.srcObject
+      )
+        throw Error("remote end");
+      let acceptStart;
+      onStart = new Promise((resolve) => (acceptStart = resolve));
+      phone.click();
+      await until(() => sent("start").length === 2);
+      const stale = sent("start")[1].call;
+      if (mics[2].enabled || !mute.disabled) throw Error("live before answer");
+      window.dispatchEvent(new Event("pagehide"));
+      if (
+        !mics[2].stopped ||
+        !requests.at(-1).keepalive ||
+        sent("stop").at(-1).call !== stale
+      )
+        throw Error("pagehide did not stop");
+      onStart = undefined;
+      events.push(answer);
+      phone.click();
+      await until(() => status() === "call active");
+      acceptStart();
+      await until(
+        () => sent("stop").filter((r) => r.call === stale).length === 2,
+      );
+      if (mics[3].stopped || !mics[3].enabled)
+        throw Error("stale start affected new call");
+      stream.enqueue(
+        new TextEncoder().encode(
+          "data: " +
+            JSON.stringify({
+              ...voice,
+              runtime: crypto.randomUUID(),
+              entries: [],
+              seq: ++seq,
+            }) +
+            "\n\n",
+        ),
+      );
+      await until(() => mics[3].stopped && !phone.disabled);
+      events.push(answer);
+      phone.click();
+      await until(() => status() === "call active");
+      location.hash = host + "/demo";
+      await until(() => phone.hidden && mics[4].stopped);
+      if (command || sent("stop").at(-1).call !== sent("start").at(-1).call)
+        throw Error("session change did not stop browser call");
       document.title = "PASS";
     } catch (error) {
       document.title = "FAIL: " + error.message;

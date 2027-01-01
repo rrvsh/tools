@@ -3,6 +3,7 @@ const assets = [
   "/boot.js",
   "/chat.js",
   "/client.js",
+  "/voice.js",
   "/interface.js",
   "/reader.js",
   "/data.js",

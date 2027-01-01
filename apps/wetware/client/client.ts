@@ -1,6 +1,7 @@
 import { layout, template, shellExample } from "./interface.js";
 import { api, read, selectable, type Snapshot, type Row } from "./data.js";
 import { node, button } from "./reader.js";
+import { mountVoice } from "./voice.js";
 import { actions, mount, remove, type Change } from "./boot.js";
 import {
   $,
@@ -11,6 +12,7 @@ import {
   drawer,
   form,
   controls,
+  callTarget,
   picker,
   refresh,
   create,
@@ -181,6 +183,25 @@ export function settings() {
     );
   }
   f.append(row);
+  const target = callTarget();
+  if (target) {
+    const selected = key;
+    const runtime = target.runtime;
+    const calls = button("Use for calls", async () => {
+      calls.disabled = true;
+      try {
+        if (selected !== key || runtime !== s?.runtime)
+          throw Error("session changed");
+        const reply = await command("useForCalls");
+        if (reply.state !== "accepted") throw Error("not confirmed");
+        calls.textContent = "Selected for calls";
+      } catch {
+        calls.textContent = "Calls unavailable · send a message or reload Pi, then retry";
+        calls.disabled = false;
+      }
+    });
+    f.append(calls);
+  }
   const appearance = node("details");
   appearance.append(node("summary", "appearance · this device"));
   for (const [name, label, example] of prefs) {
@@ -238,6 +259,7 @@ export async function start(app: HTMLElement) {
   for (const [name] of prefs)
     set(name, localStorage.getItem("theme:" + name) || "");
   app.innerHTML = layout;
+  mountVoice($("resume"));
   menu.id = "picker";
   menu.setAttribute("aria-label", "sessions");
   $("workspace").prepend(menu);
@@ -354,6 +376,7 @@ export async function start(app: HTMLElement) {
     rename: (name) => command("rename", name),
     abort: () => command("abort"),
     stop: () => command("stop"),
+    useForCalls: () => command("useForCalls"),
     sessions: () => dir,
     select: (k) => (location.hash = k),
     create,

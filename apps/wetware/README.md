@@ -1,6 +1,10 @@
 # Wetware direct sessions (v0.5)
 
-The client on port 8452 talks directly to Pi sessions. Home Manager installs the peer, CLI and Pi extension. Open a terminal running Pi or use **+** on an available machine. The directory shows registered Pi sessions and saved conversations. The peer never starts a machine agent or recreates a stopped terminal.
+The client on port 8452 talks directly to Pi sessions. Home Manager installs the peer, CLI and Pi extension. Open a terminal running Pi or use **+** on an available machine. The directory shows registered Pi sessions and saved conversations. The peer never starts a machine agent.
+
+For browser calls on Perseus, open the Nemesis Wetware site and tap the phone in the live thread. First use links to separate [private setup](https://nemesis.tail26e972.ts.net:8455/setup). See [voice setup](../pi-voice/README.md) for device and background limits.
+
+For the standalone Android app, open a live Nemesis session and choose **Settings → Use for calls**. The peer checks that the session’s voice agent is listening without placing a call. It tries to resume the selected saved conversation once on the next boot. Stopping the session keeps it stopped for the rest of this boot, even if the peer restarts.
 
 The peer listens on `~/.local/state/wetware-v05/web.sock`. On a configured host, expose it only through private Tailscale Serve:
 

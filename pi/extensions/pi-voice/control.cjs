@@ -11,9 +11,12 @@ const failed = { ok: false, phase: 'failed' };
 
 function socketPath() {
   const root = process.env.XDG_RUNTIME_DIR;
-  if (process.env.ZMX_SESSION !== 'tools-voice' || process.env.PI_SUBAGENT_CHILD === '1' ||
+  const name = process.env.ZMX_SESSION;
+  const wetware = /^ww-[0-9a-f]{32}$/.test(name) && name.slice(3) === process.env.WW_EXPECT;
+  if ((!wetware && name !== 'tools-voice') || process.env.PI_SUBAGENT_CHILD === '1' ||
       !root || !isAbsolute(root)) throw Error();
-  const directory = join(root, 'pi-voice');
+  const managed = join(root, 'pi-voice-relay');
+  const directory = lstatSync(managed, { throwIfNoEntry:false }) ? managed : join(root, 'pi-voice');
   const path = join(directory, 'control.sock');
   if (Buffer.byteLength(path) > 107) throw Error();
   for (const entry of [root, directory, path]) {
@@ -63,7 +66,8 @@ async function control(input, signal) {
     // A switch includes the replacement call; allow five seconds beyond the relay's deadline.
     const budget = command.voicePrompt ? 105_000 : command.voice ? 45_000 : 10_000;
     deadline = setTimeout(() => socket.destroy(), budget + 5000);
-    socket.write(JSON.stringify(command) + '\n');
+    const target = process.env.ZMX_SESSION === 'tools-voice' ? undefined : process.env.WW_EXPECT;
+    socket.write(JSON.stringify({ ...command, target }) + '\n');
     let data = '';
     socket.setEncoding('utf8');
     for await (const chunk of socket) {

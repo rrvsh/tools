@@ -2,22 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
 const mobile = new URL('../../../pi/extensions/pi-voice/mobile.cjs', import.meta.url);
 
 test('relay HTTP → mobile socket → mock Pi and Live → relay HTTP', { timeout: 10000 }, async t => {
-  const dir = mkdtempSync(join(here, 'r.'));
+  // A full checkout path plus the session id can exceed the Unix socket limit.
+  const dir = mkdtempSync('/tmp/voice-relay.');
   process.env.XDG_RUNTIME_DIR = dir;
   process.env.XDG_STATE_HOME = join(dir, 'state');
+  process.env.RUNTIME_DIRECTORY = join(dir, 'pi-voice-relay');
+  mkdirSync(process.env.RUNTIME_DIRECTORY, {mode:0o700});
   const root = join(dir, 'pi-voice');
-  const piPath = join(dir, 'pi.sock');
+  const target = 'a'.repeat(32);
+  const session = join(root, target);
+  const piPath = join(session, 'pi.sock');
   const token = randomBytes(16).toString('hex');
   const runtime = 'test-runtime';
   const messages = [], sent = [];
@@ -43,25 +47,26 @@ test('relay HTTP → mobile socket → mock Pi and Live → relay HTTP', { timeo
     pi.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  mkdirSync(root, { mode: 0o700 });
+  mkdirSync(session, { recursive:true, mode:0o700 });
   const state = join(dir, 'state', 'pi-voice');
   mkdirSync(state, { recursive: true, mode: 0o700 });
+  writeFileSync(join(state, 'target'), target, { mode:0o600 });
   writeFileSync(join(state, 'pair'), token, { mode: 0o600 });
-  writeFileSync(join(root, 'openai'), 'mock-only', { mode: 0o600 });
+  writeFileSync(join(state, 'openai'), 'sk-mock-only', { mode: 0o600 });
   pi.listen(piPath);
   await once(pi, 'listening');
   const { listen } = await import(mobile);
   shutdown = listen(piPath, runtime, async ({ apiKey, sdp, onEvent, voice }) => {
-    assert.equal(apiKey, 'mock-only');
+    assert.equal(apiKey, 'sk-mock-only');
     assert.equal(voice, 'halo');
     assert.equal(sdp, 'mock offer');
     liveEvent = onEvent;
     return { answer: 'mock answer', send: event => sent.push(event), close: () => { closed = true; } };
-  });
+  }, session);
 
   // The relay hardcodes its port. Change only the temporary copy's binding and expose it for teardown.
   const source = readFileSync(new URL('../relay/relay.mjs', import.meta.url), 'utf8');
-  const isolated = source.replace("server.listen(18455, '127.0.0.1');", "export default server.listen(0, '127.0.0.1');");
+  const isolated = source.replace("server.listen(18455, '127.0.0.1');", "server.listen(0, '127.0.0.1'); export default server;");
   assert.ok(!isolated.includes('18455') && isolated !== source);
   const copy = join(dir, 'relay.mjs');
   writeFileSync(copy, isolated);
@@ -69,6 +74,11 @@ test('relay HTTP → mobile socket → mock Pi and Live → relay HTTP', { timeo
   if (!relay.listening) await once(relay, 'listening');
   const { port } = relay.address();
   assert.notEqual(port, 18455);
+  process.env.ZMX_SESSION = 'ww-' + target;
+  process.env.WW_EXPECT = target;
+  delete process.env.PI_SUBAGENT_CHILD;
+  const { control } = await import('../../../pi/extensions/pi-voice/control.cjs');
+  assert.deepEqual(await control({action:'status'}), {ok:true, phase:'complete', active:false});
   t.diagnostic(`Isolated relay: 127.0.0.1:${port}`);
   const headers = { authorization: `Bearer ${token}`, 'x-voice-call': randomUUID(), 'content-type': 'application/json' };
   async function request(message) {
@@ -122,4 +132,9 @@ test('relay HTTP → mobile socket → mock Pi and Live → relay HTTP', { timeo
   assert.deepEqual(events.slice(3), [{ type: 'closed' }]);
   assert.deepEqual(await request(), []);
   t.diagnostic('POST /send stop 200; GET /events closed, then empty; Pi and Live disconnected');
+  chmodSync(join(state, 'openai'), 0o644);
+  headers['x-voice-call'] = randomUUID();
+  await request({ type:'start', sdp:'mock offer', voice:'halo' });
+  events.length = 0;
+  await assert.rejects(pollUntil('answer'), /Could not connect Pi and Live/);
 });

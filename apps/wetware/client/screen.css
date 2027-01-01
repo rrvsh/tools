@@ -349,6 +349,24 @@ dialog p {
   text-overflow: ellipsis;
   text-align: center;
 }
+#call {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+#voice {
+  grid-column: 1/-1;
+}
+#voice [role="status"] {
+  flex: 1 1 10ch;
+}
+#voice button {
+  min-height: 44px;
+}
+#voice button:last-child {
+  color: #f27693;
+}
 #options {
   grid-column: 4;
 }

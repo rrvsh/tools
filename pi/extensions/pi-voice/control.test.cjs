@@ -34,6 +34,20 @@ async function relay(t) {
   return { dir, path, requests, replies };
 }
 
+test('Wetware controls derive their target from the matching writer, never the command', async t => {
+  const { requests, replies } = await relay(t);
+  const target = 'a'.repeat(32);
+  process.env.ZMX_SESSION = 'ww-' + target;
+  process.env.WW_EXPECT = 'b'.repeat(32);
+  assert.deepEqual(await control({action:'status'}), failed);
+  process.env.WW_EXPECT = target;
+  assert.deepEqual(await control({action:'status', target}), failed);
+  const inactive = {ok:true, phase:'complete', active:false};
+  replies.push(inactive);
+  assert.deepEqual(await control({action:'status'}), inactive);
+  assert.deepEqual(requests, [{action:'status', target}]);
+});
+
 async function cli(input, args = []) {
   const child = spawn(process.execPath, [require.resolve('./control.cjs'), ...args]);
   let output = '', error = '';

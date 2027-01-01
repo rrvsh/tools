@@ -1,4 +1,4 @@
-"""Keep Android pairing across logins; the provider key stays session-only."""
+"""Keep Android pairing across logins; optionally retain the project key for automatic startup."""
 import argparse
 import getpass
 import os
@@ -12,6 +12,7 @@ parser = argparse.ArgumentParser()
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument('--rotate', action='store_true', help='invalidate the current Android pairing')
 mode.add_argument('--migrate', action='store_true', help='preserve the existing runtime pairing without displaying it')
+mode.add_argument('--remember', action='store_true', help='save the project key in private local state for automatic startup')
 args = parser.parse_args()
 if not args.migrate and not sys.stdin.isatty():
     sys.exit('Run this from a private terminal.')
@@ -43,16 +44,20 @@ for path in (pair, legacy):
         break
 if args.migrate and not code:
     sys.exit('No existing pairing to migrate')
+already_paired = bool(code)
 if not code or args.rotate:
     code = secrets.token_hex(16)
 if not args.migrate:
     key = getpass.getpass('OpenAI project key (hidden): ').strip()
     if not key.startswith('sk-') or not key.isascii() or not key.isprintable() or ' ' in key:
         sys.exit('Expected a complete API key')
-    tmp = runtime / secrets.token_hex(16)
+    destination = state if args.remember else runtime
+    tmp = destination / secrets.token_hex(16)
     with tmp.open('x') as f:
         f.write(key)
-    tmp.replace(runtime / 'openai')
+    tmp.replace(destination / 'openai')
+    if args.remember:
+        (runtime / 'openai').unlink(missing_ok=True)
 if args.rotate or not pair.exists():
     tmp = state / secrets.token_hex(16)
     with tmp.open('x') as f:
@@ -64,5 +69,7 @@ if args.rotate or not pair.exists():
             os.link(tmp, pair)
         finally:
             tmp.unlink()
-if not args.migrate:
+if args.remember and already_paired:
+    print('Project key saved. Keep the current Android pairing.')
+elif not args.migrate:
     print('Private Android pairing code:', code)

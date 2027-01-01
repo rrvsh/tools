@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Server } from 'node:http';
 import { createConnection, createServer } from 'node:net';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
@@ -18,11 +19,11 @@ const accepted = { ok: true, phase: 'accepted' };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function isolate(t) {
-  const dir = mkdtempSync(join(import.meta.dirname, 'c.'));
+  const dir = mkdtempSync(join(tmpdir(), 'c.'));
   const root = join(dir, 'pi-voice');
   const path = join(root, 'control.sock');
   const previous = process.env;
-  process.env = { ...previous, XDG_RUNTIME_DIR: dir, XDG_STATE_HOME: dir };
+  process.env = { ...previous, XDG_RUNTIME_DIR: dir, XDG_STATE_HOME: join(dir, 'state') };
   const bind = Server.prototype.listen;
   let relay;
   t.mock.method(Server.prototype, 'listen', function () {
@@ -85,24 +86,39 @@ async function fixture(t) {
   const { root, launch, local } = isolate(t);
   const endpoint = await launch();
   const token = 'a'.repeat(32);
-  writeFileSync(join(root, 'pair'), token, { mode: 0o600 });
-  const agents = [];
-  const agent = createServer(socket => {
-    agents.push(socket);
-    createInterface({ input: socket }).on('line', line => {
-      const message = JSON.parse(line);
-      if (message.type === 'stop') return socket.end();
-      assert.equal(message.type, 'start');
-      assert.equal(message.controlId, undefined);
-      socket.write('{"type":"answer","sdp":"mock answer"}\n');
+  const state = join(process.env.XDG_STATE_HOME, 'pi-voice');
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  writeFileSync(join(state, 'pair'), token, { mode: 0o600 });
+  const targetPath = join(state, 'target');
+  function select(target) {
+    const temp = join(state, randomUUID());
+    writeFileSync(temp, target, { mode: 0o600 });
+    renameSync(temp, targetPath);
+  }
+  async function listen(target) {
+    const directory = target ? join(root, target) : root;
+    if (target) mkdirSync(directory, { mode: 0o700 });
+    const sockets = [];
+    const agent = createServer(socket => {
+      sockets.push(socket);
+      createInterface({ input: socket }).on('line', line => {
+        const message = JSON.parse(line);
+        if (message.type === 'stop') return socket.end();
+        assert.equal(message.type, 'start');
+        assert.equal(message.controlId, undefined);
+        assert.equal(message.target, undefined);
+        socket.write('{"type":"answer","sdp":"mock answer"}\n');
+      });
     });
-  });
-  agent.listen(join(root, 'agent.sock'));
-  await once(agent, 'listening');
-  t.after(() => {
-    for (const socket of agents) socket.destroy();
-    agent.close();
-  });
+    agent.listen(join(directory, 'agent.sock'));
+    await once(agent, 'listening');
+    t.after(() => {
+      for (const socket of sockets) socket.destroy();
+      agent.close();
+    });
+    return sockets;
+  }
+  const agents = await listen();
   async function http(call, message, status = 200, bearer = token) {
     const res = await fetch(endpoint + (message ? '/send' : '/events'), {
       method: message ? 'POST' : 'GET', headers: { authorization: `Bearer ${bearer}`, 'x-voice-call': call },
@@ -127,8 +143,119 @@ async function fixture(t) {
   const call = randomUUID();
   await http(call, offer);
   await poll(call, 'answer');
-  return { local, http, poll, result, call, agents };
+  return { local, http, poll, result, call, agents, root, targetPath, select, listen };
 }
+
+test('only fresh calls follow the selected thread; status, controls and voice redials stay with the owner',
+  { timeout: 10000 }, async t => {
+    const { local, http, poll, result, call, agents, select, listen } = await fixture(t);
+    const first = 'b'.repeat(32), second = 'c'.repeat(32);
+    const firstAgents = await listen(first), secondAgents = await listen(second);
+    let current = call;
+    for (const [owner, next, sockets] of [[undefined, first, agents], [first, second, firstAgents]]) {
+      select(next);
+      for (const target of [undefined, first, second].filter(target => target !== owner)) {
+        for (const action of ['status', 'mute', 'unmute', 'end', 'voice']) {
+          const command = action === 'voice' ? { action, voice: 'halo' } : { action };
+          assert.deepEqual(await local({ ...command, target }), failed);
+        }
+      }
+      assert.deepEqual(await http(current), []);
+      const reply = local({ action: 'voice', target: owner, voice: 'halo' });
+      const event = await poll(current, 'control');
+      assert.deepEqual(event, { type: 'control', id: event.id, action: 'voice', voice: 'halo' });
+      await result(current, event.id, accepted);
+      await http(current, stop);
+      const redial = randomUUID();
+      await http(redial, { ...offer, voice: 'halo', controlId: event.id });
+      await poll(redial, 'answer');
+      assert.equal(sockets.length, 2);
+      const fields = { ...complete, voice: 'halo', muted: false };
+      await result(redial, event.id, fields);
+      assert.deepEqual(await reply, { ...fields, active: true });
+      assert.deepEqual(await local({ action: 'status', target: next }), failed);
+      const status = local({ action: 'status', target: owner });
+      const check = await poll(redial, 'control');
+      assert.deepEqual(check, { type: 'control', id: check.id, action: 'status' });
+      await result(redial, check.id, fields);
+      assert.deepEqual(await status, { ...fields, active: true });
+      await http(redial, stop);
+      current = randomUUID();
+      // The phone cannot override the local choice of thread.
+      await http(current, { ...offer, target: owner });
+      await poll(current, 'answer');
+    }
+    assert.equal(secondAgents.length, 1);
+    assert.deepEqual(await local({ action: 'status', target: first }), failed);
+    await http(current, stop);
+    assert.deepEqual(await local({ action: 'status', target: second }), inactive);
+  });
+
+test('only a missing target selects legacy; unsafe or unavailable routes fail without fallback',
+  { timeout: 10000 }, async t => {
+    const { local, http, poll, call, agents, root, targetPath, select, listen } = await fixture(t);
+    await http(call, stop);
+    const target = 'd'.repeat(32);
+    const sockets = await listen(target);
+    const rejected = async () => assert.deepEqual(await http(randomUUID(), offer, 503), {});
+    chmodSync(dirname(targetPath), 0o755);
+    await rejected();
+    chmodSync(dirname(targetPath), 0o700);
+    for (const invalid of ['', target.toUpperCase(), target.slice(1), target + '0', target + '\n', '../' + target]) {
+      select(invalid);
+      await rejected();
+      assert.deepEqual(await local({ action: 'status', target: invalid }), failed);
+    }
+    for (const invalid of [null, [target], {}]) assert.deepEqual(await local({ action: 'status', target: invalid }), failed);
+    select(target);
+    chmodSync(targetPath, 0o644);
+    await rejected();
+    unlinkSync(targetPath);
+    symlinkSync('missing', targetPath);
+    await rejected();
+    unlinkSync(targetPath);
+    mkdirSync(targetPath, { mode: 0o700 });
+    await rejected();
+    rmSync(targetPath, { recursive: true });
+    select('e'.repeat(32));
+    await rejected();
+    select(target);
+    const directory = join(root, target);
+    chmodSync(directory, 0o755);
+    await rejected();
+    chmodSync(directory, 0o700);
+    unlinkSync(join(directory, 'agent.sock'));
+    symlinkSync(join(root, 'agent.sock'), join(directory, 'agent.sock'));
+    await rejected();
+    assert.equal(sockets.length, 0);
+    unlinkSync(targetPath);
+    const legacy = randomUUID();
+    await http(legacy, offer);
+    await poll(legacy, 'answer');
+    assert.equal(agents.length, 2);
+    await http(legacy, stop);
+  });
+
+test('a missing owner on redial fails the pending control instead of transferring to the new selection',
+  { timeout: 10000 }, async t => {
+    const { local, http, poll, result, call, root, select, listen } = await fixture(t);
+    const target = 'f'.repeat(32);
+    const sockets = await listen(target);
+    const reply = local({ action: 'voice', voice: 'halo' });
+    const { id } = await poll(call, 'control');
+    await result(call, id, accepted);
+    await http(call, stop);
+    select(target);
+    unlinkSync(join(root, 'agent.sock'));
+    await http(randomUUID(), { ...offer, voice: 'halo', controlId: id }, 503);
+    assert.deepEqual(await reply, failed);
+    assert.equal(sockets.length, 0);
+    const fresh = randomUUID();
+    await http(fresh, offer);
+    await poll(fresh, 'answer');
+    assert.equal(sockets.length, 1);
+    await http(fresh, stop);
+  });
 
 test('Pi control client sees the authenticated Android result, never a custom voice description',
   { timeout: 10000 }, async t => {

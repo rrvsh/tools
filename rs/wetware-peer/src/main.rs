@@ -26,6 +26,7 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 mod discovery;
 mod sessions;
+mod voice;
 struct Peer {
     home: PathBuf,
     root: PathBuf,
@@ -103,7 +104,7 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     h.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
-    h.insert(header::CONTENT_SECURITY_POLICY,if api{"default-src 'none'; sandbox; frame-ancestors 'none'"}else{"default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src blob:; connect-src 'self' https://*.tail26e972.ts.net:8452; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"}.parse().unwrap());
+    h.insert(header::CONTENT_SECURITY_POLICY,if api{"default-src 'none'; sandbox; frame-ancestors 'none'"}else{"default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src blob:; connect-src 'self' https://*.tail26e972.ts.net:8452 https://nemesis.tail26e972.ts.net:8455; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"}.parse().unwrap());
     res
 }
 async fn asset(State(a): State<App>, req: Request) -> Response {
@@ -148,7 +149,11 @@ fn extent(s: &str, size: u64) -> Option<(u64, u64)> {
     };
     (first <= last).then_some((first, last))
 }
-async fn file(Query(q): Query<HashMap<String, String>>, h: HeaderMap) -> Result<Response, Status> {
+async fn file(
+    State(_app): State<App>,
+    Query(q): Query<HashMap<String, String>>,
+    h: HeaderMap,
+) -> Result<Response, Status> {
     let path = FilePath::new(q.get("path").ok_or(Status::BAD_REQUEST)?);
     if !path.is_absolute() {
         return Err(Status::BAD_REQUEST);
@@ -162,6 +167,25 @@ async fn file(Query(q): Query<HashMap<String, String>>, h: HeaderMap) -> Result<
     let meta = f.metadata().await.map_err(|_| Status::NOT_FOUND)?;
     if !meta.is_file() {
         return Err(Status::NOT_FOUND);
+    }
+    // Never serve the voice key, pairing code or a provisioning temp file.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let opened = fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd()))
+            .map_err(|_| Status::NOT_FOUND)?;
+        let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        if [
+            Some(voice::directory(&_app)),
+            runtime.map(|p| p.join("pi-voice")),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|dir| {
+            opened.starts_with(&dir) || dir.canonicalize().is_ok_and(|p| opened.starts_with(p))
+        }) {
+            return Err(Status::NOT_FOUND);
+        }
     }
     let size = meta.len();
     let mut b = Response::builder()
@@ -303,6 +327,9 @@ async fn main() -> Result<()> {
         origins,
         gate: tokio::sync::Mutex::new(()),
     });
+    if let Err(e) = voice::resume(&a).await {
+        eprintln!("voice session not resumed: {e}");
+    }
     let app = Router::new()
         .route("/v1/sessions", get(sessions::list).post(sessions::create))
         .route("/v1/sessions/{id}/snapshot", get(sessions::snapshot))

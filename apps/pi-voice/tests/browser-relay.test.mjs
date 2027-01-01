@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, request, Server } from 'node:http';
+import { createServer as netServer } from 'node:net';
+import { join } from 'node:path';
+import test from 'node:test';
+import { listen } from '../../../pi/extensions/pi-voice/mobile.cjs';
+
+test('Serve → browser setup → selected runtime → mock Live, isolated from other callers', {timeout:10000}, async t => {
+  const home = mkdtempSync('/tmp/voice-web.');
+  const managed = join(home, 'pi-voice-relay');
+  const root = join(home, 'pi-voice');
+  const peer = join(home, '.local/state/wetware-v05');
+  const state = join(home, '.local/state/pi-voice');
+  const target = 'b'.repeat(32), runtime = randomUUID(), id = randomUUID();
+  const dir = join(root, target);
+  for (const folder of [managed,dir,peer,state]) mkdirSync(folder,{recursive:true,mode:0o700});
+  Object.assign(process.env, {HOME:home,XDG_STATE_HOME:join(home,'.local/state'),XDG_RUNTIME_DIR:home,
+    RUNTIME_DIRECTORY:managed,PI_VOICE_SERVE:'1',WETWARE_RUNTIME:runtime});
+  writeFileSync(join(state,'target'),'a'.repeat(32),{mode:0o600});
+  let rows = [{id:target,terminal:'ww-'+target,runtime}], relay, started = 0;
+  let pause;
+  const fake = createServer(async (req,res) => {
+    if (pause) { pause.seen.resolve(); await pause.release.promise; }
+    res.end(JSON.stringify({sessions:rows}));
+  });
+  fake.listen(join(peer,'web.sock'));
+  const pi = netServer(s => s.once('data',()=>s.write('{"type":"ready"}\n')));
+  pi.listen(join(dir,'pi.sock'));
+  const shutdown = listen(join(dir,'pi.sock'),'test',async ({apiKey})=>{
+    assert.equal(apiKey,'sk-abc123456789012345');
+    started++;
+    return {answer:'synthetic',close(){}};
+  },dir);
+  t.after(()=>{shutdown();fake.close();pi.close();relay?.close();rmSync(home,{recursive:true,force:true});});
+  const bind = Server.prototype.listen;
+  t.mock.method(Server.prototype,'listen',function(...args){relay=this;return bind.apply(this,args);});
+  await import('../relay/relay.mjs');
+  if (!relay.listening) await once(relay,'listening');
+  const host = 'nemesis.tail26e972.ts.net:8455';
+  const origin = 'https://nemesis.tail26e972.ts.net:8452';
+  const headers = {origin,'x-forwarded-for':'100.73.47.28','x-forwarded-host':host,'x-forwarded-proto':'https',
+    'x-voice-call':id,'content-type':'application/json'};
+  async function http(path,code,body,extra={},method=body?'POST':'GET') {
+    const req = request({socketPath:join(managed,'http.sock'),path,method,headers:{...headers,...extra},agent:false});
+    req.end(JSON.stringify(body));
+    const [res] = await once(req,'response');
+    let text=''; for await (const chunk of res) text+=chunk;
+    assert.equal(res.statusCode,code,path);
+    if(path.startsWith('/web/') && (code!==403 || extra['x-forwarded-for']==='100.98.114.23')) assert.equal(res.headers['access-control-allow-origin'],origin);
+    else assert.equal(res.headers['access-control-allow-origin'],undefined);
+    return text;
+  }
+  await http('/web/events',403,null,{origin:'https://wrong.invalid'});
+  await http('/web/status',403,null,{'x-forwarded-for':'100.73.47.28, 100.98.114.23'});
+  await http('/web/status',403,null,{'x-forwarded-for':'100.67.45.82'});
+  await http('/web/send',204,undefined,{},'OPTIONS');
+  await http('/send',403,{});
+  assert.equal(JSON.parse(await http('/web/status',200)).configured,false);
+  const key = {key:'sk-abc123456789012345'};
+  const setup = {origin:'https://'+host};
+  await http('/setup',403,key);
+  await http('/setup',400,{key:'bad'},setup);
+  await http('/setup',201,key,setup);
+  await http('/setup',409,{key:'sk-xxx123456789012345'},setup);
+  assert.equal(statSync(join(state,'openai')).mode & 0o777,0o600);
+  assert.equal(JSON.parse(await http('/web/status',200)).configured,true);
+  const offer = {type:'start',sdp:'mock',target,runtime};
+  await http('/web/send',409,{...offer,runtime:randomUUID()});
+  rows[0].conflict=true;
+  await http('/web/send',409,offer);
+  rows[0].conflict=false;
+  pause={seen:Promise.withResolvers(),release:Promise.withResolvers()};
+  const pending = http('/web/send',409,offer);
+  await pause.seen.promise;
+  await http('/web/send',200,{type:'stop'});
+  pause.release.resolve();
+  await pending;
+  pause=undefined;
+  await http('/web/send',409,offer);
+  assert.equal(started,0);
+  headers['x-voice-call']=randomUUID();
+  await http('/web/send',200,offer);
+  await http('/web/send',403,{type:'stop'},{'x-forwarded-for':'100.98.114.23'});
+  assert.equal(await http('/web/events',200,undefined,{'x-forwarded-for':'100.98.114.23'}),'[]');
+  const events = [];
+  for(let i=0;i<20 && !events.length;i++) events.push(...JSON.parse(await http('/web/events',200)));
+  assert.deepEqual(events,[{type:'answer',sdp:'synthetic'}]);
+  assert.equal(readFileSync(join(state,'target'),'utf8'),'a'.repeat(32));
+  await http('/web/send',200,{type:'stop'});
+  headers['x-voice-call']=randomUUID();
+  process.env.WETWARE_RUNTIME=randomUUID();
+  await http('/web/send',200,offer);
+  const errors=[];
+  for(let i=0;i<20 && !errors.length;i++) errors.push(...JSON.parse(await http('/web/events',200)));
+  assert.equal(errors[0].type,'error');
+  assert.equal(started,1);
+});

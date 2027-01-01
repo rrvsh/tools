@@ -18,7 +18,9 @@ import unittest
 class Bridge(socketserver.StreamRequestHandler):
     def handle(self):
         request = json.loads(self.rfile.readline())
-        reply = {"runtime": "first", "id": "test", "name": "synthetic"}
+        reply = getattr(
+            self.server, "status", {"runtime": "first", "id": "test", "name": "synthetic"}
+        )
         if request["op"] == "send":
             self.server.sent.append(request)
             if request["request"] == "lost":
@@ -41,9 +43,24 @@ class Peer(unittest.TestCase):
         self.addCleanup(self.bridge.shutdown)
         self.start()
 
-    def start(self):
-        env = dict(os.environ, HOME=str(self.home), WETWARE_CLIENT=str(self.root / "client"), WETWARE_ORIGINS="https://one.invalid:8452,https://two.invalid:8452")
-        self.proc = subprocess.Popen([os.environ["WETWARE_TEST_BINARY"]], env=env)
+    def start(self, **overrides):
+        env = dict(
+            os.environ,
+            HOME=str(self.home),
+            WETWARE_CLIENT=str(self.root / "client"),
+            WETWARE_ORIGINS="https://one.invalid:8452,https://two.invalid:8452",
+            WETWARE_VOICE="0",
+            XDG_RUNTIME_DIR=str(self.home),
+            XDG_STATE_HOME=str(self.home / ".local/state"),
+        )
+        env.update(overrides)
+        binary = Path(os.environ["WETWARE_TEST_BINARY"])
+        if "PATH" in overrides:
+            # The Nix wrapper would put real zmx ahead of the isolated fixture.
+            unwrapped = binary.with_name(".wetware-peer-wrapped")
+            if unwrapped.exists():
+                binary = unwrapped
+        self.proc = subprocess.Popen([binary], env=env)
         self.addCleanup(self.stop)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and self.proc.poll() is None:
@@ -133,6 +150,109 @@ while True:
                         self.assertEqual(self.call("sessions", dict(name="draft", resume="saved", request="two"))[0], 409)
                 finally:
                     proc.terminate()
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux voice peer")
+    def test_use_for_calls(self):
+        sid = "0123456789abcdef" * 2
+        self.bridge.status = dict(runtime="first", id=sid, terminal="ww-" + sid)
+        path = f"sessions/{sid}/commands"
+        body = dict(op="useForCalls", runtime="first", request="select")
+        self.assertEqual(self.call(path, body)[0], 403)
+        self.stop()
+        self.start(WETWARE_VOICE="1", WETWARE_ORIGINS="https://nemesis.invalid:8452")
+        target = self.home / ".local/state/pi-voice/target"
+        target.parent.mkdir(mode=0o755)
+        target.write_bytes(b"a" * 32)
+        old = target.stat().st_ino
+        self.assertEqual(self.call(path, dict(body, runtime="stale"))[0], 409)
+        for invalid in (sid.upper(), sid[:-1], sid + "0"):
+            self.bridge.status.update(id=invalid, terminal="ww-" + invalid)
+            self.assertEqual(self.call(f"sessions/{invalid}/commands", body)[0], 409)
+        self.bridge.status.update(id=sid, terminal="ww-" + "b" * 32)
+        self.assertEqual(self.call(path, body)[0], 409)
+        self.bridge.status["terminal"] = "ww-" + sid
+        self.assertEqual(self.call(path, body)[0], 503)
+        self.assertEqual(target.read_bytes(), b"a" * 32)
+        agent = self.home / "pi-voice" / sid / "agent.sock"
+        agent.parent.mkdir(parents=True)
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(agent))
+            self.assertEqual(self.call(path, body)[0], 503)
+            self.assertEqual(target.read_bytes(), b"a" * 32)
+            listener.listen()
+            listener.settimeout(1)
+            with sqlite3.connect(self.root / "state.sqlite") as db:
+                db.execute("INSERT INTO sessions VALUES (?, 'fresh', 'first')", (sid,))
+            self.assertEqual(self.call(path, body)[0], 409)
+            listener.accept()[0].close()
+            self.assertEqual(target.read_bytes(), b"a" * 32)
+            history = self.root / "sessions" / f"saved_{sid}.jsonl"
+            history.write_text(json.dumps(dict(type="session", id=sid)) + "\n")
+            self.assertEqual(self.call(path, body)[0], 202)
+            with listener.accept()[0] as probe:
+                probe.settimeout(1)
+                self.assertEqual(probe.recv(1), b"")
+        self.assertEqual(self.call(path, body)[0], 200)
+        self.assertNotEqual(target.stat().st_ino, old)
+        self.assertEqual(target.read_bytes(), sid.encode())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(target.parent.stat().st_mode & 0o777, 0o700)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux boot identity")
+    def test_voice_resume_once_per_boot(self):
+        self.stop()
+        env = dict(
+            WETWARE_VOICE="1",
+            WETWARE_ORIGINS="https://nemesis.invalid:8452",
+            PATH=str(self.home),
+        )
+        zmx = self.home / "zmx"
+        zmx.write_text('#!/bin/sh\necho "$@" >> "$HOME/launches"\n')
+        zmx.chmod(0o700)
+        launches = self.home / "launches"
+        self.start(**env)
+        self.stop()
+        sid = "ab" * 16
+        target = self.home / ".local/state/pi-voice/target"
+        target.parent.mkdir()
+        target.write_text(sid)
+        with sqlite3.connect(self.root / "state.sqlite") as db:
+            db.execute("INSERT INTO sessions VALUES (?, 'notes', 'one')", (sid,))
+        history = self.root / "sessions" / f"saved_{sid}.jsonl"
+        history.parent.mkdir()
+        history.write_text(json.dumps(dict(type="session", id=sid)) + "\n")
+        self.start(**env)
+        self.stop()
+        self.assertFalse(launches.exists())
+        marker = self.root / "voice-boot"
+        marker.write_text("previous boot")
+        self.start(**env)
+        self.stop()
+        self.start(**env)
+        self.stop()
+        lines = launches.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith(f"attach ww-{sid} "))
+        self.assertIn(f" writer --session {history} ", lines[0])
+        marker.write_text("previous boot")
+        self.bridge.status = dict(runtime="first", id=sid, terminal="ww-" + sid)
+        self.start(**env)
+        self.assertEqual(launches.read_text().splitlines(), lines)
+
+    @unittest.skipUnless(sys.platform == "linux", "Nemesis voice files")
+    def test_private_voice_files(self):
+        folder = self.home / ".local/state/pi-voice"
+        folder.mkdir()
+        key = folder / "openai"
+        key.write_text("synthetic")
+        alias = self.home / "alias"
+        alias.symlink_to(key)
+        source = self.home / "apps/pi-voice/README.md"
+        source.parent.mkdir(parents=True)
+        source.write_text("source")
+        self.assertEqual(self.call(f"files?path={source}"), (200, b"source"))
+        for path in (key, alias):
+            self.assertEqual(self.call(f"files?path={path}")[0], 404)
 
     def test_access(self):
         self.assertEqual(self.call("sessions", Origin="https://bad.invalid")[0], 403)

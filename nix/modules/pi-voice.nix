@@ -4,7 +4,31 @@ let
 in
 {
   config.flake.modules = {
-    nixos.pi-voice.home-manager.sharedModules = [ cfg.modules.homeManager.pi-voice ];
+    nixos.pi-voice =
+      {
+        pkgs,
+        primaryUser,
+        config,
+        ...
+      }:
+      {
+        users.users.${primaryUser.name}.linger = true;
+        home-manager.sharedModules = [ cfg.modules.homeManager.pi-voice ];
+        # Foreground Serve owns only the phone's port, not the other private routes.
+        systemd.services.pi-voice-tailnet = {
+          description = "Private Pi voice endpoint for Perseus";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "tailscaled.service" ];
+          wants = [ "tailscaled.service" ];
+          serviceConfig = {
+            ExecStart = "${pkgs.tailscale}/bin/tailscale serve --yes --https=8455 unix:/run/user/${
+              toString config.users.users.${primaryUser.name}.uid
+            }/pi-voice-relay/http.sock";
+            Restart = "always";
+            RestartSec = 10;
+          };
+        };
+      };
     homeManager.pi-voice =
       { pkgs, ... }:
       let
@@ -36,11 +60,16 @@ in
       in
       {
         programs.pi-coding-agent.settings.extensions = [ "${extension}/index.ts" ];
+        systemd.user.services.wetware-peer.Service.Environment = [ "WETWARE_VOICE=1" ];
         systemd.user.services.pi-voice = {
-          Unit.Description = "Pi voice loopback relay";
+          Unit.Description = "Pi voice private relay";
           Service = {
-            ExecStart = "${pkgs.nodejs_22}/bin/node ${projectRoot + "/apps/pi-voice/relay/relay.mjs"}";
-            Restart = "on-failure";
+            ExecStart = "${pkgs.nodejs_22}/bin/node ${projectRoot + "/apps/pi-voice/relay"}/relay.mjs";
+            Environment = "PI_VOICE_SERVE=1";
+            # Keep crash cleanup separate from Pi's live per-thread sockets.
+            RuntimeDirectory = "pi-voice-relay";
+            RuntimeDirectoryMode = "0700";
+            Restart = "always";
             RestartSec = 5;
           };
           Install.WantedBy = [ "default.target" ];

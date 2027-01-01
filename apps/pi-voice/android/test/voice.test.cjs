@@ -351,7 +351,7 @@ test('invalid IDs, command shapes, actions and voice selections cannot change th
   const {elements, state} = client;
   elements.call.onclick();
   await answer(client);
-  for (const id of [null, 3, 'bad', [randomUUID()], randomUUID().replace(/-4...-/, '-1000-')]) {
+  for (const id of [null, 3, 'bad', [randomUUID()], '00000000-4000-1000-8000-000000000000']) {
     await control(client, 'mute', {id});
   }
   assert.deepEqual(state.results, []);

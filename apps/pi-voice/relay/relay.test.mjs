@@ -48,7 +48,7 @@ test('authenticated start passes only a validated voice to mobile; polling and s
       throw Error('private provider details');
     });
     writeFileSync(join(root, 'pair'), token, { mode: 0o600 });
-    writeFileSync(join(root, 'openai'), 'synthetic', { mode: 0o600 });
+    writeFileSync(join(root, 'openai'), 'sk-synthetic', { mode: 0o600 });
 
     // Exercise the real HTTP handler without touching the service's port.
     const bind = Server.prototype.listen;
@@ -94,7 +94,7 @@ test('authenticated start passes only a validated voice to mobile; polling and s
       const options = await connected.promise;
       assert.equal(options.voice, selection.voice);
       assert.equal(options.voicePrompt, selection.voicePrompt?.trim());
-      assert.equal(options.apiKey, 'synthetic');
+      assert.equal(options.apiKey, 'sk-synthetic');
       assert.deepEqual(handshakes.at(-1), { op: 'voice', runtime: 'test', history: false });
       assert.deepEqual(await events(), []);
       await send({ ...offer, ...selection }, 409);

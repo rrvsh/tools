@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wetware · Voice setup</title>
+<style>
+body{color:#f7f4ed;background:#000;font:18px/1.5 monospace;margin:10vh auto;padding:0 20px;max-width:32em}
+h1{font-size:1.25em}input,button{display:block;font:inherit;background:#181818;color:inherit;border:0;border-radius:0;padding:.7em;margin:.6em 0;width:100%;box-sizing:border-box}button{color:#e3b873;cursor:pointer}button:disabled{color:#999}
+</style>
+<main>
+<h1>Set up calls on Nemesis</h1>
+<p>Enter your OpenAI project key once. Nemesis saves it in a private local file, not in chat or browser storage. Live audio uses your OpenAI billing account.</p>
+<form autocomplete="off" method="post">
+<label>OpenAI project key<input id="key" type="password" placeholder="sk-proj-…" autocomplete="off" spellcheck="false" required maxlength="4096"></label>
+<button disabled>Save key</button>
+</form>
+<p role="status"></p>
+</main><script src="/setup.js"></script></html>

@@ -15,7 +15,7 @@ registerHooks({
 });
 const { default: extension } = await import('./index.ts');
 
-function session() {
+function session(id = 'test') {
   const handlers = {};
   const warnings = [];
   extension({
@@ -26,7 +26,7 @@ function session() {
   return {
     warnings, handlers,
     start: () => handlers.session_start?.({}, {
-      mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => 'test' },
+      mode: 'tui', hasUI: true, sessionManager: { getSessionId: () => id },
       ui: { notify: text => warnings.push(text) },
     }),
     stop: () => handlers.session_shutdown?.(),
@@ -85,4 +85,33 @@ test('only the owning tools-voice TUI can publish and remove the mobile socket',
   await setImmediate();
   assert.notEqual(await identify(pi), runtime);
   assert.ok(lstatSync(mobile).isSocket());
+});
+
+test('Wetware publishes only for the matching writer and isolates concurrent sessions', async t => {
+  const root = mkdtempSync('/tmp/voice.');
+  process.env.XDG_RUNTIME_DIR = root;
+  delete process.env.PI_SUBAGENT_CHILD;
+  const owners = [];
+  t.after(() => {
+    for (const owner of owners) owner.stop();
+    rmSync(root, { recursive:true, force:true });
+  });
+  for (const id of ['a'.repeat(32), 'b'.repeat(32)]) {
+    process.env.ZMX_SESSION = 'ww-' + id;
+    delete process.env.WW_EXPECT;
+    assert.equal(session(id).handlers.tool, undefined);
+    process.env.WW_EXPECT = id;
+    session('wrong').start();
+    const dir = join(root, 'pi-voice', id);
+    assert.equal(existsSync(dir), false);
+    const owner = session(id);
+    owners.push(owner);
+    owner.start();
+    await setImmediate();
+    assert.ok(lstatSync(join(dir, 'agent.sock')).isSocket());
+    assert.deepEqual(owner.warnings, []);
+  }
+  assert.ok(!existsSync(join(root, 'pi-voice', 'agent.sock')));
+  owners[0].stop();
+  assert.ok(await identify(join(root, 'pi-voice', 'b'.repeat(32), 'pi.sock')));
 });

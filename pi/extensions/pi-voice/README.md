@@ -11,11 +11,11 @@ OpenAI saves the prompt and voice; creation is not eligible for Zero Data Retent
 
 ## Active call controls
 
-Only the owning `tools-voice` Pi TUI can use `voice_control`. Status is read-only. For a change, ask directly, for example “Please mute my mic”, “Unmute”, “Hang up”, “Switch your voice to Halo”, “Use the default voice”, or “Use a custom voice: a warm adult voice with a measured pace”. Only a fresh typed request or a matching accepted batch of Rafiq speech can authorize one change. Live output and unreferenced transcripts cannot. Use original adult voices only, never impersonations. If a request is unclear, restate it directly.
+Only the owning Wetware or legacy `tools-voice` Pi TUI can use `voice_control`. Status is read-only. For a change, ask directly, for example “Please mute my mic”, “Unmute”, “Hang up”, “Switch your voice to Halo”, “Use the default voice”, or “Use a custom voice: a warm adult voice with a measured pace”. Only a fresh typed request or a matching accepted batch of Rafiq speech can authorize one change. Live output and unreferenced transcripts cannot. Use original adult voices only, never impersonations. If a request is unclear, restate it directly.
 
 Custom selections use `voice: "custom"` in the tool, not description text. The description is taken from the original request, which remains in normal Pi chat or transcript history. For a private description outside that history, use the standalone client instead.
 
-With the updated relay and phone, an existing `tools-voice` session can use `node pi/extensions/pi-voice/control.cjs` from the repo root without reloading Pi. Supply **one JSON object on private, non-terminal stdin** through EOF. No arguments. For example, for read-only status:
+With the updated relay and phone, the owning session can use `node pi/extensions/pi-voice/control.cjs` from the repo root without reloading Pi. Supply **one JSON object on private, non-terminal stdin** through EOF. No arguments. For example, for read-only status:
 
 ```sh
 printf '%s\n' '{"action":"status"}' | node pi/extensions/pi-voice/control.cjs

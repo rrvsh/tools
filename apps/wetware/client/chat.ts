@@ -15,6 +15,7 @@ import {
 import { node, button, renderEntry, release } from "./reader.js";
 import { mount, remove, type Change } from "./boot.js";
 import { settings, restoreModule } from "./client.js";
+import { syncVoice } from "./voice.js";
 export const local = location.hostname.split(".")[0];
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -77,7 +78,18 @@ function form(title: string) {
   f.onsubmit = (e) => e.preventDefault();
   return f;
 }
+export function callTarget() {
+  if (
+    online &&
+    host === "nemesis" &&
+    /^[0-9a-f]{32}$/.test(id) &&
+    s?.terminal === "ww-" + id &&
+    !s.conflict &&
+    s.state !== "saved"
+  ) return s;
+}
 function controls() {
+  syncVoice(callTarget());
   const busy = !!s && s.state !== "idle" && s.state !== "background";
   $("send").textContent = busy ? "steer" : "send";
   for (const name of ["send", "follow"])
@@ -487,6 +499,8 @@ function receive(snapshot: Snapshot) {
     earlier = [];
   s = snapshot;
   online = true;
+  // Selection can defer rendering, but not a runtime change during a call.
+  syncVoice(callTarget());
   pending = outstanding(pending, s);
   $("thread-title").textContent = title(s);
   $("resume").hidden = true;

@@ -191,7 +191,9 @@ pub async fn command(
         return Err(Status::CONFLICT);
     }
     let op = c["op"].as_str().unwrap_or("").to_owned();
-    if !matches!(op.as_str(), "send" | "rename" | "stop" | "abort") {
+    if op == "useForCalls" {
+        voice::check(&a, &id, &live).await?;
+    } else if !matches!(op.as_str(), "send" | "rename" | "stop" | "abort") {
         return Err(Status::BAD_REQUEST);
     }
     if op == "rename" {
@@ -214,9 +216,14 @@ pub async fn command(
     )
     .map_err(|_| Status::CONFLICT)?;
     c["session"] = json!(id);
-    let reply = call(&socket, &c)
-        .await
-        .map_err(|_| Status::SERVICE_UNAVAILABLE)?;
+    let reply = if op == "useForCalls" {
+        voice::select(&a, &id).map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+        json!({"state":"accepted"})
+    } else {
+        call(&socket, &c)
+            .await
+            .map_err(|_| Status::SERVICE_UNAVAILABLE)?
+    };
     conn.execute(
         "UPDATE receipts SET result=? WHERE id=?",
         params![reply.to_string(), request],
@@ -304,7 +311,7 @@ pub async fn create(State(a): State<App>, Json(c): Json<V>) -> Result<Response, 
     Ok((Status::ACCEPTED, Json(json!({"id":id}))).into_response())
 }
 
-async fn launch(a: &Peer, id: &str, name: &str, resume: bool) -> Result<()> {
+pub(super) async fn saved_history(a: &Peer, id: &str) -> Result<Option<PathBuf>> {
     let sessions = a.root.join("sessions");
     fs::create_dir_all(&sessions)?;
     let mut saved = None;
@@ -328,6 +335,12 @@ async fn launch(a: &Peer, id: &str, name: &str, resume: bool) -> Result<()> {
             saved = Some(item.path());
         }
     }
+    Ok(saved)
+}
+
+async fn launch(a: &Peer, id: &str, name: &str, resume: bool) -> Result<()> {
+    let sessions = a.root.join("sessions");
+    let saved = saved_history(a, id).await?;
     ensure!(
         saved.is_some() == resume,
         "history does not match requested launch mode"

@@ -3,12 +3,13 @@ const net = require('node:net');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { createInterface } = require('node:readline');
-const { join } = require('node:path');
+const { join, isAbsolute } = require('node:path');
+const { homedir } = require('node:os');
 
 exports.requestText = ids => `Respond in English to Rafiq's voice transcript IDs ${ids.join(', ')} only. Ask if missing.`;
 
-exports.listen = (piPath, runtime, connect = require('./live.cjs').connect) => {
-  const root = join(process.env.XDG_RUNTIME_DIR, 'pi-voice');
+exports.listen = (piPath, runtime, connect = require('./live.cjs').connect,
+  root = join(process.env.XDG_RUNTIME_DIR, 'pi-voice')) => {
   fs.mkdirSync(root, { mode:0o700, recursive:true });
   const info = fs.lstatSync(root);
   if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o077) throw Error('Unsafe voice directory');
@@ -91,7 +92,10 @@ exports.listen = (piPath, runtime, connect = require('./live.cjs').connect) => {
       let req;
       try { req = JSON.parse(line); } catch { return close('Invalid command.'); }
       if (req?.type === 'stop') return close(undefined, false);
-      if (started || req?.type !== 'start' || typeof req.sdp !== 'string') return close('Invalid offer.');
+      if (started || !['start', 'webStart'].includes(req?.type) || typeof req.sdp !== 'string') return close('Invalid offer.');
+      if (req.type === 'webStart' && (typeof req.wetwareRuntime !== 'string' ||
+          req.wetwareRuntime !== process.env.WETWARE_RUNTIME))
+        return close('Session changed. Reopen this thread and call again.');
       started = true;
       phone.setTimeout(0);
       pi = net.connect(piPath,()=>pi.write(JSON.stringify({op:'voice',runtime,history:false})+'\n'));
@@ -104,7 +108,25 @@ exports.listen = (piPath, runtime, connect = require('./live.cjs').connect) => {
           if (msg.type === 'ready') {
             if (ready) return;
             ready = true;
-            const apiKey = fs.readFileSync(join(root,'openai'),'utf8').trim();
+            // A temporary key overrides the remembered one only until logout.
+            const temporary = join(process.env.XDG_RUNTIME_DIR, 'pi-voice');
+            const state = process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+            const directory = fs.lstatSync(join(temporary, 'openai'), {throwIfNoEntry:false})
+              ? temporary : join(state, 'pi-voice');
+            if (!fs.lstatSync(join(directory, 'openai'), {throwIfNoEntry:false}))
+              return close('No OpenAI project key on Nemesis. Run apps/pi-voice/pair.py --remember in a private terminal.');
+            const folder = fs.lstatSync(directory);
+            if (!isAbsolute(directory) || !folder.isDirectory() || folder.uid !== process.getuid() || folder.mode & 0o077) throw Error();
+            const fd = fs.openSync(join(directory, 'openai'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+            let apiKey;
+            try {
+              const key = fs.fstatSync(fd);
+              if (!key.isFile() || key.uid !== process.getuid() || key.mode & 0o077 || key.size > 4096) throw Error();
+              apiKey = fs.readFileSync(fd, 'utf8').trim();
+              if (!/^sk-[!-~]+$/.test(apiKey)) throw Error();
+            } finally { fs.closeSync(fd); }
+            if (req.wetwareRuntime !== undefined && req.wetwareRuntime !== process.env.WETWARE_RUNTIME)
+              return close('Session changed. Reopen this thread and call again.');
             const session = await connect({
               apiKey, sdp:req.sdp, voice:req.voice, voicePrompt:req.voicePrompt, signal:call.signal,
               onEvent:event, onClose:()=>close('Live disconnected.')
